@@ -18,7 +18,16 @@ Every finished sentence is appended to transcript.jsonl. Phase 3 (web page)
 and Phase 4 (Spanish) will consume the same events.
 
 Install: pip install sounddevice   (mlx-whisper is already installed)
+
+Version history (newest first; bump __version__ below on every change):
+  1.2.0  Hallucination filters with reasons, optional Silero voice detection,
+         pause support.
+  1.1.0  Several input channels can be mixed; live-tunable prompt/ignore list;
+         clean stop; level meter callback (needed by server.py).
+  1.0.0  First live pipeline: capture, loudness-based speech detection,
+         rolling transcription.
 """
+__version__ = "1.2.0"
 import argparse
 import json
 import re
@@ -448,6 +457,7 @@ def meter(source, thr):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--version", action="version", version=f"live.py {__version__}")
     ap.add_argument("--list-devices", action="store_true")
     ap.add_argument("--file")
     ap.add_argument("--start", type=float, default=0)

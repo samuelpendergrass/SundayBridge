@@ -17,7 +17,18 @@ Run:
 
 The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
+
+Version history (newest first; bump __version__ below on every change):
+  1.4.0  Version numbers shown at startup and on the operator page; refuses to
+         run with a live.py that is too old.
+  1.3.0  Pause for music (button + M key), voice-detection and hallucination
+         filter controls, "Filtered out" list.
+  1.2.0  Branding: logo upload, accent color, title options.
+  1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
+  1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
+__version__ = "1.4.0"
+MIN_LIVE = (1, 2, 0)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -36,6 +47,22 @@ from pathlib import Path
 import numpy as np
 
 import live
+
+
+def _ver(s):
+    try:
+        return tuple(int(x) for x in str(s).split(".")[:3])
+    except ValueError:
+        return (0,)
+
+
+LIVE_VERSION = getattr(live, "__version__", "unknown (very old)")
+if _ver(LIVE_VERSION) < MIN_LIVE:
+    sys.exit(
+        f"\nVersion mismatch: server.py {__version__} needs live.py "
+        f"{'.'.join(map(str, MIN_LIVE))} or newer, but the live.py in this folder is "
+        f"{LIVE_VERSION}.\nCopy the newest live.py into the same folder as server.py "
+        f"and start again.\n")
 
 HERE = Path(__file__).resolve().parent
 
@@ -520,7 +547,8 @@ class App:
             devices, dev_err = list_devices(), ""
         except Exception as e:  # noqa: BLE001
             devices, dev_err = [], f"{type(e).__name__}: {e}"
-        return {"settings": self.s.public(), "engine": self.engine.snapshot(),
+        return {"versions": {"server": __version__, "live": LIVE_VERSION},
+                "settings": self.s.public(), "engine": self.engine.snapshot(),
                 "devices": devices, "device_error": dev_err}
 
 
@@ -927,7 +955,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 <body>
 <div class="wrap">
   <div class="top">
-    <h1>Captions operator</h1>
+    <h1>Captions operator</h1><span id="ver" class="note" title="server.py / live.py versions"></span>
     <span id="pill" class="pill">Stopped</span>
     <button id="bStart" class="primary">Start captions</button>
     <button id="bMon">Monitor input only</button>
@@ -1093,6 +1121,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     if(st.settings)S=st.settings;
     if(st.engine)E=st.engine;
     if(st.devices)DEV=st.devices;
+    if(st.versions)$('ver').textContent='server v'+st.versions.server+' · live v'+st.versions.live;
     $('devErr').textContent=st.device_error||'';
     fill();renderState();
   }
@@ -1295,6 +1324,8 @@ def main():
     ap.add_argument("--operator-port", type=int, default=8081)
     ap.add_argument("--operator-host", default="0.0.0.0",
                     help="use 127.0.0.1 to allow the operator panel from this Mac only")
+    ap.add_argument("--version", action="version",
+                    version=f"server.py {__version__} (live.py {LIVE_VERSION})")
     ap.add_argument("--autostart", action="store_true")
     args = ap.parse_args()
 
@@ -1305,7 +1336,7 @@ def main():
     except OSError as e:
         sys.exit(f"Could not open a port ({e}). Is another copy already running?")
     ip = lan_ip()
-    print("\nLive captions server running.")
+    print(f"\nLive captions server running.  (server.py {__version__}, live.py {LIVE_VERSION})")
     print(f"  Viewers  : http://{ip}:{args.viewer_port}")
     print(f"  Operator : http://{ip}:{args.operator_port}   user: operator   PIN: {app.pin}")
     print("  Ctrl-C to quit.\n")
