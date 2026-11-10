@@ -37,7 +37,7 @@ SR = 16000  # Whisper's sample rate
 try:
     from bench import INITIAL_PROMPT
 except Exception:  # noqa: BLE001
-    INITIAL_PROMPT = "Sermon at a Christian church."
+    INITIAL_PROMPT = "This audio contains background music and ambient noise. Do not transcribe background music, melody, or instrumental sections. Only transcribe clear spoken words. If there is silence or only music, output nothing."
 
 # Whisper tends to invent these on silence/noise. Dropped if they are the
 # entire output. Add anything odd you see in your own logs.
@@ -72,7 +72,7 @@ def to16k(x, rate):
     return resample_poly(x, SR // g, rate // g).astype(np.float32)
 
 
-def file_source(path, start, speed):
+def file_source(path, start, speed, stop=None):
     """Replay a recording as if it were live (100 ms chunks, paced)."""
     chunk = SR // 10
     cmd = ["ffmpeg", "-loglevel", "error", "-ss", str(start), "-i", path,
@@ -80,7 +80,7 @@ def file_source(path, start, speed):
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     t0, n = time.time(), 0
     try:
-        while True:
+        while stop is None or not stop.is_set():
             raw = p.stdout.read(chunk * 2)
             if len(raw) < chunk * 2:
                 break
@@ -93,28 +93,39 @@ def file_source(path, start, speed):
         p.kill()
 
 
-def device_source(device, channel):
+def device_source(device, channels, stop=None):
+    """
+    channels: one 0-based index or a list of them. Several channels are
+    averaged into one mono signal (e.g. [0, 1] mixes Dante channels 1 and 2).
+    """
     import queue
 
     import sounddevice as sd
 
+    channels = [channels] if isinstance(channels, int) else sorted(set(channels))
     info = sd.query_devices(device, "input")
     rate = int(info["default_samplerate"])
-    if channel >= info["max_input_channels"]:
-        sys.exit(f"Device has {info['max_input_channels']} input channels; "
-                 f"channel {channel} does not exist (channels start at 0).")
-    print(f"Input: {info['name']} @ {rate} Hz, channel {channel}", file=sys.stderr)
+    if not channels or max(channels) >= info["max_input_channels"]:
+        raise ValueError(
+            f"{info['name']} has {info['max_input_channels']} input channels; "
+            f"requested channel(s) {[c + 1 for c in channels]}.")
+    label = "+".join(str(c + 1) for c in channels)
+    print(f"Input: {info['name']} @ {rate} Hz, channel(s) {label} "
+          f"(index {channels})", file=sys.stderr)
     q = queue.Queue()
 
     def cb(indata, frames, t, status):
         if status:
             print(status, file=sys.stderr)
-        q.put(indata[:, channel].copy())
+        q.put(indata[:, channels].mean(axis=1))
 
-    with sd.InputStream(device=device, channels=channel + 1, samplerate=rate,
+    with sd.InputStream(device=device, channels=max(channels) + 1, samplerate=rate,
                         blocksize=rate // 10, dtype="float32", callback=cb):
-        while True:
-            yield to16k(q.get(), rate)
+        while stop is None or not stop.is_set():
+            try:
+                yield to16k(q.get(timeout=0.5), rate)
+            except queue.Empty:
+                continue
 
 
 # --------------------------------------------------------------------------
@@ -131,6 +142,7 @@ class Transcriber(threading.Thread):
         self.fn, self.emit = fn, emit
         self.cv = threading.Condition()
         self.finals, self.partial, self.busy = deque(), None, False
+        self.closed = False
         self.start()
 
     def submit_final(self, uid, audio):
@@ -145,6 +157,13 @@ class Transcriber(threading.Thread):
             self.partial = (uid, audio, time.time())
             self.cv.notify_all()
 
+    def close(self):
+        """Finish queued finals, drop any pending preview, then end the thread."""
+        with self.cv:
+            self.closed = True
+            self.partial = None
+            self.cv.notify_all()
+
     def wait_idle(self):
         with self.cv:
             while self.finals or self.partial or self.busy:
@@ -153,8 +172,10 @@ class Transcriber(threading.Thread):
     def run(self):
         while True:
             with self.cv:
-                while not self.finals and not self.partial:
+                while not self.finals and not self.partial and not self.closed:
                     self.cv.wait()
+                if not self.finals and not self.partial:
+                    return  # closed and nothing left to do
                 if self.finals:
                     kind = "final"
                     uid, audio, t0 = self.finals.popleft()
@@ -176,15 +197,37 @@ class Transcriber(threading.Thread):
                 self.cv.notify_all()
 
 
-def make_whisper_fn(model, language):
+class NullTranscriber:
+    """Stand-in used for meter-only monitoring (no model loaded)."""
+
+    def submit_final(self, uid, audio):
+        pass
+
+    def submit_partial(self, uid, audio):
+        pass
+
+    def wait_idle(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def make_whisper_fn(model, language, cfg=None):
+    """
+    cfg: optional dict that is read on every call, so the prompt and the
+    extra blocklist can be changed while running.
+    """
     import mlx_whisper
+
+    cfg = cfg if cfg is not None else {}
 
     def fn(audio):
         r = mlx_whisper.transcribe(
             audio.astype(np.float32),
             path_or_hf_repo=model,
             language=language,
-            initial_prompt=INITIAL_PROMPT,
+            initial_prompt=cfg.get("prompt", INITIAL_PROMPT),
             condition_on_previous_text=False,
             temperature=0.0,
         )
@@ -194,7 +237,9 @@ def make_whisper_fn(model, language):
                 continue  # model thinks this is not speech
             parts.append(s["text"].strip())
         text = " ".join(p for p in parts if p).strip()
-        return "" if normalize(text) in HALLUCINATIONS else text
+        extra = {normalize(x) for x in str(cfg.get("blocklist", "")).splitlines()
+                 if x.strip()}
+        return "" if normalize(text) in HALLUCINATIONS | extra else text
 
     return fn
 
@@ -202,7 +247,7 @@ def make_whisper_fn(model, language):
 # --------------------------------------------------------------------------
 # Voice activity detection + utterance segmentation
 # --------------------------------------------------------------------------
-def run(source, args, tx):
+def run(source, args, tx, on_level=None):
     preroll, preroll_n = deque(), 0
     buf, n_buf = [], 0
     in_speech, silence, speech_run = False, 0.0, 0.0
@@ -219,7 +264,10 @@ def run(source, args, tx):
 
     for chunk in source:
         dur = len(chunk) / SR
-        loud = dbfs(chunk) > args.threshold_db
+        level = dbfs(chunk)
+        loud = level > args.threshold_db
+        if on_level:
+            on_level(level, loud, in_speech)
 
         if not in_speech:
             preroll.append(chunk)
@@ -289,7 +337,8 @@ def main():
     ap.add_argument("--start", type=float, default=0)
     ap.add_argument("--speed", type=float, default=1.0, help="replay speed")
     ap.add_argument("--device", help="name or index (see --list-devices)")
-    ap.add_argument("--channel", type=int, default=0, help="0-based channel")
+    ap.add_argument("--channel", default="0",
+                    help="0-based channel index; a comma list mixes them (0,1 = Dante 1+2)")
     ap.add_argument("--meter", action="store_true", help="show input level only")
     ap.add_argument("--model", default="mlx-community/whisper-large-v3-turbo")
     ap.add_argument("--language", default="en")
@@ -313,7 +362,7 @@ def main():
         source = file_source(args.file, args.start, args.speed)
     elif args.device is not None:
         dev = int(args.device) if args.device.isdigit() else args.device
-        source = device_source(dev, args.channel)
+        source = device_source(dev, [int(c) for c in args.channel.split(",")])
     else:
         sys.exit("Give --file or --device (or --list-devices).")
 

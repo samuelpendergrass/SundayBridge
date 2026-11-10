@@ -59,6 +59,10 @@ DEFAULTS = {
     "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "",
     # viewers
     "publish": True, "title": "Live Captions", "banner": "",
+    # branding
+    "accent": "#2458c9", "show_title": True, "logo_size": 36, "logo_plate": False,
+    # set by the logo upload itself (not editable through the settings API)
+    "logo_type": "", "logo_ver": 0,
     # private (not editable through the API)
     "operator_pin": "",
 }
@@ -74,6 +78,8 @@ SPEC = {
     "model": ("str",), "language": ("str",), "prompt": ("str",),
     "blocklist": ("str",), "corrections": ("str",),
     "publish": ("bool",), "title": ("str",), "banner": ("str",),
+    "accent": ("color",), "show_title": ("bool",),
+    "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }
 
 # Changing these while running needs a restart of the audio/model.
@@ -89,6 +95,11 @@ def clean(key, v):
         if not (kind[1] <= x <= kind[2]):
             raise ValueError(f"{key} must be between {kind[1]} and {kind[2]}")
         return x
+    if t == "color":
+        s = str(v).strip()
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", s):
+            raise ValueError(f"{key} must look like #2458c9")
+        return s.lower()
     if t == "bool":
         return bool(v)
     if t == "choice":
@@ -142,6 +153,12 @@ class Settings:
             if changed:
                 self.save()
         return changed
+
+    def set_internal(self, **kw):
+        """For values the app itself sets (not reachable through the API)."""
+        with self.lock:
+            self.d.update(kw)
+            self.save()
 
     def public(self):
         return {k: v for k, v in self.d.items() if k != "operator_pin"}
@@ -252,7 +269,10 @@ class Engine:
         self.pub_hub.publish({
             "type": "status", "boot": self.pub_hub.boot,
             "live": self.state == "running" and bool(d["publish"]),
-            "title": d["title"], "banner": d["banner"]})
+            "title": d["title"], "banner": d["banner"],
+            "accent": d["accent"], "show_title": bool(d["show_title"]),
+            "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
+            "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"])})
 
     def _set_state(self, state, error=""):
         self.state, self.error = state, error
@@ -386,11 +406,61 @@ class Engine:
 # --------------------------------------------------------------------------
 # HTTP
 # --------------------------------------------------------------------------
+MAX_LOGO = 2 * 1024 * 1024
+
+
+def sniff_image(b):
+    """Identify the image from its own bytes (never trust the filename or browser)."""
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if b[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    if b[:4] == b"GIF8":
+        return "image/gif"
+    head = b[:4096].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if head.startswith((b"<svg", b"<?xml", b"<!doctype svg")) and b"<svg" in head:
+        return "image/svg+xml"
+    return None
+
+
 class App:
-    def __init__(self, settings, engine, op_hub, pub_hub):
+    def __init__(self, settings, engine, op_hub, pub_hub, logo_path=None):
         self.s, self.engine = settings, engine
         self.op_hub, self.pub_hub = op_hub, pub_hub
         self.pin = settings.d["operator_pin"]
+        self.logo_path = Path(logo_path or HERE / "logo.dat")
+
+    def logo(self):
+        """(bytes, mime) of the current logo, or None."""
+        mime = self.s.d.get("logo_type")
+        if not mime:
+            return None
+        try:
+            return self.logo_path.read_bytes(), mime
+        except OSError:
+            return None
+
+    def set_logo(self, data):
+        if len(data) > MAX_LOGO:
+            raise ValueError("Logo must be under 2 MB.")
+        mime = sniff_image(data)
+        if mime is None:
+            raise ValueError("Please choose a PNG, JPEG, WebP, GIF or SVG image.")
+        tmp = self.logo_path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(self.logo_path)
+        self.s.set_internal(logo_type=mime, logo_ver=int(time.time() * 1000))
+        self.engine.after_settings({"logo"})
+
+    def clear_logo(self):
+        try:
+            self.logo_path.unlink()
+        except OSError:
+            pass
+        self.s.set_internal(logo_type="", logo_ver=int(time.time() * 1000))
+        self.engine.after_settings({"logo"})
 
     def state(self):
         try:
@@ -432,8 +502,10 @@ def send(h, code, body, ctype="text/html; charset=utf-8", extra=None):
     h.send_response(code)
     h.send_header("Content-Type", ctype)
     h.send_header("Content-Length", str(len(body)))
-    h.send_header("Cache-Control", "no-cache")
-    for k, v in (extra or {}).items():
+    extra = extra or {}
+    if "Cache-Control" not in extra:
+        h.send_header("Cache-Control", "no-cache")
+    for k, v in extra.items():
         h.send_header(k, v)
     h.end_headers()
     h.wfile.write(body)
@@ -441,6 +513,18 @@ def send(h, code, body, ctype="text/html; charset=utf-8", extra=None):
 
 def send_json(h, code, obj):
     send(h, code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
+
+
+def send_logo(h, app):
+    lg = app.logo()
+    if not lg:
+        return send(h, 404, "No logo", "text/plain")
+    data, mime = lg
+    # The URL carries a version number, so browsers and a tunnel may cache it.
+    # "sandbox" stops any script in an SVG from running if opened directly.
+    send(h, 200, data, mime, {"Cache-Control": "public, max-age=86400",
+                              "X-Content-Type-Options": "nosniff",
+                              "Content-Security-Policy": "sandbox"})
 
 
 def make_public_handler(app):
@@ -455,6 +539,8 @@ def make_public_handler(app):
                     send(self, 200, VIEWER_HTML)
                 elif path == "/events":
                     sse_loop(self, app.pub_hub)
+                elif path == "/logo":
+                    send_logo(self, app)
                 elif path == "/healthz":
                     send(self, 200, "ok", "text/plain")
                 else:
@@ -495,6 +581,8 @@ def make_operator_handler(app):
                     sse_loop(self, app.op_hub)
                 elif path == "/api/state":
                     send_json(self, 200, app.state())
+                elif path == "/logo":
+                    send_logo(self, app)
                 else:
                     send(self, 404, "Not found", "text/plain")
             except OSError:
@@ -510,8 +598,14 @@ def make_operator_handler(app):
             path = self.path.split("?")[0]
             try:
                 n = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+                if n > MAX_LOGO + 1024:
+                    return send_json(self, 413, {"error": "That file is too large (limit 2 MB)."})
+                raw = self.rfile.read(n) if n else b""
                 eng = app.engine
+                if path == "/api/logo":  # raw image bytes, not JSON
+                    app.set_logo(raw)
+                    return send_json(self, 200, app.state())
+                body = json.loads(raw or b"{}")
                 if path == "/api/settings":
                     if not isinstance(body, dict):
                         raise ValueError("expected an object")
@@ -526,6 +620,8 @@ def make_operator_handler(app):
                     eng.restart()
                 elif path == "/api/clear":
                     app.pub_hub.publish({"type": "clear"})
+                elif path == "/api/logo/delete":
+                    app.clear_logo()
                 else:
                     return send(self, 404, "Not found", "text/plain")
                 send_json(self, 200, app.state())
@@ -545,37 +641,40 @@ VIEWER_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2458c9" id="theme">
 <title>Live Captions</title>
+<link rel="icon" href="data:," id="fav">
 <style>
-:root{--bg:#fff;--fg:#17171a;--dim:#6b6b73;--line:#e6e6ea;--chip:#f2f2f5;--ok:#1a9e55;--warn:#d98a00;--fs:24px}
+:root{--bg:#fff;--fg:#17171a;--dim:#6b6b73;--line:#e6e6ea;--chip:#f2f2f5;--ok:#1a9e55;--warn:#d98a00;--fs:24px;--accent:#2458c9;--on-accent:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#101012;--fg:#f0f0f3;--dim:#9b9ba5;--line:#26262b;--chip:#1b1b1f}}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg)}
-header::after{content:"";position:absolute;left:0;right:0;top:100%;height:32px;background:linear-gradient(var(--bg),transparent);pointer-events:none}
-#title{flex:1;font-weight:600;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg);border-top:4px solid var(--accent);border-bottom:1px solid var(--line)}
+#logo{display:none;width:auto;max-width:55vw;object-fit:contain;flex:none}
+#logo.plate{box-sizing:content-box;background:#fff;padding:3px 8px;border-radius:8px}
+#title{font-weight:600;font-size:17px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp{flex:1}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none}
 .dot.on{background:var(--ok)}
 button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-width:44px;min-height:38px;cursor:pointer}
 main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
-#banner{display:none;margin:0 0 16px;padding:12px 14px;border-radius:12px;background:var(--chip);font-size:17px}
+#banner{display:none;margin:0 0 18px;padding:12px 14px;border-radius:12px;background:var(--chip);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
 #log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
-#log p{margin:0 0 .75em;opacity:.45;transition:opacity .6s ease;animation:in .4s ease-out}
-#log p:nth-last-child(-n+3){opacity:.75}
-#log p:last-child{opacity:1}
-body.reading #log p{opacity:1}
-#partial{opacity:.5;min-height:1.5em}
-@keyframes in{from{opacity:.3;transform:translateY(10px)}}
-@media (prefers-reduced-motion:reduce){#log p{animation:none;transition:none}}
-#jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);box-shadow:0 2px 12px rgba(0,0,0,.3)}
+#log p{margin:0 0 .75em;animation:in .4s ease-out}
+#partial{opacity:.55;min-height:1.5em}
+@keyframes in{from{opacity:0;transform:translateY(12px)}}
+@media (prefers-reduced-motion:reduce){#log p{animation:none}}
+#jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;box-shadow:0 2px 12px rgba(0,0,0,.3)}
 </style>
 </head>
 <body>
 <header>
-  <span id="dot" class="dot" title="Connection"></span>
+  <img id="logo" alt="">
   <div id="title">Live Captions</div>
+  <span class="sp"></span>
+  <span id="dot" class="dot" title="Connection"></span>
   <button id="smaller" aria-label="Smaller text">A&minus;</button>
   <button id="bigger" aria-label="Larger text">A+</button>
 </header>
@@ -589,47 +688,95 @@ body.reading #log p{opacity:1}
 <script>
 (function(){
   var $=function(id){return document.getElementById(id)};
-  var log=$('log'),part=$('partial'),idle=$('idle'),banner=$('banner'),jump=$('jump');
+  var log=$('log'),part=$('partial'),idle=$('idle'),banner=$('banner'),jump=$('jump'),
+      logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24;
+  var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
   try{size=parseInt(localStorage.getItem('fs'),10)||24}catch(e){}
+
+  // ---- scrolling: a continuous glide toward the newest text -----------------
+  var lastSetY=-1,raf=0,lastTs=0;
+  function maxY(){return Math.max(0,document.body.scrollHeight-window.innerHeight)}
+  function nearBottom(){return maxY()-window.scrollY<=90}
+  function snap(){lastSetY=maxY();window.scrollTo(0,lastSetY)}
+  function follow(ts){
+    raf=0;
+    if(!stick){lastTs=0;return}
+    var dt=lastTs?Math.min(50,ts-lastTs):16.7;lastTs=ts;
+    var d=maxY()-window.scrollY;
+    if(d<=0.5){lastTs=0;if(d>0)snap();return}
+    var step=d*(1-Math.pow(1-0.09,dt/16.7)); // same feel at 60 or 120 Hz
+    if(step<1)step=Math.min(1,d);
+    lastSetY=window.scrollY+step;
+    window.scrollTo(0,lastSetY);
+    raf=requestAnimationFrame(follow);
+  }
+  function toBottom(smooth){
+    if(reduce||!smooth){snap();return}
+    if(!raf)raf=requestAnimationFrame(follow);
+  }
+
   function setSize(n){
     size=Math.max(14,Math.min(64,n));
-    document.documentElement.style.setProperty('--fs',size+'px');
+    root.style.setProperty('--fs',size+'px');
     try{localStorage.setItem('fs',size)}catch(e){}
+    if(stick)toBottom(true);
   }
   setSize(size);
   $('smaller').onclick=function(){setSize(size-2)};
   $('bigger').onclick=function(){setSize(size+2)};
-  var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
-  function nearBottom(){return window.innerHeight+window.scrollY>=document.body.scrollHeight-90}
-  function toBottom(smooth){
-    window.scrollTo({top:document.body.scrollHeight,behavior:(smooth&&!reduce)?'smooth':'auto'});
-  }
-  // Only the reader's own scrolling can pause auto-follow. Our own smooth
-  // scrolling must not be mistaken for the reader scrolling up.
+
+  // Only the reader's own scrolling pauses auto-follow; our glide must not.
   var touching=false,touchTimer=null;
   ['wheel','touchstart','touchmove','keydown','mousedown'].forEach(function(n){
-    window.addEventListener(n,function(){
+    window.addEventListener(n,function(e){
+      if(e.target&&e.target.closest&&e.target.closest('button'))return;
       touching=true;clearTimeout(touchTimer);
       touchTimer=setTimeout(function(){touching=false},900);
     },{passive:true});
   });
   window.addEventListener('scroll',function(){
-    if(nearBottom())stick=true;else if(touching)stick=false;
+    var ours=Math.abs(window.scrollY-lastSetY)<=2;
+    if(nearBottom())stick=true;else if(touching&&!ours)stick=false;
     jump.style.display=stick?'none':'block';
-    document.body.classList.toggle('reading',!stick); // re-reading: show all text at full strength
   });
   jump.onclick=function(){
-    touching=false;clearTimeout(touchTimer); // the tap itself must not count as the reader scrolling away
+    touching=false;clearTimeout(touchTimer);
     stick=true;toBottom(true);jump.style.display='none';
-    document.body.classList.remove('reading');
   };
+
+  // ---- branding ---------------------------------------------------------------
+  function onColor(hex){
+    var r=parseInt(hex.substr(1,2),16),g=parseInt(hex.substr(3,2),16),b=parseInt(hex.substr(5,2),16);
+    return (0.299*r+0.587*g+0.114*b)>160?'#111111':'#ffffff';
+  }
+  function brand(ev){
+    var t=ev.title||'';
+    $('title').textContent=t;
+    document.title=t||'Live Captions';
+    if(ev.logo){
+      if(logoEl.getAttribute('src')!==ev.logo){logoEl.src=ev.logo;fav.href=ev.logo}
+      logoEl.alt=t;logoEl.style.display='block';
+      logoEl.style.height=(ev.logo_size||36)+'px';
+      logoEl.className=ev.logo_plate?'plate':'';
+      $('title').style.display=(ev.show_title===false)?'none':'';
+    }else{
+      logoEl.style.display='none';logoEl.removeAttribute('src');fav.href='data:,';
+      $('title').style.display='';
+    }
+    if(ev.accent&&/^#[0-9a-f]{6}$/i.test(ev.accent)){
+      root.style.setProperty('--accent',ev.accent);
+      root.style.setProperty('--on-accent',onColor(ev.accent));
+      $('theme').setAttribute('content',ev.accent);
+    }
+  }
+
   function refreshIdle(){idle.style.display=(log.children.length||live)?'none':'block'}
   function handle(ev){
     if(ev.type==='status'){
       if(ev.boot&&ev.boot!==boot){boot=ev.boot;lastSeq=0}
       live=!!ev.live;
-      if(ev.title){$('title').textContent=ev.title;document.title=ev.title}
+      brand(ev);
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
@@ -703,6 +850,8 @@ button:disabled{opacity:.4;cursor:default}
 #lines div{padding:3px 0;border-bottom:1px solid var(--line)}
 #lines small{color:var(--dim);margin-left:8px}
 #partial{color:var(--dim);min-height:1.4em;margin-top:6px}
+.logobox{width:120px;height:64px;flex:none;border:1px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;background:var(--bg);overflow:hidden}
+.logobox img{max-width:100%;max-height:100%;display:none}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .sw{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--fg);margin:0}
 </style>
@@ -797,6 +946,24 @@ button:disabled{opacity:.4;cursor:default}
       <div class="note" id="viewers"></div>
     </div>
 
+    <div class="card">
+      <h2>Branding</h2>
+      <label>Logo <span class="note">(PNG, JPEG, WebP, GIF or SVG, under 2 MB)</span></label>
+      <div class="row" style="justify-content:flex-start;gap:12px">
+        <div class="logobox"><img id="logoPrev" alt=""><span id="noLogo" class="note">No logo</span></div>
+        <div>
+          <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">
+          <button id="bLogoDel" style="margin-top:8px">Remove logo</button>
+        </div>
+      </div>
+      <label>Logo height <output id="lsv"></output> px</label>
+      <input type="range" data-k="logo_size" min="20" max="80" step="2">
+      <label class="sw" style="margin-top:10px"><input type="checkbox" data-k="logo_plate"> White background behind the logo (helps in dark mode)</label>
+      <label class="sw" style="margin-top:8px"><input type="checkbox" data-k="show_title"> Show the title text next to the logo</label>
+      <label>Accent color <span class="note">(top bar, banner, "Jump to live" button)</span></label>
+      <input type="color" data-k="accent" style="width:64px;height:36px;padding:2px">
+    </div>
+
     <div class="card span">
       <div class="row"><h2>What viewers are seeing</h2><span id="lagv" class="note"></span></div>
       <div id="lines"></div>
@@ -844,6 +1011,7 @@ button:disabled{opacity:.4;cursor:default}
       var v=val(el);
       if(typeof v==='number'&&isNaN(v))return;
       if(k==='threshold_db'){$('thrv').textContent=v;moveMark(v)}
+      if(k==='logo_size')$('lsv').textContent=v;
       save(k,v,(el.tagName==='SELECT'||el.type==='checkbox')?0:400);
     });
   });
@@ -855,6 +1023,12 @@ button:disabled{opacity:.4;cursor:default}
       if(el.type==='checkbox')el.checked=!!S[k];else el.value=S[k];
     });
     $('thrv').textContent=S.threshold_db;moveMark(S.threshold_db);
+    $('lsv').textContent=S.logo_size;
+    var has=!!S.logo_type,img=$('logoPrev'),u='/logo?v='+S.logo_ver;
+    if(has){if(img.getAttribute('src')!==u)img.src=u}else img.removeAttribute('src');
+    img.style.display=has?'block':'none';
+    $('noLogo').style.display=has?'none':'block';
+    $('bLogoDel').disabled=!has;
     var isFile=S.source==='file';
     $('devBox').style.display=isFile?'none':'block';
     $('fileBox').style.display=isFile?'block':'none';
@@ -907,6 +1081,18 @@ button:disabled{opacity:.4;cursor:default}
   $('bStop').onclick=act('/api/stop');$('bRestart').onclick=act('/api/restart');
   $('bClear').onclick=function(){$('lines').textContent='';act('/api/clear')()};
 
+  $('logoFile').onchange=function(){
+    var f=this.files[0];this.value='';
+    if(!f)return;
+    if(f.size>2*1024*1024){msg('Logo must be under 2 MB.');return}
+    msg('');
+    fetch('/api/logo',{method:'POST',
+      headers:{'X-Requested-With':'operator','Content-Type':'application/octet-stream'},body:f})
+      .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})
+      .then(applyState).catch(function(e){msg(e.message)});
+  };
+  $('bLogoDel').onclick=act('/api/logo/delete');
+
   function addLine(ev){
     var d=document.createElement('div');d.textContent=ev.text;
     var s=document.createElement('small');s.textContent=ev.lag.toFixed(1)+'s';d.appendChild(s);
@@ -937,11 +1123,12 @@ button:disabled{opacity:.4;cursor:default}
 # --------------------------------------------------------------------------
 # Startup
 # --------------------------------------------------------------------------
-def build(settings_path, fn_factory=None, source_factory=None, logpath=None):
+def build(settings_path, fn_factory=None, source_factory=None, logpath=None,
+          logo_path=None):
     settings = Settings(settings_path)
     pub_hub, op_hub = Hub(40), Hub(30)
     engine = Engine(settings, op_hub, pub_hub, fn_factory, source_factory, logpath)
-    return App(settings, engine, op_hub, pub_hub)
+    return App(settings, engine, op_hub, pub_hub, logo_path)
 
 
 def serve(app, viewer_addr, operator_addr):
