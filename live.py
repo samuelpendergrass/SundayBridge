@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from collections import deque
 from math import gcd
 
@@ -37,7 +38,7 @@ SR = 16000  # Whisper's sample rate
 try:
     from bench import INITIAL_PROMPT
 except Exception:  # noqa: BLE001
-    INITIAL_PROMPT = "This audio contains background music and ambient noise. Do not transcribe background music, melody, or instrumental sections. Only transcribe clear spoken words. If there is silence or only music, output nothing."
+    INITIAL_PROMPT = "Sermon at a Christian church."
 
 # Whisper tends to invent these on silence/noise. Dropped if they are the
 # entire output. Add anything odd you see in your own logs.
@@ -184,6 +185,7 @@ class Transcriber(threading.Thread):
                     uid, audio, t0 = self.partial
                     self.partial = None
                 self.busy = True
+            self.kind = kind  # lets the filter know whether this is a preview or a final
             try:
                 text = self.fn(audio)
             except Exception as e:  # noqa: BLE001
@@ -213,10 +215,69 @@ class NullTranscriber:
         pass
 
 
-def make_whisper_fn(model, language, cfg=None):
+def compression_ratio(text):
+    """How repetitive text is (Whisper's own loop detector). Normal speech is ~1.5-2."""
+    b = text.encode("utf-8")
+    return len(b) / max(1, len(zlib.compress(b)))
+
+
+_ANNOTATION = re.compile(r"[\[\(\{][^\]\)\}]{0,80}[\]\)\}]\.?")
+
+
+def is_annotation(text):
+    """[Music], (upbeat music), a line with a music note: what Whisper writes for non-speech."""
+    t = text.strip()
+    return "♪" in t or "♫" in t or bool(_ANNOTATION.fullmatch(t))
+
+
+def filter_segments(segments, cfg, on_drop=None):
     """
-    cfg: optional dict that is read on every call, so the prompt and the
-    extra blocklist can be changed while running.
+    Turn Whisper's segments into final text, removing likely hallucinations.
+    All thresholds are read from cfg on every call, so they can be tuned live.
+    on_drop(text, reason) is told what was removed and why.
+    """
+    def drop(text, reason):
+        if on_drop and text.strip():
+            on_drop(text.strip(), reason)
+
+    max_ns = float(cfg.get("max_no_speech", 0.6))
+    min_lp = float(cfg.get("min_logprob", -1.0))
+    max_cr = float(cfg.get("max_compression", 2.4))
+    hide_notes = bool(cfg.get("drop_annotations", True))
+
+    kept = []
+    for s in segments:
+        text = (s.get("text") or "").strip()
+        if not text:
+            continue
+        ns = s.get("no_speech_prob") or 0.0
+        lp = s.get("avg_logprob") or 0.0
+        if hide_notes and is_annotation(text):
+            drop(text, "sound description")
+        elif ns > max_ns:
+            drop(text, f"model says not speech ({ns:.2f})")
+        elif lp < min_lp:
+            drop(text, f"low confidence ({lp:.2f})")
+        elif len(text) >= 40 and compression_ratio(text) > max_cr:
+            drop(text, f"repetitive ({compression_ratio(text):.1f})")
+        else:
+            kept.append(text)
+
+    text = " ".join(kept).strip()
+    extra = {normalize(x) for x in str(cfg.get("blocklist", "")).splitlines() if x.strip()}
+    if normalize(text) in HALLUCINATIONS | extra:
+        drop(text, "on the ignore list")
+        return ""
+    if text and len(text.split()) < int(cfg.get("min_words", 1)):
+        drop(text, "too short")
+        return ""
+    return text
+
+
+def make_whisper_fn(model, language, cfg=None, on_drop=None):
+    """
+    cfg: optional dict that is read on every call, so the prompt, the filter
+    thresholds and the ignore list can be changed while running.
     """
     import mlx_whisper
 
@@ -231,23 +292,65 @@ def make_whisper_fn(model, language, cfg=None):
             condition_on_previous_text=False,
             temperature=0.0,
         )
-        parts = []
-        for s in r.get("segments", []):
-            if s.get("no_speech_prob", 0) > 0.6 and s.get("avg_logprob", 0) < -1.0:
-                continue  # model thinks this is not speech
-            parts.append(s["text"].strip())
-        text = " ".join(p for p in parts if p).strip()
-        extra = {normalize(x) for x in str(cfg.get("blocklist", "")).splitlines()
-                 if x.strip()}
-        return "" if normalize(text) in HALLUCINATIONS | extra else text
+        return filter_segments(r.get("segments", []), cfg, on_drop)
 
     return fn
+
+
+class NeuralVad:
+    """
+    Silero voice detector. Call it with a chunk of 16 kHz audio; it returns the
+    probability (0-1) that the chunk contains a human voice.
+
+      pip install silero-vad-lite     (no other dependencies)
+
+    It is much better than a loudness gate at ignoring instruments, but sung
+    vocals can still look like speech to it.
+    """
+    WIN = 512  # the model works on 32 ms windows
+
+    def __init__(self, factory=None):
+        self._factory = factory
+        self.vad = None
+        self.buf = np.zeros(0, dtype=np.float32)
+        self.last = 0.0
+
+    def load(self):
+        if self.vad is None:
+            if self._factory:
+                self.vad = self._factory()
+            else:
+                from silero_vad_lite import SileroVAD
+
+                self.vad = SileroVAD(SR)
+
+    def reset(self):
+        self.buf = np.zeros(0, dtype=np.float32)
+        self.last = 0.0
+        if self.vad is not None and hasattr(self.vad, "reset"):
+            self.vad.reset()
+
+    def __call__(self, chunk):
+        self.load()
+        x = np.concatenate([self.buf, np.asarray(chunk, dtype=np.float32)])
+        n = len(x) // self.WIN * self.WIN
+        probs = [float(self.vad.process(x[i:i + self.WIN].tobytes()))
+                 for i in range(0, n, self.WIN)]
+        self.buf = x[n:]
+        if probs:
+            self.last = max(probs)
+        return self.last
 
 
 # --------------------------------------------------------------------------
 # Voice activity detection + utterance segmentation
 # --------------------------------------------------------------------------
-def run(source, args, tx, on_level=None):
+def run(source, args, tx, on_level=None, detector=None):
+    """
+    detector: optional callable(chunk) -> voice probability. When given, a chunk
+    only counts as speech if it is loud enough AND sounds like a voice.
+    args.paused (optional): while true nothing is transcribed (e.g. during music).
+    """
     preroll, preroll_n = deque(), 0
     buf, n_buf = [], 0
     in_speech, silence, speech_run = False, 0.0, 0.0
@@ -265,9 +368,22 @@ def run(source, args, tx, on_level=None):
     for chunk in source:
         dur = len(chunk) / SR
         level = dbfs(chunk)
-        loud = level > args.threshold_db
+        prob = detector(chunk) if detector else None
+        voice_ok = prob is None or prob >= getattr(args, "vad_threshold", 0.5)
+        loud = level > args.threshold_db and voice_ok
+
+        if getattr(args, "paused", False):
+            # Paused: keep metering, but start over and transcribe nothing.
+            preroll.clear()
+            preroll_n = 0
+            buf, n_buf = [], 0
+            in_speech, silence, speech_run = False, 0.0, 0.0
+            if on_level:
+                on_level(level, False, False, prob)
+            continue
+
         if on_level:
-            on_level(level, loud, in_speech)
+            on_level(level, loud, in_speech, prob)
 
         if not in_speech:
             preroll.append(chunk)
@@ -349,6 +465,10 @@ def main():
     ap.add_argument("--min-speech", type=float, default=0.2)
     ap.add_argument("--max-utt", type=float, default=15.0)
     ap.add_argument("--partial-every", type=float, default=1.5)
+    ap.add_argument("--voice-detect", action="store_true",
+                    help="also require a voice-like sound (pip install silero-vad-lite)")
+    ap.add_argument("--vad-threshold", type=float, default=0.5,
+                    help="voice probability needed with --voice-detect")
     ap.add_argument("--log", default="transcript.jsonl")
     args = ap.parse_args()
 
@@ -377,7 +497,7 @@ def main():
         print(f"Ready ({time.time() - t0:.1f}s). Listening. Ctrl-C to stop.\n",
               file=sys.stderr)
         tx = Transcriber(fn, make_emitter(args.log))
-        run(source, args, tx)
+        run(source, args, tx, detector=NeuralVad() if args.voice_detect else None)
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
 

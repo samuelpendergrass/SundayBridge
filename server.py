@@ -54,6 +54,13 @@ DEFAULTS = {
     # speech detection (change live)
     "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3,
     "min_speech": 0.2, "max_utt": 15.0, "partial_every": 1.5,
+    # voice detection: "energy" = loudness only, "neural" = loudness + Silero voice check
+    "vad_mode": "energy", "vad_threshold": 0.5,
+    # output filters (change live)
+    "max_no_speech": 0.6, "min_logprob": -1.0, "max_compression": 2.4,
+    "drop_annotations": True, "min_words": 1,
+    # pause for music (never saved: a restart always begins un-paused)
+    "paused": False, "pause_label": "♪ Music",
     # transcription
     "model": "mlx-community/whisper-large-v3-turbo", "language": "en",
     "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "",
@@ -75,12 +82,19 @@ SPEC = {
     "threshold_db": ("num", -90, 0), "hangover": ("num", 0.2, 3),
     "preroll": ("num", 0, 1.5), "min_speech": ("num", 0.1, 1),
     "max_utt": ("num", 3, 30), "partial_every": ("num", 0.5, 10),
+    "vad_mode": ("choice", ["energy", "neural"]), "vad_threshold": ("num", 0.05, 0.99),
+    "max_no_speech": ("num", 0, 1), "min_logprob": ("num", -5, 0),
+    "max_compression": ("num", 1, 10), "drop_annotations": ("bool",),
+    "min_words": ("num", 0, 20), "paused": ("bool",), "pause_label": ("str",),
     "model": ("str",), "language": ("str",), "prompt": ("str",),
     "blocklist": ("str",), "corrections": ("str",),
     "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }
+
+# Settings that are never written to settings.json.
+EPHEMERAL = {"paused"}
 
 # Changing these while running needs a restart of the audio/model.
 RESTART_KEYS = {"source", "device", "channels", "file", "file_start",
@@ -126,7 +140,7 @@ class Settings:
             try:
                 saved = json.loads(self.path.read_text(encoding="utf-8"))
                 for k, v in saved.items():
-                    if k in DEFAULTS:
+                    if k in DEFAULTS and k not in EPHEMERAL:
                         self.d[k] = v
             except Exception as e:  # noqa: BLE001
                 print(f"Could not read {self.path.name} ({e}); using defaults.",
@@ -137,7 +151,8 @@ class Settings:
 
     def save(self):
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.d, indent=2, ensure_ascii=False), encoding="utf-8")
+        keep = {k: v for k, v in self.d.items() if k not in EPHEMERAL}
+        tmp.write_text(json.dumps(keep, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.path)
 
     def update(self, changes):
@@ -242,8 +257,11 @@ def list_devices():
 
 class Engine:
     def __init__(self, settings, op_hub, pub_hub, fn_factory=None,
-                 source_factory=None, logpath=None):
+                 source_factory=None, logpath=None, vad_factory=None):
         self.s = settings
+        self.nv = live.NeuralVad(vad_factory)
+        self._vad_on, self._vad_broken = False, False
+        self.warning, self.tx = "", None
         self.op_hub, self.pub_hub = op_hub, pub_hub
         self.fn_factory = fn_factory or live.make_whisper_fn
         self.source_factory = source_factory
@@ -262,6 +280,7 @@ class Engine:
         return {"state": self.state, "error": self.error,
                 "pending_restart": self.pending_restart,
                 "avg_lag": None if avg is None else round(avg, 2),
+                "warning": self.warning,
                 "viewers": self.pub_hub.count()}
 
     def push_status(self):
@@ -272,7 +291,8 @@ class Engine:
             "title": d["title"], "banner": d["banner"],
             "accent": d["accent"], "show_title": bool(d["show_title"]),
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
-            "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"])})
+            "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
+            "paused": bool(d["paused"]), "pause_label": d["pause_label"]})
 
     def _set_state(self, state, error=""):
         self.state, self.error = state, error
@@ -294,6 +314,7 @@ class Engine:
             self.transcribing = transcribe
             self.stop_evt = threading.Event()
             self.pending_restart = False
+            self.warning, self._vad_broken, self._vad_on = "", False, False
             self.thread = threading.Thread(
                 target=self._main, args=(self.stop_evt, transcribe), daemon=True)
             self.thread.start()
@@ -349,30 +370,62 @@ class Engine:
         try:
             self._set_state("loading" if transcribe else "monitoring")
             if transcribe:
-                fn = self.fn_factory(self.s.d["model"], self.s.d["language"], self.s.d)
+                fn = self.fn_factory(self.s.d["model"], self.s.d["language"],
+                                     self.s.d, self._on_drop)
                 fn(np.zeros(live.SR, dtype=np.float32))  # warm-up / model load
                 if stop.is_set():
                     return
                 tx = live.Transcriber(fn, self._emit)
+                self.tx = tx
             source = self._make_source(stop)
             self._set_state("running" if transcribe else "monitoring")
             live.run(source, Cfg(self.s.d), tx or live.NullTranscriber(),
-                     on_level=self._on_level)
+                     on_level=self._on_level, detector=self._detect)
         except Exception as e:  # noqa: BLE001
             error = f"{type(e).__name__}: {e}"
             print(f"[engine] {error}", file=sys.stderr)
         finally:
             if tx:
                 tx.close()
+            self.tx = None
             self._set_state("stopped", error)
 
     # ---- events -----------------------------------------------------------
-    def _on_level(self, db, loud, in_speech):
+    def _on_level(self, db, loud, in_speech, prob=None):
         now = time.time()
         if now - self._last_level_t >= 0.1:
             self._last_level_t = now
             self.op_hub.publish({"type": "level", "db": round(float(db), 1),
-                                 "speaking": bool(in_speech or loud)})
+                                 "speaking": bool(in_speech or loud),
+                                 "prob": None if prob is None else round(float(prob), 2)})
+
+    def _detect(self, chunk):
+        """Voice probability for this chunk, or None when voice detection is off."""
+        if self.s.d["vad_mode"] != "neural" or self._vad_broken:
+            self._vad_on = False
+            return None
+        try:
+            if not self._vad_on:  # just switched on: start from a clean state
+                self.nv.load()
+                self.nv.reset()
+                self._vad_on = True
+            return self.nv(chunk)
+        except ImportError:
+            self.warning = ("Voice detection needs one more install: "
+                            "pip install silero-vad-lite   (using loudness only until then)")
+        except Exception as e:  # noqa: BLE001
+            self.warning = f"Voice detection failed ({type(e).__name__}: {e}); using loudness only."
+        self._vad_broken, self._vad_on = True, False
+        print(f"[engine] {self.warning}", file=sys.stderr)
+        self.op_hub.publish({"type": "state", **self.snapshot()})
+        return None
+
+    def _on_drop(self, text, reason):
+        tx = self.tx
+        if tx is not None and getattr(tx, "kind", "final") != "final":
+            return  # report what happens to finished sentences, not to previews
+        self.op_hub.publish({"type": "dropped", "text": text[:200], "reason": reason,
+                             "t": time.time()})
 
     def _fix(self, text):
         src = self.s.d["corrections"]
@@ -664,6 +717,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
 #log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
 #log p{margin:0 0 .75em;animation:in .4s ease-out}
 #partial{opacity:.55;min-height:1.5em}
+#music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @keyframes in{from{opacity:0;transform:translateY(12px)}}
 @media (prefers-reduced-motion:reduce){#log p{animation:none}}
 #jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;box-shadow:0 2px 12px rgba(0,0,0,.3)}
@@ -683,13 +737,14 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
   <div id="idle">Captions will appear here when the service begins.</div>
   <div id="log"></div>
   <div id="partial"></div>
+  <div id="music"></div>
 </main>
 <button id="jump">Jump to live &darr;</button>
 <script>
 (function(){
   var $=function(id){return document.getElementById(id)};
   var log=$('log'),part=$('partial'),idle=$('idle'),banner=$('banner'),jump=$('jump'),
-      logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
+      music=$('music'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24;
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
   try{size=parseInt(localStorage.getItem('fs'),10)||24}catch(e){}
@@ -777,6 +832,9 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
       if(ev.boot&&ev.boot!==boot){boot=ev.boot;lastSeq=0}
       live=!!ev.live;
       brand(ev);
+      music.textContent=ev.pause_label||'♪ Music';
+      music.style.display=ev.paused?'block':'none';
+      if(ev.paused)part.textContent='';
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
@@ -854,6 +912,16 @@ button:disabled{opacity:.4;cursor:default}
 .logobox img{max-width:100%;max-height:100%;display:none}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .sw{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--fg);margin:0}
+.meter.small{height:14px;margin-top:10px}
+#pfill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--acc);transition:width .08s linear}
+#pmark{position:absolute;top:0;bottom:0;width:2px;background:var(--bad)}
+#bPause{font-weight:600}
+#bPause.on{background:var(--warn);border-color:var(--warn);color:#fff}
+#warn{color:var(--warn);font-size:13px;margin:6px 0 0}
+#dropped{height:200px;overflow:auto;font-size:13px}
+#dropped div{padding:3px 0;border-bottom:1px solid var(--line)}
+#dropped small{color:var(--bad);margin-left:8px}
+code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 </style>
 </head>
 <body>
@@ -864,12 +932,13 @@ button:disabled{opacity:.4;cursor:default}
     <button id="bStart" class="primary">Start captions</button>
     <button id="bMon">Monitor input only</button>
     <button id="bStop" class="danger">Stop</button>
+    <button id="bPause" title="Keyboard shortcut: M">&#9208; Pause for music (M)</button>
     <button id="bRestart" style="display:none">Restart to apply changes</button>
     <span style="flex:1"></span>
     <label class="sw"><input type="checkbox" data-k="publish"> Publish to viewers</label>
     <button id="bClear">Clear viewer screen</button>
   </div>
-  <div id="err"></div><div id="msg"></div>
+  <div id="err"></div><div id="warn"></div><div id="msg"></div>
 
   <div class="grid">
     <div class="card span">
@@ -881,6 +950,21 @@ button:disabled{opacity:.4;cursor:default}
       </div>
       <label>Speech threshold <output id="thrv"></output> dBFS</label>
       <input type="range" data-k="threshold_db" min="-80" max="-10" step="1">
+
+      <h2 style="margin-top:18px">Voice detection</h2>
+      <label>Speech detector</label>
+      <select data-k="vad_mode">
+        <option value="energy">Loudness only</option>
+        <option value="neural">Loudness + voice detection (Silero)</option>
+      </select>
+      <div class="meter small"><div id="pfill"></div><div id="pmark"></div></div>
+      <div class="row" style="margin-top:6px">
+        <span id="pv" class="note">voice probability: off</span>
+        <span class="note">Red line = voice threshold</span>
+      </div>
+      <label>Voice threshold <output id="vtv"></output></label>
+      <input type="range" data-k="vad_threshold" min="0.05" max="0.95" step="0.05">
+      <div class="note">Needs a one-time <code>pip install silero-vad-lite</code>. It helps ignore instruments; sung vocals can still look like speech to it. Watch the blue bar during music and during speaking to choose a threshold.</div>
     </div>
 
     <div class="card">
@@ -940,9 +1024,24 @@ button:disabled{opacity:.4;cursor:default}
     </div>
 
     <div class="card">
+      <h2>Hallucination filters (apply instantly)</h2>
+      <label class="sw"><input type="checkbox" data-k="drop_annotations"> Hide sound descriptions like [Music] and &#9834;</label>
+      <label>Drop if the model thinks it is not speech: no-speech probability above <output id="nsv"></output></label>
+      <input type="range" data-k="max_no_speech" min="0.1" max="1" step="0.05">
+      <label>Drop low-confidence text: average log-probability below <output id="lpv"></output></label>
+      <input type="range" data-k="min_logprob" min="-3" max="0" step="0.1">
+      <label>Drop repetitive text: compression ratio above <output id="crv"></output></label>
+      <input type="range" data-k="max_compression" min="1" max="5" step="0.1">
+      <label>Ignore results shorter than (words)</label>
+      <input type="number" data-k="min_words" min="0" max="20" step="1">
+      <div class="note">Stricter = move the first slider left, the second right, the third left. Stricter settings remove more music nonsense but can also remove real speech, so check the &ldquo;Filtered out&rdquo; list below.</div>
+    </div>
+
+    <div class="card">
       <h2>Viewer page</h2>
       <label>Title</label><input type="text" data-k="title">
       <label>Announcement banner (blank = none)</label><input type="text" data-k="banner" placeholder="Welcome! Service starts at 10:00">
+      <label>Text shown to viewers while paused</label><input type="text" data-k="pause_label">
       <div class="note" id="viewers"></div>
     </div>
 
@@ -965,6 +1064,11 @@ button:disabled{opacity:.4;cursor:default}
     </div>
 
     <div class="card span">
+      <div class="row"><h2>Filtered out (viewers never see these)</h2><button id="bDropClear">Clear</button></div>
+      <div id="dropped"></div>
+    </div>
+
+    <div class="card span">
       <div class="row"><h2>What viewers are seeing</h2><span id="lagv" class="note"></span></div>
       <div id="lines"></div>
       <div id="partial"></div>
@@ -976,6 +1080,7 @@ button:disabled{opacity:.4;cursor:default}
   var $=function(id){return document.getElementById(id)};
   var S={},E={},DEV=[],timers={};
   var HDR={'X-Requested-With':'operator','Content-Type':'application/json'};
+  var OUT={threshold_db:'thrv',logo_size:'lsv',vad_threshold:'vtv',max_no_speech:'nsv',min_logprob:'lpv',max_compression:'crv'};
 
   function api(path,body){
     return fetch(path,{method:body===undefined?'GET':'POST',headers:HDR,
@@ -1010,8 +1115,9 @@ button:disabled{opacity:.4;cursor:default}
     el.addEventListener(ev,function(){
       var v=val(el);
       if(typeof v==='number'&&isNaN(v))return;
-      if(k==='threshold_db'){$('thrv').textContent=v;moveMark(v)}
-      if(k==='logo_size')$('lsv').textContent=v;
+      if(OUT[k])$(OUT[k]).textContent=v;
+      if(k==='threshold_db')moveMark(v);
+      if(k==='vad_threshold')moveVMark(v);
       save(k,v,(el.tagName==='SELECT'||el.type==='checkbox')?0:400);
     });
   });
@@ -1022,8 +1128,8 @@ button:disabled{opacity:.4;cursor:default}
       if(el.id==='dev')return;
       if(el.type==='checkbox')el.checked=!!S[k];else el.value=S[k];
     });
-    $('thrv').textContent=S.threshold_db;moveMark(S.threshold_db);
-    $('lsv').textContent=S.logo_size;
+    Object.keys(OUT).forEach(function(k){if(k in S)$(OUT[k]).textContent=S[k]});
+    moveMark(S.threshold_db);moveVMark(S.vad_threshold);
     var has=!!S.logo_type,img=$('logoPrev'),u='/logo?v='+S.logo_ver;
     if(has){if(img.getAttribute('src')!==u)img.src=u}else img.removeAttribute('src');
     img.style.display=has?'block':'none';
@@ -1072,6 +1178,9 @@ button:disabled{opacity:.4;cursor:default}
     $('bStart').disabled=!idle;$('bMon').disabled=!idle;$('bStop').disabled=idle;
     $('bRestart').style.display=(E.pending_restart&&!idle)?'inline-block':'none';
     $('err').textContent=E.error||'';
+    $('warn').textContent=E.warning||'';
+    updatePause();
+    if(idle){$('pfill').style.width='0';$('pv').textContent='voice probability: off'}
     $('viewers').textContent=(E.viewers||0)+' viewer(s) connected';
     $('lagv').textContent=E.avg_lag!=null?('avg delay after a pause: '+E.avg_lag+' s'):'';
     if(idle){$('fill').style.width='0';$('fill').className='';$('db').textContent='— dBFS'}
@@ -1093,6 +1202,31 @@ button:disabled{opacity:.4;cursor:default}
   };
   $('bLogoDel').onclick=act('/api/logo/delete');
 
+  function updatePause(){
+    var b=$('bPause'),p=!!S.paused;
+    b.className=p?'on':'';
+    b.innerHTML=p?'&#9654; Resume captions (M)':'&#9208; Pause for music (M)';
+  }
+  $('bPause').onclick=function(){
+    S.paused=!S.paused;updatePause();   // instant feedback; the server confirms
+    save('paused',!!S.paused,0);
+  };
+  document.addEventListener('keydown',function(e){
+    if((e.key!=='m'&&e.key!=='M')||e.ctrlKey||e.metaKey||e.altKey)return;
+    var t=e.target&&e.target.tagName;
+    if(t==='INPUT'||t==='TEXTAREA'||t==='SELECT')return;
+    e.preventDefault();$('bPause').click();
+  });
+  function addDropped(ev){
+    var d=document.createElement('div');d.textContent=ev.text;
+    var s=document.createElement('small');s.textContent=ev.reason;d.appendChild(s);
+    var box=$('dropped');box.appendChild(d);
+    while(box.children.length>80)box.removeChild(box.firstChild);
+    box.scrollTop=box.scrollHeight;
+  }
+  $('bDropClear').onclick=function(){$('dropped').textContent=''};
+  function moveVMark(v){$('pmark').style.left=Math.max(0,Math.min(100,v*100))+'%'}
+
   function addLine(ev){
     var d=document.createElement('div');d.textContent=ev.text;
     var s=document.createElement('small');s.textContent=ev.lag.toFixed(1)+'s';d.appendChild(s);
@@ -1105,6 +1239,9 @@ button:disabled{opacity:.4;cursor:default}
       var pct=Math.max(0,Math.min(100,(ev.db+80)/80*100));
       $('fill').style.width=pct+'%';$('fill').className=ev.speaking?'sp':'';
       $('db').textContent=ev.db.toFixed(1)+' dBFS';
+      if(ev.prob==null){$('pfill').style.width='0';$('pv').textContent='voice probability: off (loudness only)'}
+      else{$('pfill').style.width=(ev.prob*100)+'%';$('pv').textContent='voice probability: '+ev.prob.toFixed(2)}
+    }else if(ev.type==='dropped'){addDropped(ev)
     }else if(ev.type==='state'){E=ev;renderState()}
     else if(ev.type==='partial'){$('partial').textContent='… '+ev.text}
     else if(ev.type==='final'){$('partial').textContent='';if(ev.text)addLine(ev)}
@@ -1124,10 +1261,11 @@ button:disabled{opacity:.4;cursor:default}
 # Startup
 # --------------------------------------------------------------------------
 def build(settings_path, fn_factory=None, source_factory=None, logpath=None,
-          logo_path=None):
+          logo_path=None, vad_factory=None):
     settings = Settings(settings_path)
     pub_hub, op_hub = Hub(40), Hub(30)
-    engine = Engine(settings, op_hub, pub_hub, fn_factory, source_factory, logpath)
+    engine = Engine(settings, op_hub, pub_hub, fn_factory, source_factory, logpath,
+                    vad_factory)
     return App(settings, engine, op_hub, pub_hub, logo_path)
 
 
