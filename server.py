@@ -552,16 +552,23 @@ VIEWER_HTML = r"""<!doctype html>
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--line)}
+header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg)}
+header::after{content:"";position:absolute;left:0;right:0;top:100%;height:32px;background:linear-gradient(var(--bg),transparent);pointer-events:none}
 #title{flex:1;font-weight:600;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none}
 .dot.on{background:var(--ok)}
 button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-width:44px;min-height:38px;cursor:pointer}
-main{padding:16px 16px 40vh;max-width:46rem;margin:0 auto}
+main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 16px;padding:12px 14px;border-radius:12px;background:var(--chip);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
-#log p{margin:0 0 .8em;font-size:var(--fs);line-height:1.45}
-#partial{color:var(--dim);font-size:var(--fs);line-height:1.45;min-height:1.45em}
+#log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
+#log p{margin:0 0 .75em;opacity:.45;transition:opacity .6s ease;animation:in .4s ease-out}
+#log p:nth-last-child(-n+3){opacity:.75}
+#log p:last-child{opacity:1}
+body.reading #log p{opacity:1}
+#partial{opacity:.5;min-height:1.5em}
+@keyframes in{from{opacity:.3;transform:translateY(10px)}}
+@media (prefers-reduced-motion:reduce){#log p{animation:none;transition:none}}
 #jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);box-shadow:0 2px 12px rgba(0,0,0,.3)}
 </style>
 </head>
@@ -593,10 +600,30 @@ main{padding:16px 16px 40vh;max-width:46rem;margin:0 auto}
   setSize(size);
   $('smaller').onclick=function(){setSize(size-2)};
   $('bigger').onclick=function(){setSize(size+2)};
+  var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
   function nearBottom(){return window.innerHeight+window.scrollY>=document.body.scrollHeight-90}
-  function toBottom(){window.scrollTo(0,document.body.scrollHeight)}
-  window.addEventListener('scroll',function(){stick=nearBottom();jump.style.display=stick?'none':'block'});
-  jump.onclick=function(){stick=true;toBottom();jump.style.display='none'};
+  function toBottom(smooth){
+    window.scrollTo({top:document.body.scrollHeight,behavior:(smooth&&!reduce)?'smooth':'auto'});
+  }
+  // Only the reader's own scrolling can pause auto-follow. Our own smooth
+  // scrolling must not be mistaken for the reader scrolling up.
+  var touching=false,touchTimer=null;
+  ['wheel','touchstart','touchmove','keydown','mousedown'].forEach(function(n){
+    window.addEventListener(n,function(){
+      touching=true;clearTimeout(touchTimer);
+      touchTimer=setTimeout(function(){touching=false},900);
+    },{passive:true});
+  });
+  window.addEventListener('scroll',function(){
+    if(nearBottom())stick=true;else if(touching)stick=false;
+    jump.style.display=stick?'none':'block';
+    document.body.classList.toggle('reading',!stick); // re-reading: show all text at full strength
+  });
+  jump.onclick=function(){
+    touching=false;clearTimeout(touchTimer); // the tap itself must not count as the reader scrolling away
+    stick=true;toBottom(true);jump.style.display='none';
+    document.body.classList.remove('reading');
+  };
   function refreshIdle(){idle.style.display=(log.children.length||live)?'none':'block'}
   function handle(ev){
     if(ev.type==='status'){
@@ -618,7 +645,7 @@ main{padding:16px 16px 40vh;max-width:46rem;margin:0 auto}
     }else if(ev.type==='clear'){
       log.textContent='';part.textContent='';refreshIdle();
     }
-    if(stick)toBottom();
+    if(stick)toBottom(true);
   }
   function connect(){
     var es=new EventSource('events');
