@@ -1,0 +1,18 @@
+# Audio recordings (too large for GitHub)
+*.aif
+*.aiff
+*.wav
+*.mp3
+*.m4a
+*.flac
+
+# Benchmark output
+out/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# macOS
+.DS_Store

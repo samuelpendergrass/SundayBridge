@@ -1,0 +1,973 @@
+#!/usr/bin/env python3
+"""
+Phase 3: web layer for live captions.
+
+Two web servers run in one process (standard library only, nothing to install):
+
+  Viewer page    http://<mini-ip>:8080   public page + live text stream
+  Operator panel http://<mini-ip>:8081   PIN-protected controls (input channel,
+                                         all detection/model settings, start/stop)
+
+Point your church app / tunnel ONLY at the viewer port (8080).
+Keep the operator port on your local network.
+
+Run:
+  python server.py
+  python server.py --autostart          # start captions immediately on launch
+
+The operator login is user "operator" and the PIN printed at startup (also
+saved in settings.json). All settings are saved to settings.json.
+"""
+import argparse
+import base64
+import hmac
+import json
+import queue
+import re
+import secrets
+import socket
+import sys
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import numpy as np
+
+import live
+
+HERE = Path(__file__).resolve().parent
+
+try:
+    from bench import INITIAL_PROMPT
+except Exception:  # noqa: BLE001
+    INITIAL_PROMPT = "Sermon at a Christian church."
+
+# --------------------------------------------------------------------------
+# Settings
+# --------------------------------------------------------------------------
+DEFAULTS = {
+    # input
+    "source": "device", "device": "", "channels": [0],
+    "file": "", "file_start": 0.0, "file_speed": 1.0,
+    # speech detection (change live)
+    "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3,
+    "min_speech": 0.2, "max_utt": 15.0, "partial_every": 1.5,
+    # transcription
+    "model": "mlx-community/whisper-large-v3-turbo", "language": "en",
+    "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "",
+    # viewers
+    "publish": True, "title": "Live Captions", "banner": "",
+    # private (not editable through the API)
+    "operator_pin": "",
+}
+
+# key -> (kind, ...constraints)
+SPEC = {
+    "source": ("choice", ["device", "file"]),
+    "device": ("str",), "channels": ("channels",),
+    "file": ("str",), "file_start": ("num", 0, 86400), "file_speed": ("num", 0.5, 8),
+    "threshold_db": ("num", -90, 0), "hangover": ("num", 0.2, 3),
+    "preroll": ("num", 0, 1.5), "min_speech": ("num", 0.1, 1),
+    "max_utt": ("num", 3, 30), "partial_every": ("num", 0.5, 10),
+    "model": ("str",), "language": ("str",), "prompt": ("str",),
+    "blocklist": ("str",), "corrections": ("str",),
+    "publish": ("bool",), "title": ("str",), "banner": ("str",),
+}
+
+# Changing these while running needs a restart of the audio/model.
+RESTART_KEYS = {"source", "device", "channels", "file", "file_start",
+                "file_speed", "model", "language"}
+
+
+def clean(key, v):
+    kind = SPEC[key]
+    t = kind[0]
+    if t == "num":
+        x = float(v)
+        if not (kind[1] <= x <= kind[2]):
+            raise ValueError(f"{key} must be between {kind[1]} and {kind[2]}")
+        return x
+    if t == "bool":
+        return bool(v)
+    if t == "choice":
+        if v not in kind[1]:
+            raise ValueError(f"{key} must be one of {kind[1]}")
+        return v
+    if t == "channels":
+        lst = sorted({int(c) for c in v})
+        if not lst or lst[0] < 0 or lst[-1] >= 128:
+            raise ValueError("choose at least one valid channel")
+        return lst
+    s = str(v)
+    if len(s) > 4000:
+        raise ValueError(f"{key} is too long")
+    return s
+
+
+class Settings:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+        self.d = json.loads(json.dumps(DEFAULTS))
+        if self.path.exists():
+            try:
+                saved = json.loads(self.path.read_text(encoding="utf-8"))
+                for k, v in saved.items():
+                    if k in DEFAULTS:
+                        self.d[k] = v
+            except Exception as e:  # noqa: BLE001
+                print(f"Could not read {self.path.name} ({e}); using defaults.",
+                      file=sys.stderr)
+        if not self.d.get("operator_pin"):
+            self.d["operator_pin"] = "".join(secrets.choice("0123456789") for _ in range(6))
+            self.save()
+
+    def save(self):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.d, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def update(self, changes):
+        """Validate everything first, then apply. Returns the set of changed keys."""
+        cleaned = {}
+        for k, v in changes.items():
+            if k not in SPEC:
+                raise ValueError(f"unknown setting: {k}")
+            cleaned[k] = clean(k, v)
+        with self.lock:
+            changed = {k for k, v in cleaned.items() if self.d.get(k) != v}
+            self.d.update(cleaned)
+            if changed:
+                self.save()
+        return changed
+
+    def public(self):
+        return {k: v for k, v in self.d.items() if k != "operator_pin"}
+
+
+class Cfg:
+    """Live attribute view of the settings dict, for live.run()."""
+
+    def __init__(self, d):
+        self._d = d
+
+    def __getattr__(self, k):
+        try:
+            return self._d[k]
+        except KeyError:
+            raise AttributeError(k) from None
+
+
+# --------------------------------------------------------------------------
+# Pub/sub for server-sent events
+# --------------------------------------------------------------------------
+class Hub:
+    def __init__(self, backlog=40):
+        self.lock = threading.Lock()
+        self.clients = set()
+        self.backlog = deque(maxlen=backlog)
+        self.status = None
+        self.seq = 0
+        self.boot = secrets.token_hex(4)
+
+    def subscribe(self):
+        q = queue.Queue(maxsize=300)
+        with self.lock:
+            self.clients.add(q)
+            if self.status:
+                q.put_nowait(self.status)
+            for ev in self.backlog:
+                q.put_nowait(ev)
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            self.clients.discard(q)
+
+    def publish(self, ev):
+        with self.lock:
+            if ev["type"] == "final" and ev.get("text"):
+                self.seq += 1
+                ev["seq"] = self.seq
+                self.backlog.append(ev)
+            elif ev["type"] == "status":
+                self.status = ev
+            elif ev["type"] == "clear":
+                self.backlog.clear()
+            targets = list(self.clients)
+        for q in targets:
+            try:
+                q.put_nowait(ev)
+            except queue.Full:
+                pass  # a stalled client just misses events
+
+    def count(self):
+        with self.lock:
+            return len(self.clients)
+
+
+# --------------------------------------------------------------------------
+# Engine: owns the audio thread and model
+# --------------------------------------------------------------------------
+def list_devices():
+    import sounddevice as sd
+
+    out = []
+    for i, d in enumerate(sd.query_devices()):
+        if d["max_input_channels"] > 0:
+            out.append({"index": i, "name": d["name"],
+                        "channels": int(d["max_input_channels"]),
+                        "rate": int(d["default_samplerate"])})
+    return out
+
+
+class Engine:
+    def __init__(self, settings, op_hub, pub_hub, fn_factory=None,
+                 source_factory=None, logpath=None):
+        self.s = settings
+        self.op_hub, self.pub_hub = op_hub, pub_hub
+        self.fn_factory = fn_factory or live.make_whisper_fn
+        self.source_factory = source_factory
+        self.lock = threading.RLock()
+        self.thread, self.stop_evt = None, None
+        self.state, self.error, self.pending_restart = "stopped", "", False
+        self.transcribing = True
+        self.lags = deque(maxlen=20)
+        self._last_level_t = 0.0
+        self._corr_src, self._corr = None, []
+        self.logf = open(logpath or HERE / "transcript.jsonl", "a", encoding="utf-8")
+
+    # ---- status -----------------------------------------------------------
+    def snapshot(self):
+        avg = sum(self.lags) / len(self.lags) if self.lags else None
+        return {"state": self.state, "error": self.error,
+                "pending_restart": self.pending_restart,
+                "avg_lag": None if avg is None else round(avg, 2),
+                "viewers": self.pub_hub.count()}
+
+    def push_status(self):
+        d = self.s.d
+        self.pub_hub.publish({
+            "type": "status", "boot": self.pub_hub.boot,
+            "live": self.state == "running" and bool(d["publish"]),
+            "title": d["title"], "banner": d["banner"]})
+
+    def _set_state(self, state, error=""):
+        self.state, self.error = state, error
+        self.op_hub.publish({"type": "state", **self.snapshot()})
+        self.push_status()
+
+    def after_settings(self, changed):
+        alive = self.thread is not None and self.thread.is_alive()
+        if alive and changed & RESTART_KEYS:
+            self.pending_restart = True
+        self.op_hub.publish({"type": "state", **self.snapshot()})
+        self.push_status()
+
+    # ---- lifecycle --------------------------------------------------------
+    def start(self, transcribe=True):
+        with self.lock:
+            if self.thread is not None and self.thread.is_alive():
+                return False
+            self.transcribing = transcribe
+            self.stop_evt = threading.Event()
+            self.pending_restart = False
+            self.thread = threading.Thread(
+                target=self._main, args=(self.stop_evt, transcribe), daemon=True)
+            self.thread.start()
+            return True
+
+    def stop(self):
+        with self.lock:
+            ev, t = self.stop_evt, self.thread
+        if ev:
+            ev.set()
+        if t and t.is_alive():
+            t.join(timeout=20)
+
+    def restart(self):
+        mode = self.transcribing
+        self.stop()
+        return self.start(mode)
+
+    def _resolve_device(self, name):
+        import sounddevice as sd
+
+        devs = [(i, d) for i, d in enumerate(sd.query_devices())
+                if d["max_input_channels"] > 0]
+        if name:
+            for i, d in devs:
+                if d["name"] == name:
+                    return i
+            raise ValueError(f"Input device not found: {name}")
+        for i, d in devs:  # default: prefer Dante Virtual Soundcard
+            if "dante" in d["name"].lower():
+                return i
+        default = sd.default.device[0]
+        if default is not None and default >= 0:
+            return default
+        if devs:
+            return devs[0][0]
+        raise ValueError("No audio input devices found")
+
+    def _make_source(self, stop):
+        d = self.s.d
+        if self.source_factory:
+            return self.source_factory(stop)
+        if d["source"] == "file":
+            p = Path(d["file"]).expanduser()
+            if not p.is_file():
+                raise ValueError(f"File not found: {d['file']}")
+            return live.file_source(str(p), d["file_start"], d["file_speed"], stop)
+        return live.device_source(self._resolve_device(d["device"]), d["channels"], stop)
+
+    def _main(self, stop, transcribe):
+        tx = None
+        error = ""
+        try:
+            self._set_state("loading" if transcribe else "monitoring")
+            if transcribe:
+                fn = self.fn_factory(self.s.d["model"], self.s.d["language"], self.s.d)
+                fn(np.zeros(live.SR, dtype=np.float32))  # warm-up / model load
+                if stop.is_set():
+                    return
+                tx = live.Transcriber(fn, self._emit)
+            source = self._make_source(stop)
+            self._set_state("running" if transcribe else "monitoring")
+            live.run(source, Cfg(self.s.d), tx or live.NullTranscriber(),
+                     on_level=self._on_level)
+        except Exception as e:  # noqa: BLE001
+            error = f"{type(e).__name__}: {e}"
+            print(f"[engine] {error}", file=sys.stderr)
+        finally:
+            if tx:
+                tx.close()
+            self._set_state("stopped", error)
+
+    # ---- events -----------------------------------------------------------
+    def _on_level(self, db, loud, in_speech):
+        now = time.time()
+        if now - self._last_level_t >= 0.1:
+            self._last_level_t = now
+            self.op_hub.publish({"type": "level", "db": round(float(db), 1),
+                                 "speaking": bool(in_speech or loud)})
+
+    def _fix(self, text):
+        src = self.s.d["corrections"]
+        if src != self._corr_src:
+            rules = []
+            for line in src.splitlines():
+                if "=>" in line:
+                    a, b = line.split("=>", 1)
+                    a, b = a.strip(), b.strip()
+                    if a:
+                        rules.append((re.compile(r"\b" + re.escape(a) + r"\b", re.I), b))
+            self._corr, self._corr_src = rules, src
+        for rx, b in self._corr:
+            text = rx.sub(lambda m, b=b: b, text)
+        return text
+
+    def _emit(self, ev):
+        text = self._fix(ev["text"])
+        ev = {**ev, "text": text}
+        publish = bool(self.s.d["publish"])
+        if ev["type"] == "final" and text:
+            self.lags.append(ev["lag"])
+            self.logf.write(json.dumps({**ev, "published": publish},
+                                       ensure_ascii=False) + "\n")
+            self.logf.flush()
+        self.op_hub.publish(dict(ev))
+        if publish:
+            self.pub_hub.publish({"type": ev["type"], "text": text})
+
+
+# --------------------------------------------------------------------------
+# HTTP
+# --------------------------------------------------------------------------
+class App:
+    def __init__(self, settings, engine, op_hub, pub_hub):
+        self.s, self.engine = settings, engine
+        self.op_hub, self.pub_hub = op_hub, pub_hub
+        self.pin = settings.d["operator_pin"]
+
+    def state(self):
+        try:
+            devices, dev_err = list_devices(), ""
+        except Exception as e:  # noqa: BLE001
+            devices, dev_err = [], f"{type(e).__name__}: {e}"
+        return {"settings": self.s.public(), "engine": self.engine.snapshot(),
+                "devices": devices, "device_error": dev_err}
+
+
+def sse_loop(h, hub):
+    h.send_response(200)
+    h.send_header("Content-Type", "text/event-stream; charset=utf-8")
+    h.send_header("Cache-Control", "no-cache")
+    h.send_header("X-Accel-Buffering", "no")
+    h.send_header("Connection", "keep-alive")
+    h.end_headers()
+    q = hub.subscribe()
+    try:
+        h.wfile.write(b"retry: 2000\n\n")
+        h.wfile.flush()
+        while True:
+            try:
+                ev = q.get(timeout=15)
+                data = b"data: " + json.dumps(ev, ensure_ascii=False).encode("utf-8") + b"\n\n"
+            except queue.Empty:
+                data = b": ping\n\n"
+            h.wfile.write(data)
+            h.wfile.flush()
+    except OSError:
+        pass
+    finally:
+        hub.unsubscribe(q)
+
+
+def send(h, code, body, ctype="text/html; charset=utf-8", extra=None):
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    h.send_response(code)
+    h.send_header("Content-Type", ctype)
+    h.send_header("Content-Length", str(len(body)))
+    h.send_header("Cache-Control", "no-cache")
+    for k, v in (extra or {}).items():
+        h.send_header(k, v)
+    h.end_headers()
+    h.wfile.write(body)
+
+
+def send_json(h, code, obj):
+    send(h, code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
+
+
+def make_public_handler(app):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            try:
+                if path in ("/", "/index.html"):
+                    send(self, 200, VIEWER_HTML)
+                elif path == "/events":
+                    sse_loop(self, app.pub_hub)
+                elif path == "/healthz":
+                    send(self, 200, "ok", "text/plain")
+                else:
+                    send(self, 404, "Not found", "text/plain")
+            except OSError:
+                pass
+
+    return H
+
+
+def make_operator_handler(app):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _authed(self):
+            h = self.headers.get("Authorization", "")
+            if h.startswith("Basic "):
+                try:
+                    _, _, pw = base64.b64decode(h[6:]).decode("utf-8").partition(":")
+                except Exception:  # noqa: BLE001
+                    return False
+                return hmac.compare_digest(pw.encode(), app.pin.encode())
+            return False
+
+        def _deny(self):
+            send(self, 401, "Operator login required", "text/plain",
+                 {"WWW-Authenticate": 'Basic realm="Captions operator"'})
+
+        def do_GET(self):
+            if not self._authed():
+                return self._deny()
+            path = self.path.split("?")[0]
+            try:
+                if path in ("/", "/index.html"):
+                    send(self, 200, OPERATOR_HTML)
+                elif path == "/events":
+                    sse_loop(self, app.op_hub)
+                elif path == "/api/state":
+                    send_json(self, 200, app.state())
+                else:
+                    send(self, 404, "Not found", "text/plain")
+            except OSError:
+                pass
+
+        def do_POST(self):
+            if not self._authed():
+                return self._deny()
+            # A custom header cannot be sent by another website without our
+            # permission, which blocks cross-site request forgery.
+            if self.headers.get("X-Requested-With") != "operator":
+                return send_json(self, 403, {"error": "missing X-Requested-With"})
+            path = self.path.split("?")[0]
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+                eng = app.engine
+                if path == "/api/settings":
+                    if not isinstance(body, dict):
+                        raise ValueError("expected an object")
+                    eng.after_settings(app.s.update(body))
+                elif path == "/api/start":
+                    eng.start(True)
+                elif path == "/api/monitor":
+                    eng.start(False)
+                elif path == "/api/stop":
+                    eng.stop()
+                elif path == "/api/restart":
+                    eng.restart()
+                elif path == "/api/clear":
+                    app.pub_hub.publish({"type": "clear"})
+                else:
+                    return send(self, 404, "Not found", "text/plain")
+                send_json(self, 200, app.state())
+            except (ValueError, TypeError, json.JSONDecodeError) as e:
+                send_json(self, 400, {"error": str(e)})
+            except OSError:
+                pass
+
+    return H
+
+
+# --------------------------------------------------------------------------
+# Pages
+# --------------------------------------------------------------------------
+VIEWER_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Captions</title>
+<style>
+:root{--bg:#fff;--fg:#17171a;--dim:#6b6b73;--line:#e6e6ea;--chip:#f2f2f5;--ok:#1a9e55;--warn:#d98a00;--fs:24px}
+@media (prefers-color-scheme:dark){:root{--bg:#101012;--fg:#f0f0f3;--dim:#9b9ba5;--line:#26262b;--chip:#1b1b1f}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
+header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--line)}
+#title{flex:1;font-weight:600;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none}
+.dot.on{background:var(--ok)}
+button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-width:44px;min-height:38px;cursor:pointer}
+main{padding:16px 16px 40vh;max-width:46rem;margin:0 auto}
+#banner{display:none;margin:0 0 16px;padding:12px 14px;border-radius:12px;background:var(--chip);font-size:17px}
+#idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
+#log p{margin:0 0 .8em;font-size:var(--fs);line-height:1.45}
+#partial{color:var(--dim);font-size:var(--fs);line-height:1.45;min-height:1.45em}
+#jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);box-shadow:0 2px 12px rgba(0,0,0,.3)}
+</style>
+</head>
+<body>
+<header>
+  <span id="dot" class="dot" title="Connection"></span>
+  <div id="title">Live Captions</div>
+  <button id="smaller" aria-label="Smaller text">A&minus;</button>
+  <button id="bigger" aria-label="Larger text">A+</button>
+</header>
+<main>
+  <div id="banner"></div>
+  <div id="idle">Captions will appear here when the service begins.</div>
+  <div id="log"></div>
+  <div id="partial"></div>
+</main>
+<button id="jump">Jump to live &darr;</button>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var log=$('log'),part=$('partial'),idle=$('idle'),banner=$('banner'),jump=$('jump');
+  var lastSeq=0,boot=null,stick=true,live=false,size=24;
+  try{size=parseInt(localStorage.getItem('fs'),10)||24}catch(e){}
+  function setSize(n){
+    size=Math.max(14,Math.min(64,n));
+    document.documentElement.style.setProperty('--fs',size+'px');
+    try{localStorage.setItem('fs',size)}catch(e){}
+  }
+  setSize(size);
+  $('smaller').onclick=function(){setSize(size-2)};
+  $('bigger').onclick=function(){setSize(size+2)};
+  function nearBottom(){return window.innerHeight+window.scrollY>=document.body.scrollHeight-90}
+  function toBottom(){window.scrollTo(0,document.body.scrollHeight)}
+  window.addEventListener('scroll',function(){stick=nearBottom();jump.style.display=stick?'none':'block'});
+  jump.onclick=function(){stick=true;toBottom();jump.style.display='none'};
+  function refreshIdle(){idle.style.display=(log.children.length||live)?'none':'block'}
+  function handle(ev){
+    if(ev.type==='status'){
+      if(ev.boot&&ev.boot!==boot){boot=ev.boot;lastSeq=0}
+      live=!!ev.live;
+      if(ev.title){$('title').textContent=ev.title;document.title=ev.title}
+      banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
+      refreshIdle();
+    }else if(ev.type==='partial'){
+      part.textContent=ev.text;
+    }else if(ev.type==='final'){
+      part.textContent='';
+      if(ev.text&&ev.seq>lastSeq){
+        lastSeq=ev.seq;
+        var p=document.createElement('p');p.textContent=ev.text;log.appendChild(p);
+        while(log.children.length>400)log.removeChild(log.firstChild);
+        refreshIdle();
+      }
+    }else if(ev.type==='clear'){
+      log.textContent='';part.textContent='';refreshIdle();
+    }
+    if(stick)toBottom();
+  }
+  function connect(){
+    var es=new EventSource('events');
+    es.onopen=function(){$('dot').className='dot on'};
+    es.onerror=function(){$('dot').className='dot'};
+    es.onmessage=function(m){try{handle(JSON.parse(m.data))}catch(e){}};
+  }
+  connect();
+})();
+</script>
+</body>
+</html>
+"""
+
+OPERATOR_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Captions Operator</title>
+<style>
+:root{--bg:#f5f5f7;--card:#fff;--fg:#17171a;--dim:#6b6b73;--line:#e1e1e6;--acc:#2458c9;--ok:#1a9e55;--bad:#c62828;--warn:#d98a00}
+@media (prefers-color-scheme:dark){:root{--bg:#0d0d0f;--card:#17171a;--fg:#f0f0f3;--dim:#9b9ba5;--line:#2a2a30;--acc:#7fb0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:70rem;margin:0 auto;padding:14px}
+h1{font-size:18px;margin:0}
+h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 10px}
+.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.span{grid-column:1/-1}
+label{display:block;font-size:13px;color:var(--dim);margin:10px 0 3px}
+input[type=text],input[type=number],select,textarea{width:100%;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+textarea{min-height:84px;resize:vertical}
+input[type=range]{width:100%}
+button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:9px;padding:8px 14px;cursor:pointer}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.danger{color:var(--bad);border-color:var(--bad)}
+button:disabled{opacity:.4;cursor:default}
+.pill{padding:4px 12px;border-radius:99px;background:var(--line);font-size:13px;font-weight:600}
+.pill.run{background:var(--ok);color:#fff}.pill.mon{background:var(--warn);color:#fff}
+.meter{position:relative;height:26px;border-radius:7px;background:var(--bg);border:1px solid var(--line);overflow:hidden}
+#fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dim);transition:width .08s linear}
+#fill.sp{background:var(--ok)}
+#mark{position:absolute;top:0;bottom:0;width:2px;background:var(--bad)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.chans{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.chans button{min-width:44px;padding:6px 0}
+.chans button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.note{font-size:12px;color:var(--dim);margin-top:4px}
+#err{color:var(--bad);font-size:13px;margin:6px 0 0;white-space:pre-wrap}
+#msg{color:var(--bad);font-size:13px}
+#lines{height:230px;overflow:auto;font-size:14px}
+#lines div{padding:3px 0;border-bottom:1px solid var(--line)}
+#lines small{color:var(--dim);margin-left:8px}
+#partial{color:var(--dim);min-height:1.4em;margin-top:6px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sw{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--fg);margin:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>Captions operator</h1>
+    <span id="pill" class="pill">Stopped</span>
+    <button id="bStart" class="primary">Start captions</button>
+    <button id="bMon">Monitor input only</button>
+    <button id="bStop" class="danger">Stop</button>
+    <button id="bRestart" style="display:none">Restart to apply changes</button>
+    <span style="flex:1"></span>
+    <label class="sw"><input type="checkbox" data-k="publish"> Publish to viewers</label>
+    <button id="bClear">Clear viewer screen</button>
+  </div>
+  <div id="err"></div><div id="msg"></div>
+
+  <div class="grid">
+    <div class="card span">
+      <h2>Input level</h2>
+      <div class="meter"><div id="fill"></div><div id="mark"></div></div>
+      <div class="row" style="margin-top:6px">
+        <span id="db" class="note">&mdash; dBFS</span>
+        <span class="note">Red line = speech threshold. The bar turns green when speech is detected.</span>
+      </div>
+      <label>Speech threshold <output id="thrv"></output> dBFS</label>
+      <input type="range" data-k="threshold_db" min="-80" max="-10" step="1">
+    </div>
+
+    <div class="card">
+      <h2>Input</h2>
+      <label>Source</label>
+      <select data-k="source"><option value="device">Live audio device</option><option value="file">Replay a recording (testing)</option></select>
+      <div id="devBox">
+        <label>Audio device</label>
+        <select id="dev" data-k="device"></select>
+        <label>Channels <span class="note">(pick one, or several to mix them)</span></label>
+        <div id="chans" class="chans"></div>
+        <div class="note" id="devErr"></div>
+      </div>
+      <div id="fileBox" style="display:none">
+        <label>Recording path</label>
+        <input type="text" data-k="file" placeholder="/Users/you/service.wav">
+        <div class="two">
+          <div><label>Start at (seconds)</label><input type="number" data-k="file_start" min="0" step="1"></div>
+          <div><label>Speed</label><input type="number" data-k="file_speed" min="0.5" max="8" step="0.5"></div>
+        </div>
+      </div>
+      <div class="note">Changing input or model needs a restart (a button appears).</div>
+    </div>
+
+    <div class="card">
+      <h2>Sentence detection (applies instantly)</h2>
+      <label>Pause that ends a sentence (s)</label><input type="number" data-k="hangover" min="0.2" max="3" step="0.1">
+      <label>Lead-in kept before speech (s)</label><input type="number" data-k="preroll" min="0" max="1.5" step="0.1">
+      <label>Minimum speech to trigger (s)</label><input type="number" data-k="min_speech" min="0.1" max="1" step="0.05">
+      <label>Longest sentence before a forced cut (s)</label><input type="number" data-k="max_utt" min="3" max="30" step="1">
+      <label>Live preview refresh (s)</label><input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
+    </div>
+
+    <div class="card">
+      <h2>Transcription</h2>
+      <label>Model</label>
+      <input type="text" data-k="model" list="models">
+      <datalist id="models">
+        <option value="mlx-community/whisper-large-v3-turbo">
+        <option value="mlx-community/whisper-small-mlx">
+        <option value="mlx-community/whisper-base-mlx">
+      </datalist>
+      <label>Spoken language (code)</label>
+      <input type="text" data-k="language" list="langs">
+      <datalist id="langs"><option value="en"><option value="es"></datalist>
+      <label>Vocabulary hint (names, places, scripture books)</label>
+      <textarea data-k="prompt"></textarea>
+      <div class="note">Prompt and lists below apply to the next sentence.</div>
+    </div>
+
+    <div class="card">
+      <h2>Text clean-up</h2>
+      <label>Always correct (one per line: wrong =&gt; right)</label>
+      <textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>
+      <label>Ignore these phrases when they are the whole output (one per line)</label>
+      <textarea data-k="blocklist" placeholder="thanks for watching"></textarea>
+    </div>
+
+    <div class="card">
+      <h2>Viewer page</h2>
+      <label>Title</label><input type="text" data-k="title">
+      <label>Announcement banner (blank = none)</label><input type="text" data-k="banner" placeholder="Welcome! Service starts at 10:00">
+      <div class="note" id="viewers"></div>
+    </div>
+
+    <div class="card span">
+      <div class="row"><h2>What viewers are seeing</h2><span id="lagv" class="note"></span></div>
+      <div id="lines"></div>
+      <div id="partial"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var S={},E={},DEV=[],timers={};
+  var HDR={'X-Requested-With':'operator','Content-Type':'application/json'};
+
+  function api(path,body){
+    return fetch(path,{method:body===undefined?'GET':'POST',headers:HDR,
+      body:body===undefined?undefined:JSON.stringify(body)}).then(function(r){
+      return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j});
+    });
+  }
+  function msg(t){$('msg').textContent=t||''}
+  function applyState(st){
+    if(st.settings)S=st.settings;
+    if(st.engine)E=st.engine;
+    if(st.devices)DEV=st.devices;
+    $('devErr').textContent=st.device_error||'';
+    fill();renderState();
+  }
+  function save(k,v,delay){
+    clearTimeout(timers[k]);
+    timers[k]=setTimeout(function(){
+      var o={};o[k]=v;
+      api('/api/settings',o).then(function(s){msg('');applyState(s)}).catch(function(e){msg(k+': '+e.message)});
+    },delay||0);
+  }
+  function val(el){
+    if(el.type==='checkbox')return el.checked;
+    if(el.type==='number'||el.type==='range')return parseFloat(el.value);
+    return el.value;
+  }
+  // generic binding for every control with data-k
+  Array.prototype.forEach.call(document.querySelectorAll('[data-k]'),function(el){
+    var k=el.getAttribute('data-k');
+    var ev=(el.tagName==='SELECT'||el.type==='checkbox')?'change':'input';
+    el.addEventListener(ev,function(){
+      var v=val(el);
+      if(typeof v==='number'&&isNaN(v))return;
+      if(k==='threshold_db'){$('thrv').textContent=v;moveMark(v)}
+      save(k,v,(el.tagName==='SELECT'||el.type==='checkbox')?0:400);
+    });
+  });
+  function fill(){
+    Array.prototype.forEach.call(document.querySelectorAll('[data-k]'),function(el){
+      var k=el.getAttribute('data-k');
+      if(document.activeElement===el||!(k in S))return;
+      if(el.id==='dev')return;
+      if(el.type==='checkbox')el.checked=!!S[k];else el.value=S[k];
+    });
+    $('thrv').textContent=S.threshold_db;moveMark(S.threshold_db);
+    var isFile=S.source==='file';
+    $('devBox').style.display=isFile?'none':'block';
+    $('fileBox').style.display=isFile?'block':'none';
+    renderDevices();
+  }
+  function renderDevices(){
+    var sel=$('dev');
+    if(document.activeElement!==sel){
+      sel.innerHTML='';
+      var auto=document.createElement('option');auto.value='';auto.textContent='Auto (Dante if present)';sel.appendChild(auto);
+      DEV.forEach(function(d){
+        var o=document.createElement('option');o.value=d.name;
+        o.textContent=d.name+' ('+d.channels+' ch, '+d.rate+' Hz)';sel.appendChild(o);
+      });
+      sel.value=S.device||'';
+    }
+    // channel buttons for the selected device
+    var d=DEV.filter(function(x){return x.name===S.device})[0]
+          ||DEV.filter(function(x){return /dante/i.test(x.name)})[0]||DEV[0];
+    var n=Math.min(d?d.channels:2,64),box=$('chans');box.innerHTML='';
+    var chosen=S.channels||[0];
+    for(var i=0;i<n;i++){(function(i){
+      var b=document.createElement('button');b.textContent=i+1;
+      if(chosen.indexOf(i)>=0)b.className='on';
+      b.onclick=function(){
+        var c=chosen.slice(),j=c.indexOf(i);
+        if(j>=0){if(c.length>1)c.splice(j,1)}else c.push(i);
+        c.sort(function(a,b){return a-b});save('channels',c,0);
+      };
+      box.appendChild(b);
+    })(i)}
+  }
+  function moveMark(v){$('mark').style.left=Math.max(0,Math.min(100,(v+80)/80*100))+'%'}
+
+  var LABEL={stopped:'Stopped',loading:'Loading model…',running:'Live',monitoring:'Monitoring'};
+  function renderState(){
+    var st=E.state||'stopped',pill=$('pill');
+    pill.textContent=LABEL[st]||st;
+    pill.className='pill'+(st==='running'?' run':st==='monitoring'||st==='loading'?' mon':'');
+    var idle=st==='stopped';
+    $('bStart').disabled=!idle;$('bMon').disabled=!idle;$('bStop').disabled=idle;
+    $('bRestart').style.display=(E.pending_restart&&!idle)?'inline-block':'none';
+    $('err').textContent=E.error||'';
+    $('viewers').textContent=(E.viewers||0)+' viewer(s) connected';
+    $('lagv').textContent=E.avg_lag!=null?('avg delay after a pause: '+E.avg_lag+' s'):'';
+    if(idle){$('fill').style.width='0';$('fill').className='';$('db').textContent='— dBFS'}
+  }
+  function act(path){return function(){msg('');api(path,{}).then(applyState).catch(function(e){msg(e.message)})}}
+  $('bStart').onclick=act('/api/start');$('bMon').onclick=act('/api/monitor');
+  $('bStop').onclick=act('/api/stop');$('bRestart').onclick=act('/api/restart');
+  $('bClear').onclick=function(){$('lines').textContent='';act('/api/clear')()};
+
+  function addLine(ev){
+    var d=document.createElement('div');d.textContent=ev.text;
+    var s=document.createElement('small');s.textContent=ev.lag.toFixed(1)+'s';d.appendChild(s);
+    var box=$('lines');box.appendChild(d);
+    while(box.children.length>60)box.removeChild(box.firstChild);
+    box.scrollTop=box.scrollHeight;
+  }
+  function handle(ev){
+    if(ev.type==='level'){
+      var pct=Math.max(0,Math.min(100,(ev.db+80)/80*100));
+      $('fill').style.width=pct+'%';$('fill').className=ev.speaking?'sp':'';
+      $('db').textContent=ev.db.toFixed(1)+' dBFS';
+    }else if(ev.type==='state'){E=ev;renderState()}
+    else if(ev.type==='partial'){$('partial').textContent='… '+ev.text}
+    else if(ev.type==='final'){$('partial').textContent='';if(ev.text)addLine(ev)}
+  }
+  var es=new EventSource('events');
+  es.onmessage=function(m){try{handle(JSON.parse(m.data))}catch(e){}};
+  api('/api/state').then(applyState).catch(function(e){msg(e.message)});
+  setInterval(function(){api('/api/state').then(function(s){E=s.engine;renderState()}).catch(function(){})},5000);
+})();
+</script>
+</body>
+</html>
+"""
+
+
+# --------------------------------------------------------------------------
+# Startup
+# --------------------------------------------------------------------------
+def build(settings_path, fn_factory=None, source_factory=None, logpath=None):
+    settings = Settings(settings_path)
+    pub_hub, op_hub = Hub(40), Hub(30)
+    engine = Engine(settings, op_hub, pub_hub, fn_factory, source_factory, logpath)
+    return App(settings, engine, op_hub, pub_hub)
+
+
+def serve(app, viewer_addr, operator_addr):
+    pub = ThreadingHTTPServer(viewer_addr, make_public_handler(app))
+    op = ThreadingHTTPServer(operator_addr, make_operator_handler(app))
+    for srv in (pub, op):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    app.engine.push_status()
+    return pub, op
+
+
+def lan_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except OSError:
+        return "127.0.0.1"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--viewer-port", type=int, default=8080)
+    ap.add_argument("--operator-port", type=int, default=8081)
+    ap.add_argument("--operator-host", default="0.0.0.0",
+                    help="use 127.0.0.1 to allow the operator panel from this Mac only")
+    ap.add_argument("--autostart", action="store_true")
+    args = ap.parse_args()
+
+    app = build(HERE / "settings.json")
+    try:
+        pub, op = serve(app, ("0.0.0.0", args.viewer_port),
+                        (args.operator_host, args.operator_port))
+    except OSError as e:
+        sys.exit(f"Could not open a port ({e}). Is another copy already running?")
+    ip = lan_ip()
+    print("\nLive captions server running.")
+    print(f"  Viewers  : http://{ip}:{args.viewer_port}")
+    print(f"  Operator : http://{ip}:{args.operator_port}   user: operator   PIN: {app.pin}")
+    print("  Ctrl-C to quit.\n")
+    if args.autostart:
+        app.engine.start(True)
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nShutting down ...")
+        app.engine.stop()
+        pub.shutdown()
+        op.shutdown()
+
+
+if __name__ == "__main__":
+    main()
