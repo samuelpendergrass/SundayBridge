@@ -198,14 +198,20 @@ def main():
     assert live.filter_segments([seg("Amen."), seg("Amen."), seg("Thank you, Jesus.")], {}) == \
         "Amen. Amen. Thank you, Jesus."
 
-    # over a band, shaky text is dropped; clear speech and a quiet room are not touched
-    band = (0.1 * np.sin(2 * np.pi * 220 * np.arange(3 * SR) / SR)).astype(np.float32)   # about -23 dB
-    quiet3 = np.zeros(3 * SR, dtype=np.float32)
+    # over a band, shaky text is dropped; clear speech with pauses, and a quiet room, are not touched
+    band = (0.1 * np.sin(2 * np.pi * 220 * np.arange(3 * SR) / SR)).astype(np.float32)   # steady, about -23 dB
+    speech = band.copy()
+    speech[SR // 2:SR] = 0                                  # a pause: the quietest tenth is silence
+    speech[int(1.8 * SR):int(2.3 * SR)] = 0
+    quiet3 = (0.005 * np.sin(2 * np.pi * 220 * np.arange(3 * SR) / SR)).astype(np.float32)  # steady but -49 dB
     sg = [{"text": "sure", "avg_logprob": -0.2}, {"text": "guess", "avg_logprob": -0.7}]
     why = []
-    assert [x["text"] for x in live.drop_unsure_over_band(band, sg, -26.0, -0.45, lambda t, r: why.append(r))] == ["sure"]
-    assert why and "music" in why[0], why
-    assert len(live.drop_unsure_over_band(quiet3, sg, -26.0, -0.45)) == 2
+    out = live.drop_unsure_over_band(band, sg, 6.0, -32.0, -0.45, lambda t, r: why.append(r))
+    assert [x["text"] for x in out] == ["sure"] and "music" in why[0], (out, why)
+    assert len(live.drop_unsure_over_band(speech, sg, 6.0, -32.0, -0.45)) == 2     # pauses: not a band
+    assert len(live.drop_unsure_over_band(quiet3, sg, 6.0, -32.0, -0.45)) == 2     # too quiet to be music
+    assert len(live.drop_unsure_over_band(band * 0.5, sg, 6.0, -32.0, -0.45)) == 1  # same band mixed 6 dB lower: still caught
+    assert len(live.drop_unsure_over_band(band * 0.2, sg, 6.0, -32.0, -0.45)) == 2  # -37 dB: under the minimum level
 
     # tuning stats: one record per segment, with the scores, the loudness and why it was dropped
     got = []

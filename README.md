@@ -157,12 +157,17 @@ time, the model's scores, the loudness of the line and of its quietest tenth (`f
 band plays steadily under a voice) and a tonal/noise measure (`flatness`). Fill the first column with
 `S` (spoken) or `M` (sung) to see which numbers separate them.
 
-### Music filter (live 1.9.3, server 1.11.1)
+### Music filter (live 1.9.4, server 1.11.2)
 
-Over a steady band, Whisper writes sung words and gets many wrong. When the quietest tenth of a line
-is still loud (`band_floor_db`, default -26 dB; right for the 11/14 feed, check it against yours), a
-segment must have at least `band_min_logprob` (default -0.30) confidence to be shown. The default leans toward cutting
-too much while music plays: in the 11/14 stats run it removes 79 of the 88 lines shown over the band,
-including most guessed lyrics and some real speech over the music. The sermon is not affected: in the 463 seven-second
-windows between minutes 22 and 76, none had a quiet floor above -26 dB. Raise the number toward -0.45 to let more through. Turn it off with the "Over music" switch
-on the operator page. A run of three or more identical segments (Whisper looping) is kept once.
+Over a steady band, Whisper writes sung words and gets many wrong. A band never stops, so the
+quietest tenth of a line stays close to the line's own level; speech has pauses, so its quietest
+tenth falls far below its level. When the two are within `band_gap_db` (default 6 dB) and the line is
+louder than `band_min_level_db` (default -32 dB, so a quiet room does not count), a segment needs at
+least `band_min_logprob` (default -0.30) confidence to be shown. This leans toward cutting too much
+while music plays; raise the confidence number toward -0.45 to let more through. Because a line is
+compared with itself, it does not depend on how loud the mix is.
+
+Checked on both recordings in 7-second windows: 11/14 worship 116 of 120 flagged, sermon 4 of 463;
+11/28 music 75 of 86 flagged, sermon 3 of 307. (A fixed -26 dB cutoff caught only 11 of 86 on 11/28.)
+Turn the filter off with the "Over music" switch on the operator page. A run of three or more
+identical segments (Whisper looping) is kept once.
