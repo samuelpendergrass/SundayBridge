@@ -10,6 +10,9 @@ Usage:
   python bench_translate.py --llm-model mlx-community/Qwen2.5-3B-Instruct-4bit
   python bench_translate.py --backends llm        # only one backend
   python bench_translate.py --glossary glossary.txt
+  python bench_translate.py --from-log --group    # translate whole sentences, as the
+                                                  # server does (lines that start in
+                                                  # lower case continue the one above)
 
 Prints per-sentence time and both translations side by side, then a summary
 (average and slowest time per sentence). Results are also saved to
@@ -27,7 +30,7 @@ import os
 import sys
 import time
 
-from translate import BACKENDS, DEFAULT_MODELS, make_translator
+from translate import BACKENDS, DEFAULT_MODELS, GroupTracker, join_texts, make_translator
 
 SAMPLES = [
     "Good morning, church. It is so good to see you all here today.",
@@ -69,6 +72,8 @@ def main():
     ap.add_argument("--marian-model", default=DEFAULT_MODELS["marian"])
     ap.add_argument("--llm-model", default=DEFAULT_MODELS["llm"])
     ap.add_argument("--glossary", help="file with lines like: Romans => Romanos")
+    ap.add_argument("--group", action="store_true",
+                    help="join lines that continue a sentence before translating")
     ap.add_argument("--no-context", action="store_true",
                     help="don't give the LLM the previous sentences")
     args = ap.parse_args()
@@ -82,6 +87,15 @@ def main():
         sents = SAMPLES
     if not sents:
         sys.exit("No sentences to translate.")
+    if args.group:
+        tracker, groups = GroupTracker(), []
+        for s in sents:
+            g, cont = tracker.add(s)
+            if not cont:
+                groups.append(g)
+        sents = [join_texts(g["texts"]) for g in groups]
+        print(f"{len(groups)} sentences from the log lines (lines that continue the one "
+              "above were joined).")
     glossary = ""
     if args.glossary:
         with open(args.glossary, encoding="utf-8") as f:

@@ -79,7 +79,44 @@ panel shows why.
 Only finished sentences are translated (not the live preview). Spanish viewers
 see "…" while the preview is running.
 
-`python test_translation_flow.py` checks the plumbing without any model.
+### Shorter lines and smoother Spanish
+
+- **Line length:** lower *Longest sentence before a forced cut* (try 7 to 8 s) in
+  the operator panel. When a long stretch has no pause, the cut now happens at the
+  quietest moment in the last *Forced cut looks back* seconds (default 2.5), not
+  at the exact limit, and the audio after the cut starts the next line.
+- **Continuing lines:** Whisper starts a line in lower case when it continues the
+  one above (a cut in the middle of a sentence). The Spanish then follows the whole
+  sentence: the continuing line is hidden in Spanish mode and the Spanish above it
+  is retranslated from the full sentence. English lines stay short. A sentence is
+  joined from at most 3 lines and 45 words. Turn this off with *Retranslate the
+  whole sentence when a line continues*.
+- `python bench_translate.py --from-log --group` shows what the translators produce
+  for whole sentences.
+
+### Previous line as context for Whisper
+
+Whisper is given the last 30 words of the previous finished line (after your
+corrections) after the vocabulary hint, so it knows how a sentence began and which
+names are in play. Change it in the operator panel (*Words of the previous line
+given to Whisper*, 0 = off); it applies from the next line. The context is dropped
+after a 30 s gap and when you restart.
+
+To measure whether it helps on your own recording:
+
+```bash
+python bench_cuts.py service.wav --start 600 --duration 300 --context-words 0 30 60
+python bench_cuts.py service.wav --start 600 --duration 300 --reference ref.txt   # best
+```
+
+It replays the clip through the same cutting and filtering as the live captions
+using your `settings.json`, once per setting, and prints the word error rate.
+Without `--reference` it compares against one Whisper run over the whole clip.
+Read `out/cuts-ctx0.txt` against `out/cuts-ctx30.txt` too: a context can make
+Whisper repeat a line, which a number won't show.
+
+`python test_translation_flow.py` and `python test_live_cut.py` check the
+plumbing and the quiet-moment cut without any model.
 
 ## Next phases
 

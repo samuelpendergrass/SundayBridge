@@ -19,6 +19,11 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.7.0  Whisper gets the end of the previous line as context (setting
+         "Words of the previous line given to Whisper").
+  1.6.0  Spanish follows whole sentences: a line that continues the previous one
+         is retranslated together with it and replaces the earlier Spanish.
+         Setting for how far back a forced cut looks for a quiet moment.
   1.5.0  Spanish translation (translate.py): Spanish text follows each English
          sentence, and phone viewers get an English / Español toggle.
   1.4.0  Version numbers shown at startup and on the operator page; refuses to
@@ -29,7 +34,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.5.0"
+__version__ = "1.7.0"
 MIN_LIVE = (1, 2, 0)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -83,7 +88,7 @@ DEFAULTS = {
     "file": "", "file_start": 0.0, "file_speed": 1.0,
     # speech detection (change live)
     "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3,
-    "min_speech": 0.2, "max_utt": 15.0, "partial_every": 1.5,
+    "min_speech": 0.2, "max_utt": 15.0, "partial_every": 1.5, "cut_search": 2.5,
     # voice detection: "energy" = loudness only, "neural" = loudness + Silero voice check
     "vad_mode": "energy", "vad_threshold": 0.5,
     # output filters (change live)
@@ -94,8 +99,10 @@ DEFAULTS = {
     # transcription
     "model": "mlx-community/whisper-large-v3-turbo", "language": "en",
     "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "",
+    "context_words": 30,
     # Spanish translation: "off", "marian" or "llm" (see translate.py)
     "translate": "off", "translate_model": "", "translate_glossary": "",
+    "translate_group": True,
     # viewers
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
@@ -114,14 +121,17 @@ SPEC = {
     "threshold_db": ("num", -90, 0), "hangover": ("num", 0.2, 3),
     "preroll": ("num", 0, 1.5), "min_speech": ("num", 0.1, 1),
     "max_utt": ("num", 3, 30), "partial_every": ("num", 0.5, 10),
+    "cut_search": ("num", 0, 8),
     "vad_mode": ("choice", ["energy", "neural"]), "vad_threshold": ("num", 0.05, 0.99),
     "max_no_speech": ("num", 0, 1), "min_logprob": ("num", -5, 0),
     "max_compression": ("num", 1, 10), "drop_annotations": ("bool",),
     "min_words": ("num", 0, 20), "paused": ("bool",), "pause_label": ("str",),
     "model": ("str",), "language": ("str",), "prompt": ("str",),
+    "context_words": ("num", 0, 80),
     "blocklist": ("str",), "corrections": ("str",),
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_glossary": ("str",),
+    "translate_group": ("bool",),
     "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
@@ -263,6 +273,10 @@ class Hub:
                 ev["seq"] = self.seq
                 self.backlog.append(ev)
             elif ev["type"] == "translation":
+                newer = set(ev.get("keys") or [ev.get("seq")])
+                kept = [e for e in self.tbacklog if e.get("seq") not in newer]
+                self.tbacklog.clear()
+                self.tbacklog.extend(kept)
                 self.tbacklog.append(ev)
             elif ev["type"] == "status":
                 self.status = ev
@@ -303,7 +317,8 @@ class Engine:
         self.nv = live.NeuralVad(vad_factory)
         self._vad_on, self._vad_broken = False, False
         self.warning, self.tx = "", None
-        self.trans, self.trans_failed = None, False
+        self.trans, self.trans_failed, self.groups = None, False, None
+        self.fn = None
         self.op_hub, self.pub_hub = op_hub, pub_hub
         self.fn_factory = fn_factory or live.make_whisper_fn
         self.source_factory = source_factory
@@ -416,6 +431,7 @@ class Engine:
             if transcribe:
                 fn = self.fn_factory(self.s.d["model"], self.s.d["language"],
                                      self.s.d, self._on_drop)
+                self.fn = fn
                 fn(np.zeros(live.SR, dtype=np.float32))  # warm-up / model load
                 if stop.is_set():
                     return
@@ -438,6 +454,7 @@ class Engine:
             if self.trans:
                 self.trans.close()
                 self.trans = None
+            self.groups = None
             self._set_state("stopped", error)
 
     # ---- events -----------------------------------------------------------
@@ -506,36 +523,48 @@ class Engine:
             print(f"[engine] {self.warning}", file=sys.stderr)
             self.op_hub.publish({"type": "state", **self.snapshot()})
             return
+        self.groups = translate.GroupTracker(enabled=bool(d["translate_group"]))
         self.trans = translate.TranslationWorker(
             tr, lambda: self.s.d["translate_glossary"], self._on_translation)
 
-    def _on_translation(self, seq, en, es, secs):
+    def _on_translation(self, keys, en, es, secs):
+        revised = len(keys) > 1
         self.logf.write(json.dumps({"type": "translation", "text": en, "es": es,
-                                    "lag": round(secs, 2), "t": time.time()},
-                                   ensure_ascii=False) + "\n")
+                                    "revised": revised, "lag": round(secs, 2),
+                                    "t": time.time()}, ensure_ascii=False) + "\n")
         self.logf.flush()
         self.op_hub.publish({"type": "translation", "text": en, "es": es,
-                             "lag": round(secs, 2)})
-        if seq is not None and self.s.d["publish"]:
-            self.pub_hub.publish({"type": "translation", "seq": seq, "text": es})
+                             "revised": revised, "lag": round(secs, 2)})
+        ks = [k for k in keys if k is not None]
+        if ks and self.s.d["publish"]:
+            self.pub_hub.publish({"type": "translation", "seq": ks[0], "keys": ks,
+                                  "text": es})
 
     def _emit(self, ev):
         text = self._fix(ev["text"])
         ev = {**ev, "text": text}
         publish = bool(self.s.d["publish"])
+        if ev["type"] == "final" and text and hasattr(self.fn, "remember"):
+            self.fn.remember(text)  # context for Whisper: the corrected text
         if ev["type"] == "final" and text:
             self.lags.append(ev["lag"])
             self.logf.write(json.dumps({**ev, "published": publish},
                                        ensure_ascii=False) + "\n")
             self.logf.flush()
         self.op_hub.publish(dict(ev))
-        pev = None
+        worker, groups = self.trans, self.groups
+        pev, grp = None, None
         if publish:
             pev = {"type": ev["type"], "text": text}
+        if ev["type"] == "final" and text and worker and groups:
+            grp, cont = groups.add(text)
+            if pev is not None and cont:
+                pev["cont"] = True  # tells the phone this line continues the one above
+        if pev is not None:
             self.pub_hub.publish(pev)  # fills in pev["seq"] for finals
-        worker = self.trans
-        if ev["type"] == "final" and text and worker:
-            worker.submit(pev.get("seq") if pev else None, text)
+        if grp is not None:
+            grp["keys"].append(pev.get("seq") if pev else None)
+            worker.submit(grp["id"], grp["keys"], translate.join_texts(grp["texts"]))
 
 
 # --------------------------------------------------------------------------
@@ -918,6 +947,8 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
   function paint(r){
     if(!r.p)return;
     var es=canTr&&lang==='es';
+    // a line that continues the one above is folded into it while the Spanish is shown
+    r.p.style.display=(es&&(r.hide||(r.cont&&!r.late)))?'none':'';
     if(es&&r.es){r.p.textContent=r.es;r.p.className=''}
     else{r.p.textContent=r.en;r.p.className=es?'wait':''}  // English, dimmed, until the Spanish arrives
   }
@@ -949,13 +980,18 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     }else if(ev.type==='partial'){
       part.textContent=(canTr&&lang==='es')?(ev.text?'…':''):ev.text;
     }else if(ev.type==='translation'){
-      var tr=row(ev.seq);tr.es=ev.text;paint(tr);
+      (ev.keys||[ev.seq]).forEach(function(k,i){
+        var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;paint(tr);
+      });
     }else if(ev.type==='final'){
       part.textContent='';
       if(ev.text&&ev.seq>lastSeq){
         lastSeq=ev.seq;
         var p=document.createElement('p');log.appendChild(p);
-        var r=row(ev.seq);r.p=p;r.en=ev.text;p.dataset.seq=ev.seq;paint(r);
+        var r=row(ev.seq);r.p=p;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;paint(r);
+        if(r.cont&&!r.done)setTimeout(function(){   // Spanish never came: show the English
+          if(!r.done){r.late=true;paint(r)}
+        },3500);
         while(log.children.length>400){delete rows[log.firstChild.dataset.seq];log.removeChild(log.firstChild)}
         refreshIdle();
       }
@@ -1109,6 +1145,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>Minimum speech to trigger (s)</label><input type="number" data-k="min_speech" min="0.1" max="1" step="0.05">
       <label>Longest sentence before a forced cut (s)</label><input type="number" data-k="max_utt" min="3" max="30" step="1">
       <label>Live preview refresh (s)</label><input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
+      <label>Forced cut looks back for a quiet moment (s) <span class="note">(0 = cut exactly at the limit)</span></label><input type="number" data-k="cut_search" min="0" max="8" step="0.5">
     </div>
 
     <div class="card">
@@ -1125,6 +1162,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <datalist id="langs"><option value="en"><option value="es"></datalist>
       <label>Vocabulary hint (names, places, scripture books)</label>
       <textarea data-k="prompt"></textarea>
+      <label>Words of the previous line given to Whisper as context <span class="note">(0 = off)</span></label>
+      <input type="number" data-k="context_words" min="0" max="80" step="5">
       <div class="note">Prompt and lists below apply to the next sentence.</div>
     </div>
 
@@ -1145,6 +1184,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       </datalist>
       <label>Glossary (one per line: English =&gt; Spanish)</label>
       <textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos&#10;Pastor Jon =&gt; Pastor Jon"></textarea>
+      <label class="sw"><input type="checkbox" data-k="translate_group"> Retranslate the whole sentence when a line continues (smoother Spanish)</label>
       <div class="note">Viewers get an English / Español button. Spanish appears about a second after the English; until then they see the English dimmed.</div>
     </div>
 
@@ -1369,7 +1409,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     box.scrollTop=box.scrollHeight;
   }
   function addEs(ev){
-    var d=document.createElement('div');d.className='es';d.textContent='\u2192 '+ev.es;
+    var d=document.createElement('div');d.className='es';d.textContent=(ev.revised?'\u21bb ':'\u2192 ')+ev.es;
     var s=document.createElement('small');s.textContent=ev.lag.toFixed(1)+'s';d.appendChild(s);
     var box=$('lines');box.appendChild(d);
     while(box.children.length>120)box.removeChild(box.firstChild);

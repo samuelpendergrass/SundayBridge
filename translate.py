@@ -27,6 +27,9 @@ afterwards. Terms that Marian leaves in English are also fixed afterwards.
 Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.3.0  Sentence groups: a line that starts in lower case continues the
+         previous line, so the Spanish is retranslated from the whole sentence
+         (GroupTracker, join_texts) and the earlier Spanish is replaced.
   1.2.0  Marian: glossary terms are protected from translation (names, church
          name), stray space after ¿ removed, a sentence that starts lowercase
          (a continuation) stays lowercase in Spanish.
@@ -34,7 +37,7 @@ Version history (newest first; bump __version__ on every change):
          sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 import re
 import sys
@@ -138,6 +141,56 @@ def tidy(es, src, keep_first=()):
         if m and m.group(2) not in keep_first and m.group(2)[0].isupper():
             es = m.group(1) + m.group(2)[0].lower() + es[m.end(1) + 1:]
     return es
+
+
+# --------------------------------------------------------------------------
+# Sentence groups
+# --------------------------------------------------------------------------
+GROUP_MAX_BLOCKS = 3   # lines joined into one sentence, at most
+GROUP_MAX_WORDS = 45   # and at most this many words, so a Spanish line stays short
+
+
+def join_texts(texts):
+    """
+    Join caption lines into one sentence. When a line starts in lower case it
+    continues the one before, whose full stop was only Whisper's guess at a cut,
+    so that stop is dropped.
+    """
+    out = texts[0].strip()
+    for t in texts[1:]:
+        t = t.strip()
+        if t[:1].islower():
+            out = out.rstrip(" .…-–—") + " " + t
+        else:
+            out += " " + t
+    return out
+
+
+class GroupTracker:
+    """
+    Decides which finished lines belong to one spoken sentence. A line that starts
+    in lower case continues the previous line (that is what Whisper writes after
+    a cut in the middle of a sentence). add() returns (group, continues): the
+    caller appends each line's key to group["keys"] once it knows it.
+    """
+
+    def __init__(self, enabled=True, max_blocks=GROUP_MAX_BLOCKS,
+                 max_words=GROUP_MAX_WORDS):
+        self.enabled, self.max_blocks, self.max_words = enabled, max_blocks, max_words
+        self.cur, self.n = None, 0
+
+    def add(self, text):
+        t, g = text.strip(), self.cur
+        words = len(t.split())
+        cont = bool(g and self.enabled and t[:1].isalpha() and t[:1].islower()
+                    and len(g["texts"]) < self.max_blocks
+                    and g["words"] + words <= self.max_words)
+        if not cont:
+            self.n += 1
+            g = self.cur = {"id": self.n, "keys": [], "texts": [], "words": 0}
+        g["texts"].append(t)
+        g["words"] += words
+        return g, cont
 
 
 def clean_output(text):
@@ -278,10 +331,13 @@ class TranslationWorker(threading.Thread):
     Translates finished sentences one at a time on its own thread, so a slow
     translation never delays the English captions.
 
-    submit(key, text) queues a sentence. When it is done, on_result(key, text,
-    spanish, seconds) is called. If translation falls behind, the oldest waiting
-    sentences are skipped (viewers keep the English for those) rather than
-    letting the Spanish drift further and further behind the speaker.
+    submit(gid, keys, text): `text` is the whole sentence so far (one or more
+    caption lines, see GroupTracker) and `keys` identify those lines. When it is
+    translated, on_result(keys, text, spanish, seconds) is called. A newer
+    submission for the same gid replaces an older one that is still waiting. If
+    translation falls behind, the oldest waiting sentences are skipped (viewers
+    keep the English for those) rather than letting the Spanish drift further and
+    further behind the speaker.
     """
 
     MAX_WAITING = 6
@@ -290,17 +346,18 @@ class TranslationWorker(threading.Thread):
         super().__init__(daemon=True)
         self.tr, self.get_glossary, self.on_result = translator, get_glossary, on_result
         self.cv = threading.Condition()
-        self.waiting = deque()
-        self.context = deque(maxlen=3)
+        self.waiting = {}            # gid -> (keys, text), oldest first
+        self.context = []            # [gid, english, spanish] of recent sentences
         self.closed = False
         self.skipped = 0
         self.start()
 
-    def submit(self, key, text):
+    def submit(self, gid, keys, text):
         with self.cv:
-            self.waiting.append((key, text))
+            self.waiting.pop(gid, None)
+            self.waiting[gid] = (list(keys), text)
             while len(self.waiting) > self.MAX_WAITING:
-                self.waiting.popleft()
+                del self.waiting[next(iter(self.waiting))]
                 self.skipped += 1
             self.cv.notify_all()
 
@@ -317,14 +374,19 @@ class TranslationWorker(threading.Thread):
                     self.cv.wait()
                 if self.closed:
                     return
-                key, text = self.waiting.popleft()
+                gid = next(iter(self.waiting))
+                keys, text = self.waiting.pop(gid)
             t0 = time.time()
+            ctx = [(en, es) for g, en, es in self.context if g != gid][-3:]
             try:
-                es = self.tr.translate(text, context=list(self.context),
-                                       glossary=self.get_glossary())
+                es = self.tr.translate(text, context=ctx, glossary=self.get_glossary())
             except Exception as e:  # noqa: BLE001
                 print(f"\n[translate error] {type(e).__name__}: {e}", file=sys.stderr)
                 continue
             if es:
-                self.context.append((text, es))
-                self.on_result(key, text, es, time.time() - t0)
+                if self.context and self.context[-1][0] == gid:
+                    self.context[-1] = [gid, text, es]
+                else:
+                    self.context.append([gid, text, es])
+                    del self.context[:-5]
+                self.on_result(keys, text, es, time.time() - t0)
