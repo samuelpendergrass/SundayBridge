@@ -20,9 +20,10 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
-  1.6.0  A quiet ending is trimmed off each line before Whisper sees it (it
-         invents "Thank you." when audio ends in near-silence). --no-trim-tail
-         turns this off.
+  1.7.0  Removed the quiet-ending trim of 1.6.0: it clipped soft last words
+         ("people", "you"). Instead a short piece of text with no sound under it
+         ("Thank you." written over a quiet ending) is dropped; no audio is cut.
+  1.6.0  (removed) trimmed a quiet ending off each line.
   1.5.0  Lines that come from a forced cut are marked "cont": the speaker had not
          finished the sentence. (With context on, Whisper no longer starts such
          lines in lower case, so the text can't tell us.)
@@ -38,7 +39,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 import argparse
 import json
 import re
@@ -341,7 +342,11 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None):
             condition_on_previous_text=False,
             temperature=0.0,
         )
-        return filter_segments(r.get("segments", []), cfg, on_drop)
+        segs = r.get("segments", [])
+        if cfg.get("silent_text", True):
+            segs = drop_silent_segments(audio, segs, float(cfg.get("threshold_db", -45.0)),
+                                        on_drop)
+        return filter_segments(segs, cfg, on_drop)
 
     def remember(text):
         if text and text.strip():
@@ -399,28 +404,34 @@ class NeuralVad:
 # --------------------------------------------------------------------------
 # Voice activity detection + utterance segmentation
 # --------------------------------------------------------------------------
-TAIL_KEEP = 0.2  # seconds of quiet kept at the end of a line
-
-
-def trim_quiet_tail(audio, threshold_db, rel_db=25.0, keep=TAIL_KEEP):
+def drop_silent_segments(audio, segments, threshold_db, on_drop=None,
+                         max_words=4, rel_db=30.0):
     """
-    Cut a near-silent ending off a line. Whisper was trained on subtitled video,
-    where "Thank you." ends many clips, and writes it when the audio fades out.
-    "Quiet" means below the silence threshold or more than rel_db under the line's
-    own loud parts, so a soft last word is kept. `keep` seconds of quiet remain.
+    Whisper was trained on subtitled video, where "Thank you." ends many clips, and
+    sometimes writes it over a quiet ending. A SHORT segment (at most max_words
+    words) whose own stretch of audio is silent, or far below the line's loud
+    parts, has no speech under it and is dropped. Longer segments are never judged,
+    and no audio is cut, so a soft last word is safe.
     """
     n = SR // 10
     k = len(audio) // n
-    if k < 4:
-        return audio
-    levels = np.array([dbfs(audio[i * n:(i + 1) * n]) for i in range(k)])
+    if k < 4 or not segments:
+        return segments
+    levels = [dbfs(audio[i * n:(i + 1) * n]) for i in range(k)]
     limit = max(threshold_db, float(np.percentile(levels, 90)) - rel_db)
-    last = k - 1
-    while last >= 0 and levels[last] < limit:
-        last -= 1
-    if last < 0:
-        return audio
-    return audio[:min(len(audio), (last + 1) * n + int(keep * SR))]
+    kept = []
+    for seg in segments:
+        text = (seg.get("text") or "").strip()
+        a = int(max(0.0, seg.get("start") or 0.0) * SR)
+        b = int(min(len(audio), (seg.get("end") or 0.0) * SR))
+        if text and len(text.split()) <= max_words and b - a >= 0.2 * SR:
+            level = dbfs(audio[a:b])
+            if level < limit:
+                if on_drop:
+                    on_drop(text, f"no sound under this text ({level:.0f} dB)")
+                continue
+        kept.append(seg)
+    return kept
 
 
 def quietest_split(chunks, search):
@@ -467,8 +478,6 @@ def run(source, args, tx, on_level=None, detector=None):
         audio = np.concatenate(buf)
         cut = int(max(0.0, trim_silence - 0.3) * SR)  # keep 0.3 s of tail
         audio = audio[: len(audio) - cut] if cut < len(audio) else audio
-        if getattr(args, "trim_tail", True):
-            audio = trim_quiet_tail(audio, args.threshold_db)
         if len(audio) >= 0.5 * SR:  # ignore blips
             tx.submit_final(uid, audio, cont)
         buf, n_buf, in_speech, silence = [], 0, False, 0.0
@@ -522,8 +531,6 @@ def run(source, args, tx, on_level=None, detector=None):
                 else:
                     head, tail = buf[:j], buf[j:]
                     audio = np.concatenate(head)
-                    if getattr(args, "trim_tail", True):
-                        audio = trim_quiet_tail(audio, args.threshold_db)
                     if len(audio) >= 0.5 * SR:
                         tx.submit_final(uid, audio, cont)
                     uid += 1  # the rest carries on the same sentence
@@ -592,8 +599,8 @@ def main():
     ap.add_argument("--cut-search", type=float, default=2.5,
                     help="a forced cut looks this many seconds back for the quietest moment")
     ap.add_argument("--partial-every", type=float, default=1.5)
-    ap.add_argument("--no-trim-tail", dest="trim_tail", action="store_false",
-                    help="keep the quiet ending of each line (default: trim it)")
+    ap.add_argument("--keep-silent-text", dest="silent_text", action="store_false",
+                    help="do not drop short text that has no sound under it")
     ap.add_argument("--context-words", type=int, default=30,
                     help="words of the previous line given to Whisper as context (0 = off)")
     ap.add_argument("--voice-detect", action="store_true",
@@ -623,7 +630,9 @@ def main():
             return
         print(f"Loading {args.model} ...", file=sys.stderr)
         fn = make_whisper_fn(args.model, args.language,
-                             {"context_words": args.context_words})
+                             {"context_words": args.context_words,
+                              "threshold_db": args.threshold_db,
+                              "silent_text": args.silent_text})
         t0 = time.time()
         fn(np.zeros(SR, dtype=np.float32))  # warm-up so the first sentence is fast
         print(f"Ready ({time.time() - t0:.1f}s). Listening. Ctrl-C to stop.\n",
