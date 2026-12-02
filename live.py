@@ -20,6 +20,11 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.4.0  The end of the previous line is given to Whisper as context
+         (--context-words, default 30; 0 turns it off).
+  1.3.0  A forced cut (longest-sentence limit) now happens at the quietest
+         moment in the last --cut-search seconds instead of at the exact limit,
+         and the audio after it starts the next sentence.
   1.2.0  Hallucination filters with reasons, optional Silero voice detection,
          pause support.
   1.1.0  Several input channels can be mixed; live-tunable prompt/ignore list;
@@ -27,7 +32,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.2.0"
+__version__ = "1.4.0"
 import argparse
 import json
 import re
@@ -200,6 +205,8 @@ class Transcriber(threading.Thread):
             except Exception as e:  # noqa: BLE001
                 print(f"\n[transcribe error] {e}", file=sys.stderr)
                 text = ""
+            if kind == "final" and text and hasattr(self.fn, "remember"):
+                self.fn.remember(text)  # context for the next line
             if kind == "final" or text:
                 self.emit({"type": kind, "id": uid, "text": text,
                            "t": time.time(), "lag": time.time() - t0})
@@ -283,26 +290,54 @@ def filter_segments(segments, cfg, on_drop=None):
     return text
 
 
+CONTEXT_MAX_AGE = 30.0  # seconds; an older previous line is no longer context
+
+
+def build_prompt(hint, prev_text, prev_age, words):
+    """
+    The prompt Whisper sees: your vocabulary hint, then the last `words` words of
+    the previous line, so it knows what came just before (names, how a sentence
+    started, whether this audio continues it). Whisper keeps the END of a prompt
+    that is too long, so the previous line is placed last.
+    """
+    n = int(words or 0)
+    if n > 0 and prev_text and prev_age <= CONTEXT_MAX_AGE:
+        tail = " ".join(prev_text.split()[-n:])
+        return f"{hint} {tail}".strip()
+    return hint
+
+
 def make_whisper_fn(model, language, cfg=None, on_drop=None):
     """
     cfg: optional dict that is read on every call, so the prompt, the filter
-    thresholds and the ignore list can be changed while running.
+    thresholds, the ignore list and context_words can be changed while running.
+
+    The returned function has a .remember(text) method: tell it each finished
+    line so the next transcription can use it as context.
     """
     import mlx_whisper
 
     cfg = cfg if cfg is not None else {}
+    prev = {"text": "", "t": 0.0}
 
     def fn(audio):
+        prompt = build_prompt(cfg.get("prompt", INITIAL_PROMPT), prev["text"],
+                              time.time() - prev["t"], cfg.get("context_words", 0))
         r = mlx_whisper.transcribe(
             audio.astype(np.float32),
             path_or_hf_repo=model,
             language=language,
-            initial_prompt=cfg.get("prompt", INITIAL_PROMPT),
+            initial_prompt=prompt,
             condition_on_previous_text=False,
             temperature=0.0,
         )
         return filter_segments(r.get("segments", []), cfg, on_drop)
 
+    def remember(text):
+        if text and text.strip():
+            prev["text"], prev["t"] = text.strip(), time.time()
+
+    fn.remember = remember
     return fn
 
 
@@ -354,6 +389,33 @@ class NeuralVad:
 # --------------------------------------------------------------------------
 # Voice activity detection + utterance segmentation
 # --------------------------------------------------------------------------
+def quietest_split(chunks, search):
+    """
+    Index j such that chunks[:j] should end one sentence and chunks[j:] begin the
+    next: the quietest spot within the last `search` seconds of the audio. The
+    search never reaches back more than 40% of the audio, so the first part stays
+    a reasonable length. Returns None when there is nothing sensible to do.
+    """
+    n = len(chunks)
+    total = sum(len(c) for c in chunks) / SR
+    win = min(float(search), 0.4 * total)
+    if n < 4 or win <= 0:
+        return None
+    k, acc = 0, 0.0
+    while k < n and acc < win:
+        k += 1
+        acc += len(chunks[n - k]) / SR
+    lo = n - k  # first chunk inside the window
+    lv = [dbfs(c) for c in chunks]
+    best, best_v = None, None
+    for i in range(max(lo, 1), n - 1):
+        # average with the neighbours so one quiet chunk inside a word doesn't win
+        v = (lv[i - 1] + lv[i] + lv[i + 1]) / 3.0
+        if best_v is None or v <= best_v:  # ties go to the later spot
+            best, best_v = i, v
+    return None if best is None else best + 1
+
+
 def run(source, args, tx, on_level=None, detector=None):
     """
     detector: optional callable(chunk) -> voice probability. When given, a chunk
@@ -415,7 +477,19 @@ def run(source, args, tx, on_level=None, detector=None):
             if silence >= args.hangover:
                 finish(silence)
             elif n_buf / SR >= args.max_utt:
-                finish(0.0)  # long run-on: force a cut
+                # long run-on: force a cut, at the quietest moment near the end
+                j = quietest_split(buf, getattr(args, "cut_search", 2.5))
+                if j is None:
+                    finish(0.0)
+                else:
+                    head, tail = buf[:j], buf[j:]
+                    audio = np.concatenate(head)
+                    if len(audio) >= 0.5 * SR:
+                        tx.submit_final(uid, audio)
+                    uid += 1  # the rest is the start of the next sentence
+                    buf, n_buf = tail, sum(len(c) for c in tail)
+                    silence = 0.0
+                    last_partial = time.time()
             elif time.time() - last_partial >= args.partial_every:
                 tx.submit_partial(uid, np.concatenate(buf))
                 last_partial = time.time()
@@ -474,7 +548,11 @@ def main():
     ap.add_argument("--preroll", type=float, default=0.3)
     ap.add_argument("--min-speech", type=float, default=0.2)
     ap.add_argument("--max-utt", type=float, default=15.0)
+    ap.add_argument("--cut-search", type=float, default=2.5,
+                    help="a forced cut looks this many seconds back for the quietest moment")
     ap.add_argument("--partial-every", type=float, default=1.5)
+    ap.add_argument("--context-words", type=int, default=30,
+                    help="words of the previous line given to Whisper as context (0 = off)")
     ap.add_argument("--voice-detect", action="store_true",
                     help="also require a voice-like sound (pip install silero-vad-lite)")
     ap.add_argument("--vad-threshold", type=float, default=0.5,
@@ -501,7 +579,8 @@ def main():
             meter(source, args.threshold_db)
             return
         print(f"Loading {args.model} ...", file=sys.stderr)
-        fn = make_whisper_fn(args.model, args.language)
+        fn = make_whisper_fn(args.model, args.language,
+                             {"context_words": args.context_words})
         t0 = time.time()
         fn(np.zeros(SR, dtype=np.float32))  # warm-up so the first sentence is fast
         print(f"Ready ({time.time() - t0:.1f}s). Listening. Ctrl-C to stop.\n",

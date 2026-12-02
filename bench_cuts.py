@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""
+How much accuracy do the live cuts cost, and does giving Whisper the previous
+line as context help? Replays a clip through the same pipeline as the live
+captions (silence detection, forced cuts, filters) as fast as the Mac can, once
+per context setting, and compares each result with a reference.
+
+Usage:
+  python bench_cuts.py service.wav --start 600 --duration 300
+  python bench_cuts.py service.wav --start 600 --duration 300 --reference ref.txt
+  python bench_cuts.py service.wav --context-words 0 15 30 60 --max-utt 7
+
+Settings come from settings.json (the operator panel's saved values: model,
+vocabulary hint, hangover, max_utt, ...). Anything you give on the command line
+wins. Voice detection (neural) is not used here, only loudness.
+
+Reference = your hand-corrected ref.txt if you give one (best). Without it, the
+reference is Whisper run once over the whole clip, so the numbers then mean
+"how far the live lines are from a one-piece transcription", not true accuracy.
+
+Prints, for each setting: number of lines, average words per line, and the word
+error rate against the reference. Lower is better. Transcripts are saved in
+out/cuts-ctx<N>.txt (one line per caption line) so you can read them side by side.
+"""
+import argparse
+import itertools
+import json
+import os
+import sys
+import time
+import types
+
+import numpy as np
+
+import bench
+import live
+
+KEYS = ["model", "language", "prompt", "threshold_db", "hangover", "preroll",
+        "min_speech", "max_utt", "cut_search", "max_no_speech", "min_logprob",
+        "max_compression", "drop_annotations", "blocklist", "min_words"]
+
+
+def load_settings(path):
+    d = {}
+    if path and os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        if d.get("vad_mode") == "neural":
+            print("Note: settings.json uses neural voice detection; this benchmark "
+                  "uses loudness only.", file=sys.stderr)
+    return {k: d[k] for k in KEYS if k in d}
+
+
+def replay(clip, start, duration, cfg, fn):
+    """Run the live pipeline over the clip; return the list of caption lines."""
+    lines = []
+
+    def emit(ev):
+        if ev["type"] == "final" and ev["text"]:
+            lines.append(ev["text"])
+
+    tx = live.Transcriber(fn, emit)
+    args = types.SimpleNamespace(
+        threshold_db=cfg["threshold_db"], hangover=cfg["hangover"],
+        preroll=cfg["preroll"], min_speech=cfg["min_speech"], max_utt=cfg["max_utt"],
+        cut_search=cfg["cut_search"], partial_every=1e9)  # no live previews here
+    gen = live.file_source(clip, start, 1e6)           # as fast as possible
+    src = itertools.islice(gen, int(duration * 10))    # 10 chunks per second
+    try:
+        live.run(src, args, tx)
+    finally:
+        tx.close()
+        gen.close()  # stops ffmpeg
+    return lines
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("audio")
+    ap.add_argument("--start", type=float, default=0)
+    ap.add_argument("--duration", type=float, default=300)
+    ap.add_argument("--reference", help="hand-corrected transcript .txt")
+    ap.add_argument("--settings", default="settings.json")
+    ap.add_argument("--context-words", type=int, nargs="*", default=[0, 30])
+    ap.add_argument("--max-utt", type=float)
+    ap.add_argument("--hangover", type=float)
+    ap.add_argument("--cut-search", type=float)
+    ap.add_argument("--model")
+    args = ap.parse_args()
+
+    try:
+        import jiwer
+        import mlx_whisper  # noqa: F401
+    except ImportError:
+        sys.exit("Missing dependency. Run: pip install mlx-whisper jiwer")
+
+    cfg = {"model": "mlx-community/whisper-large-v3-turbo", "language": "en",
+           "prompt": bench.INITIAL_PROMPT, "threshold_db": -45.0, "hangover": 0.7,
+           "preroll": 0.3, "min_speech": 0.2, "max_utt": 15.0, "cut_search": 2.5,
+           "max_no_speech": 0.6, "min_logprob": -1.0, "max_compression": 2.4,
+           "drop_annotations": True, "blocklist": "", "min_words": 1}
+    cfg.update(load_settings(args.settings))
+    for k in ("max_utt", "hangover", "cut_search", "model"):
+        v = getattr(args, k)
+        if v is not None:
+            cfg[k] = v
+    os.makedirs("out", exist_ok=True)
+
+    print(f"Clip: {args.duration:.0f}s from {args.audio} at {args.start:.0f}s")
+    print(f"Model {cfg['model']}, forced cut at {cfg['max_utt']}s "
+          f"(looks back {cfg['cut_search']}s), pause {cfg['hangover']}s\n")
+
+    if args.reference:
+        with open(args.reference, encoding="utf-8") as f:
+            ref_text = f.read()
+        ref_label = "your reference"
+    else:
+        clip = bench.cut_clip(args.audio, args.start, args.duration, "clip.wav")
+        t0 = time.time()
+        r = mlx_whisper.transcribe(
+            clip, path_or_hf_repo=cfg["model"], language=cfg["language"],
+            initial_prompt=cfg["prompt"], condition_on_previous_text=False,
+            temperature=0.0)
+        ref_text = r["text"]
+        ref_label = "whole-clip Whisper run"
+        with open("out/cuts-whole-clip.txt", "w", encoding="utf-8") as f:
+            f.write(ref_text.strip())
+        print(f"Reference: one Whisper run over the whole clip ({time.time() - t0:.0f}s)")
+    ref = bench.normalize(ref_text)
+
+    print(f"\n{'context words':>14}{'lines':>8}{'words/line':>12}{'time(s)':>9}"
+          f"{'WER vs ' + ref_label:>30}")
+    for n in args.context_words:
+        run_cfg = dict(cfg, context_words=n)
+        fn = live.make_whisper_fn(cfg["model"], cfg["language"], run_cfg)
+        fn(np.zeros(live.SR, dtype=np.float32))  # warm-up
+        t0 = time.time()
+        lines = replay(args.audio, args.start, args.duration, cfg, fn)
+        dt = time.time() - t0
+        text = " ".join(lines)
+        wer = jiwer.wer(ref, bench.normalize(text)) * 100 if ref and text else float("nan")
+        wpl = len(text.split()) / max(1, len(lines))
+        with open(f"out/cuts-ctx{n}.txt", "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        print(f"{n:>14}{len(lines):>8}{wpl:>12.1f}{dt:>9.0f}{wer:>29.1f}%")
+
+    print("\nTranscripts saved in ./out/cuts-ctx<N>.txt. Differences of a point or two "
+          "are noise on a 5-minute clip;\nread the lines where the settings disagree.")
+
+
+if __name__ == "__main__":
+    main()

@@ -80,10 +80,10 @@ def main():
     eng.trans.close()
     eng._load_translator()
     for i in range(12):
-        eng._emit({"type": "final", "id": 10 + i, "text": f"s{i}", "t": 0, "lag": 0})
+        eng._emit({"type": "final", "id": 10 + i, "text": f"S{i}", "t": 0, "lag": 0})
     time.sleep(3)
     got = [e["text"] for e in drain(q) if e["type"] == "translation"]
-    assert got[-1] == "ES:s11" and len(got) < 12, got
+    assert got[-1] == "ES:S11" and len(got) < 12, got
     Stub.delay = 0
 
     # log has translation lines that bench_translate / readers can ignore
@@ -111,6 +111,59 @@ def main():
     # glossary / output cleanup helpers
     assert translate.clean_output('Spanish: "Hola."') == "Hola."
     assert translate.parse_glossary("a => b\nbad\n => x") == [("a", "b")]
+    # sentence groups: a lower-case line continues the previous one
+    translate.make_translator = lambda backend, model=None: Stub(model)
+    eng.trans_failed = False
+    app.s.update({"translate_group": True})
+    eng._load_translator()
+    assert eng.trans is not None
+    drain(q), drain(oq)
+    for i, txt in enumerate(["So in the midst of that kind of challenge.", "and persecution.",
+                             "Why do you keep living?"]):
+        eng._emit({"type": "final", "id": 50 + i, "text": txt, "t": 0, "lag": 0})
+    assert wait_for(lambda: sum(e["type"] == "translation" for e in list(q.queue)) >= 2), list(q.queue)
+    evs = drain(q)
+    fin = [e for e in evs if e["type"] == "final"]
+    assert [e.get("cont", False) for e in fin] == [False, True, False], fin
+    tr = [e for e in evs if e["type"] == "translation"]
+    last_rev = [e for e in tr if len(e["keys"]) == 2][-1]
+    assert last_rev["keys"] == [fin[0]["seq"], fin[1]["seq"]], tr
+    assert last_rev["text"] == "ES:So in the midst of that kind of challenge and persecution.", last_rev
+    assert tr[-1]["keys"] == [fin[2]["seq"]], tr
+    # a late joiner gets one Spanish event per sentence, not one per revision
+    q3 = app.pub_hub.subscribe()
+    late = [e for e in drain(q3) if e["type"] == "translation"]
+    keys = [tuple(e["keys"]) for e in late if fin[0]["seq"] <= e["seq"] <= fin[2]["seq"]]
+    assert keys == [(fin[0]["seq"], fin[1]["seq"]), (fin[2]["seq"],)], keys
+    assert any(e.get("revised") for e in drain(oq) if e["type"] == "translation")
+
+    # grouping switched off: every line stands alone
+    app.s.update({"translate_group": False})
+    eng.trans.close()
+    eng._load_translator()
+    drain(q)
+    eng._emit({"type": "final", "id": 60, "text": "One thing.", "t": 0, "lag": 0})
+    eng._emit({"type": "final", "id": 61, "text": "and another.", "t": 0, "lag": 0})
+    assert wait_for(lambda: sum(e["type"] == "translation" for e in list(q.queue)) >= 2)
+    evs = drain(q)
+    assert not any(e.get("cont") for e in evs if e["type"] == "final"), evs
+    assert all(len(e["keys"]) == 1 for e in evs if e["type"] == "translation"), evs
+    app.s.update({"translate_group": True})
+
+    # group helpers
+    assert translate.join_texts(["Back to Peter.", "and persecution.", "Why? Because."]) == \
+        "Back to Peter and persecution. Why? Because."
+    assert translate.join_texts(["It is the-", "end of it."]) == "It is the end of it."
+    tk = translate.GroupTracker(max_blocks=3, max_words=10)
+    g1, c1 = tk.add("Hello there.")
+    g2, c2 = tk.add("and again.")
+    g3, c3 = tk.add("Next one.")
+    assert (c1, c2, c3) == (False, True, False) and g1 is g2 and g3 is not g1
+    tk.add("and a"); tk.add("and b"); g, c = tk.add("and c")   # max_blocks reached
+    assert c is False
+    _, c = tk.add("and d e f g h i j k l m n o")                # too many words
+    assert c is False
+
     # sentence splitting (Marian drops sentences when given several at once)
     assert translate.split_sentences("One two three. Four five six! Seven eight nine?") == [
         "One two three.", "Four five six!", "Seven eight nine?"]
