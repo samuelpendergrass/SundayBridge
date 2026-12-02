@@ -161,7 +161,8 @@ band plays steadily under a voice) and a tonal/noise measure (`flatness`). Fill 
 
 Over a steady band, Whisper writes sung words and gets many wrong. When the quietest tenth of a line
 is still loud (`band_floor_db`, default -26 dB; right for the 11/14 feed, check it against yours), a
-segment must have at least `band_min_logprob` (default -0.45) confidence to be shown. Speech over
-music is usually clear and passes; guessed lyrics mostly do not. In the 11/14 stats run this removes
-about 38% of the sung lines and none of the labeled speech. Turn it off with the "Over music" switch
+segment must have at least `band_min_logprob` (default -0.30) confidence to be shown. The default leans toward cutting
+too much while music plays: in the 11/14 stats run it removes 79 of the 88 lines shown over the band,
+including most guessed lyrics and some real speech over the music. The sermon is not affected: in the 463 seven-second
+windows between minutes 22 and 76, none had a quiet floor above -26 dB. Raise the number toward -0.45 to let more through. Turn it off with the "Over music" switch
 on the operator page. A run of three or more identical segments (Whisper looping) is kept once.

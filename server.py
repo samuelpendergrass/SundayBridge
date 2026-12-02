@@ -102,7 +102,7 @@ DEFAULTS = {
     "min_speech": 0.2, "max_utt": 7.0, "partial_every": 1.5, "cut_search": 2.5, "cut_grace": 2.0,
     "silent_text": True,
     # over a steady band, keep only text Whisper is fairly sure of (guessed lyrics are dropped)
-    "band_filter": True, "band_floor_db": -26.0, "band_min_logprob": -0.45,
+    "band_filter": True, "band_floor_db": -26.0, "band_min_logprob": -0.30,
     # voice detection: "energy" = loudness only, "neural" = loudness + Silero voice check
     "vad_mode": "energy", "vad_threshold": 0.5,
     # output filters (change live)

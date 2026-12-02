@@ -448,7 +448,7 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
                                         collect)
         if cfg.get("band_filter", True):
             segs = drop_unsure_over_band(audio, segs, float(cfg.get("band_floor_db", -26.0)),
-                                         float(cfg.get("band_min_logprob", -0.45)), collect)
+                                         float(cfg.get("band_min_logprob", -0.30)), collect)
         return filter_segments(segs, cfg, collect), drops, segs
 
     def fn(audio):
