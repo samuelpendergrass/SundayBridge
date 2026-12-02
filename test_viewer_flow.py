@@ -167,7 +167,7 @@ def main():
     assert q[1]["rows"][:len(first)] == first and q[1]["marked"] == len(first), q[1]   # the white rows are untouched
     assert len(q[1]["rows"]) > len(first) and q[1]["rows"][-1].endswith("sixteen."), q[1]   # the rest was added
     assert q[2] == {"rows": q[1]["rows"], "marked": len(first)}, q[2]                  # refreshes rebuild nothing
-    assert q[3]["cur"] == q[1]["rows"][len(first):], q[3]                              # the bar marks the newest batch
+    assert q[3]["cur"] == q[1]["rows"], q[3]                                       # the bar covers every white row of the line
     assert abs(q[3]["top_off"]) <= 2 and abs(q[3]["bottom_off"]) <= 2, q[3]            # and sits exactly on it
     # Animation (reduced motion off): a new row rises in as one block, and an older line never animates
     h3 = server.VIEWER_HTML.replace("<script>", STUB_ANIM + "<script>", 1).replace("</body>", ANIM_DRIVE + "</body>", 1)
