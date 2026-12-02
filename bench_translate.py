@@ -49,6 +49,7 @@ SAMPLES = [
 
 
 def load_from_log(path, n):
+    """Last n finals as (text, cut_off) pairs; cut_off is live.py's "cont" mark."""
     out = []
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -57,7 +58,7 @@ def load_from_log(path, n):
             except ValueError:
                 continue
             if ev.get("type") == "final" and ev.get("text"):
-                out.append(ev["text"])
+                out.append((ev["text"], bool(ev.get("cont"))))
     return out[-n:]
 
 
@@ -79,21 +80,22 @@ def main():
     args = ap.parse_args()
 
     if args.from_log:
-        sents = load_from_log(args.log, args.n)
+        pairs = load_from_log(args.log, args.n)
     elif args.text:
         with open(args.text, encoding="utf-8") as f:
-            sents = [s.strip() for s in f if s.strip()]
+            pairs = [(s.strip(), False) for s in f if s.strip()]
     else:
-        sents = SAMPLES
+        pairs = [(s, False) for s in SAMPLES]
+    sents = [t for t, _ in pairs]
     if not sents:
         sys.exit("No sentences to translate.")
     if args.group:
         tracker, groups = GroupTracker(), []
-        for s in sents:
-            g, cont = tracker.add(s)
+        for s, marked in pairs:
+            g, cont = tracker.add(s, marked)
             if not cont:
                 groups.append(g)
-        sents = [join_texts(g["texts"]) for g in groups]
+        sents = [join_texts(g["texts"], g["conts"]) for g in groups]
         print(f"{len(groups)} sentences from the log lines (lines that continue the one "
               "above were joined).")
     glossary = ""

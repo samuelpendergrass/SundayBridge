@@ -27,6 +27,9 @@ afterwards. Terms that Marian leaves in English are also fixed afterwards.
 Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.4.0  A line can be marked as continuing the previous one (live.py does this
+         for forced cuts); the text no longer has to start in lower case. Joining
+         drops "..." at the seam and lower-cases a joining word like "Of" or "And".
   1.3.0  Sentence groups: a line that starts in lower case continues the
          previous line, so the Spanish is retranslated from the whole sentence
          (GroupTracker, join_texts) and the earlier Spanish is replaced.
@@ -37,7 +40,7 @@ Version history (newest first; bump __version__ on every change):
          sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 import re
 import sys
@@ -147,20 +150,47 @@ def tidy(es, src, keep_first=()):
 # Sentence groups
 # --------------------------------------------------------------------------
 GROUP_MAX_BLOCKS = 3   # lines joined into one sentence, at most
-GROUP_MAX_WORDS = 45   # and at most this many words, so a Spanish line stays short
+GROUP_MAX_WORDS = 60   # and at most this many words, so a Spanish line stays short
 
 
-def join_texts(texts):
+# Words that can begin a continuation but are only capitalized because Whisper
+# thought it was starting a sentence ("Of the gospel.", "And it's who we are").
+# Names, "I" and anything not listed keep their capital.
+_JOINING_WORDS = {
+    "a", "an", "and", "are", "as", "at", "because", "but", "by", "for", "from", "he",
+    "her", "his", "how", "if", "in", "into", "is", "it", "it's", "its", "me", "my", "of",
+    "on", "or", "our", "she", "so", "than", "that", "that's", "the", "their", "them",
+    "then", "there", "these", "they", "this", "those", "to", "was", "we", "were", "what",
+    "when", "where", "which", "while", "who", "whose", "why", "with", "you", "your",
+}
+
+
+def _seam(t):
+    """A continuation line: drop a leading "..." and a joining word's capital."""
+    t = t.strip().lstrip(" .…")
+    m = re.match(r"[A-Za-z']+", t)
+    if m and m.group(0).lower() in _JOINING_WORDS and m.group(0) != "I":
+        t = m.group(0).lower() + t[m.end():]
+    return t
+
+
+def _starts_mid_sentence(t):
+    """Lower case, or a leading "..." (Whisper's way of saying it carries on)."""
+    return t[:1].islower() or t.startswith(("...", "…"))
+
+
+def join_texts(texts, conts=None):
     """
-    Join caption lines into one sentence. When a line starts in lower case it
-    continues the one before, whose full stop was only Whisper's guess at a cut,
-    so that stop is dropped.
+    Join caption lines into one sentence. A line continues the one before when
+    conts says so (the speaker was cut off by the length limit) or when it starts
+    in lower case. The previous line's full stop or "..." was only Whisper's guess
+    at a cut, so it is dropped.
     """
     out = texts[0].strip()
-    for t in texts[1:]:
+    for i, t in enumerate(texts[1:], 1):
         t = t.strip()
-        if t[:1].islower():
-            out = out.rstrip(" .…-–—") + " " + t
+        if (conts and conts[i]) or _starts_mid_sentence(t):
+            out = out.rstrip(" .…-–—") + " " + _seam(t)
         else:
             out += " " + t
     return out
@@ -169,9 +199,9 @@ def join_texts(texts):
 class GroupTracker:
     """
     Decides which finished lines belong to one spoken sentence. A line that starts
-    in lower case continues the previous line (that is what Whisper writes after
-    a cut in the middle of a sentence). add() returns (group, continues): the
-    caller appends each line's key to group["keys"] once it knows it.
+    in lower case, or that live.py marked as cut off by the length limit, continues
+    the previous line. add() returns (group, continues): the caller appends each
+    line's key to group["keys"] once it knows it.
     """
 
     def __init__(self, enabled=True, max_blocks=GROUP_MAX_BLOCKS,
@@ -179,15 +209,17 @@ class GroupTracker:
         self.enabled, self.max_blocks, self.max_words = enabled, max_blocks, max_words
         self.cur, self.n = None, 0
 
-    def add(self, text):
+    def add(self, text, marked=False):
         t, g = text.strip(), self.cur
         words = len(t.split())
-        cont = bool(g and self.enabled and t[:1].isalpha() and t[:1].islower()
+        looks = bool(marked) or _starts_mid_sentence(t)
+        cont = bool(g and self.enabled and looks
                     and len(g["texts"]) < self.max_blocks
                     and g["words"] + words <= self.max_words)
         if not cont:
             self.n += 1
-            g = self.cur = {"id": self.n, "keys": [], "texts": [], "words": 0}
+            g = self.cur = {"id": self.n, "keys": [], "texts": [], "conts": [], "words": 0}
+        g["conts"].append(cont)
         g["texts"].append(t)
         g["words"] += words
         return g, cont

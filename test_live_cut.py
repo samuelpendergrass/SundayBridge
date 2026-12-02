@@ -45,8 +45,8 @@ def main():
     finals = []
 
     class Tx:
-        def submit_final(self, uid, audio):
-            finals.append((uid, len(audio) / SR))
+        def submit_final(self, uid, audio, cont=False):
+            finals.append((uid, len(audio) / SR, cont))
 
         def submit_partial(self, uid, audio):
             pass
@@ -60,9 +60,47 @@ def main():
     live.run(iter(src), args, Tx())
     assert len(finals) >= 3, finals
     assert [f[0] for f in finals] == sorted({f[0] for f in finals}), finals  # new id per piece
-    total = sum(d for _, d in finals)
+    total = sum(d for _, d, _ in finals)
     assert 19 <= total <= 21, total  # nothing lost or duplicated
-    assert all(d <= 7.3 for _, d in finals), finals
+    assert all(d <= 7.3 for _, d, _ in finals), finals
+    # every piece after a forced cut is marked as carrying on the same sentence
+    assert [f[2] for f in finals] == [False] + [True] * (len(finals) - 1), finals
+    # trimming a quiet ending (Whisper invents "Thank you." on fading audio)
+    base = np.concatenate([loud() for _ in range(30)])
+    faded = np.concatenate([base] + [quiet() for _ in range(15)])
+    t = live.trim_quiet_tail(faded, -45.0)
+    assert 3.0 <= len(t) / SR <= 3.3, len(t) / SR                      # keeps 0.2 s
+    assert len(live.trim_quiet_tail(base, -45.0)) == len(base)           # nothing to trim
+    soft = np.concatenate([base, (rng.standard_normal(SR // 5) * 0.03).astype(np.float32)])
+    assert len(live.trim_quiet_tail(soft, -45.0)) == len(soft)           # a soft last word stays
+    dip = np.concatenate([base, quiet(), quiet(), base])
+    assert len(live.trim_quiet_tail(dip, -45.0)) == len(dip)             # inner pauses stay
+    allq = np.concatenate([quiet() for _ in range(20)])
+    assert len(live.trim_quiet_tail(allq, -45.0)) == len(allq)           # nothing loud: untouched
+    assert len(live.trim_quiet_tail(faded[:SR // 4], -45.0)) == SR // 4  # too short
+
+    # run() trims by default and not with trim_tail off
+    seen_len = {}
+    for flag in (True, False):
+        out_fin = []
+
+        class Tx2:
+            def submit_final(self, uid, audio, cont=False):
+                out_fin.append(len(audio) / SR)
+
+            def submit_partial(self, uid, audio):
+                pass
+
+            def wait_idle(self):
+                pass
+
+        a2 = types.SimpleNamespace(threshold_db=-45.0, hangover=2.0, preroll=0.3,
+                                   min_speech=0.2, max_utt=30.0, partial_every=999,
+                                   cut_search=2.5, trim_tail=flag)
+        live.run(iter([loud() for _ in range(30)] + [quiet() for _ in range(20)]), a2, Tx2())
+        seen_len[flag] = out_fin[0]
+    assert seen_len[True] < seen_len[False], seen_len  # natural pauses already keep only 0.3 s
+
     # previous line as context for Whisper
     assert live.build_prompt("Hint.", "one two three four five", 1.0, 3) == "Hint. three four five"
     assert live.build_prompt("Hint.", "one two", 1.0, 30) == "Hint. one two"
@@ -108,7 +146,22 @@ def main():
         "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3, "min_speech": 0.2,
         "max_utt": 7.0, "cut_search": 2.5}, Fn2())
     assert lines == ["line %d" % (i + 1) for i in range(len(finals))], (lines, finals)
-    print("ok", [round(d, 1) for _, d in finals])
+    # a natural pause ends the sentence: the next line is not a continuation
+    gap = [loud() for _ in range(30)] + [quiet() for _ in range(12)] + [loud() for _ in range(30)]
+    finals.clear()
+    live.run(iter(gap), args, Tx())
+    assert [f[2] for f in finals] == [False, False], finals
+
+    # the transcriber passes the mark on to the caption event
+    got = []
+    tx = live.Transcriber(lambda a: "hello", got.append)
+    tx.submit_final(1, np.zeros(SR, dtype=np.float32), cont=True)
+    tx.submit_final(2, np.zeros(SR, dtype=np.float32))
+    tx.wait_idle()
+    tx.close()
+    assert [e.get("cont", False) for e in got] == [True, False], got
+
+    print("ok", [round(d, 1) for _, d, _ in finals] or "")
 
 
 if __name__ == "__main__":

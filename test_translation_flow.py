@@ -150,7 +150,32 @@ def main():
     assert all(len(e["keys"]) == 1 for e in evs if e["type"] == "translation"), evs
     app.s.update({"translate_group": True})
 
+    # a capitalized continuation (Whisper with context) is joined by the cut-off mark
+    eng._load_translator()
+    drain(q)
+    for i, (txt, cut) in enumerate([("So in the midst.", False), ("Of that kind of challenge.", True),
+                                    ("Why do you keep living?", False)]):
+        eng._emit({"type": "final", "id": 70 + i, "text": txt, "cont": cut, "t": 0, "lag": 0})
+    assert wait_for(lambda: any(e["type"] == "translation" and len(e["keys"]) == 2
+                                for e in list(q.queue)))
+    evs = drain(q)
+    assert [e.get("cont", False) for e in evs if e["type"] == "final"] == [False, True, False]
+    two = [e for e in evs if e["type"] == "translation" and len(e["keys"]) == 2][-1]
+    assert two["text"] == "ES:So in the midst of that kind of challenge.", two
+
     # group helpers
+    assert translate.join_texts(["So in the midst.", "Of that kind of challenge."], [False, True]) == \
+        "So in the midst of that kind of challenge."
+    assert translate.join_texts(["that was literally...", "...opposed to Christ, or a man."]) == \
+        "that was literally opposed to Christ, or a man."
+    assert translate.join_texts(["He said", "Jesus is Lord."], [False, True]) == "He said Jesus is Lord."
+    assert translate.join_texts(["Then", "I am here."], [False, True]) == "Then I am here."
+    assert translate.join_texts(["One.", "And two."], [False, False]) == "One. And two."
+    tk0 = translate.GroupTracker()
+    _, c = tk0.add("First line.")
+    _, c2 = tk0.add("Of the gospel.", marked=True)
+    _, c3 = tk0.add("Of another.", marked=False)
+    assert (c, c2, c3) == (False, True, False)
     assert translate.join_texts(["Back to Peter.", "and persecution.", "Why? Because."]) == \
         "Back to Peter and persecution. Why? Because."
     assert translate.join_texts(["It is the-", "end of it."]) == "It is the end of it."
