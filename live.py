@@ -20,6 +20,9 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.4  Music filter compares a line's floor with its own level (band_gap_db), not a fixed dB.
+  1.9.3  Over a steady band, segments below band_min_logprob are dropped: guessed lyrics.
+  1.9.2  A run of 3+ identical segments in one line (Whisper looping on music) is kept once.
   1.9.1  make_whisper_fn(on_stats=...) and segment_stats() for tuning (bench_cuts --stats).
   1.9.0  A line that starts by repeating the context is transcribed again without
          context (Whisper copied "And the way that you act toward" from it).
@@ -46,7 +49,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.1"
+__version__ = "1.9.4"
 import argparse
 import json
 import re
@@ -264,6 +267,30 @@ def is_annotation(text):
     return "♪" in t or "♫" in t or bool(_ANNOTATION.fullmatch(t))
 
 
+def collapse_repeats(texts, drop=None, min_run=3):
+    """
+    Whisper sometimes loops on music and writes the same short phrase as many
+    separate segments ("We are the first." x26). Each one is too short for the
+    per-segment repetition check, so look across the segments of one line: a run of
+    min_run or more identical segments is kept once. Two in a row stay (a speaker
+    can say "Amen. Amen.").
+    """
+    out, i = [], 0
+    while i < len(texts):
+        j = i
+        while j + 1 < len(texts) and normalize(texts[j + 1]) == normalize(texts[i]):
+            j += 1
+        n = j - i + 1
+        if n >= min_run:
+            out.append(texts[i])
+            if drop:
+                drop(texts[i], f"same phrase repeated {n} times; kept once")
+        else:
+            out.extend(texts[i:j + 1])
+        i = j + 1
+    return out
+
+
 def filter_segments(segments, cfg, on_drop=None):
     """
     Turn Whisper's segments into final text, removing likely hallucinations.
@@ -297,7 +324,7 @@ def filter_segments(segments, cfg, on_drop=None):
         else:
             kept.append(text)
 
-    text = " ".join(kept).strip()
+    text = " ".join(collapse_repeats(kept, drop)).strip()
     extra = {normalize(x) for x in str(cfg.get("blocklist", "")).splitlines() if x.strip()}
     if normalize(text) in HALLUCINATIONS | extra:
         drop(text, "on the ignore list")
@@ -420,6 +447,10 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
         if cfg.get("silent_text", True):
             segs = drop_silent_segments(audio, segs, float(cfg.get("threshold_db", -45.0)),
                                         collect)
+        if cfg.get("band_filter", True):
+            segs = drop_unsure_over_band(audio, segs, float(cfg.get("band_gap_db", 6.0)),
+                                         float(cfg.get("band_min_level_db", -32.0)),
+                                         float(cfg.get("band_min_logprob", -0.30)), collect)
         return filter_segments(segs, cfg, collect), drops, segs
 
     def fn(audio):
@@ -522,6 +553,39 @@ def drop_silent_segments(audio, segments, threshold_db, on_drop=None,
                 if on_drop:
                     on_drop(text, f"no sound under this text ({level:.0f} dB)")
                 continue
+        kept.append(seg)
+    return kept
+
+
+def drop_unsure_over_band(audio, segments, gap_db, min_level_db, min_logprob, on_drop=None):
+    """
+    Over a steady band, Whisper writes sung words, and it gets many of them wrong
+    ("Be yourself, hold it up until you rescue me"). A band never stops, so the
+    quietest tenth of the line (the floor) stays close to the line's overall level;
+    speech has pauses, so its floor falls far below its level. When the floor is
+    within gap_db of the level, and the line is louder than min_level_db (so a quiet
+    room does not count), a segment must be at least min_logprob confident to be
+    kept. Clear speech over the music scores well and passes; shaky guesses at
+    lyrics do not. This compares the line with itself, so it does not depend on how
+    loud the mix is. Without a band, nothing changes.
+    """
+    n = SR // 10
+    k = len(audio) // n
+    if k < 4 or not segments:
+        return segments
+    levels = [dbfs(audio[i * n:(i + 1) * n]) for i in range(k)]
+    floor = float(np.percentile(levels, 10))
+    level = float(dbfs(audio))
+    if level <= min_level_db or level - floor >= gap_db:
+        return segments
+    kept = []
+    for seg in segments:
+        lp = seg.get("avg_logprob")
+        if lp is not None and lp < min_logprob:
+            if on_drop:
+                on_drop((seg.get("text") or "").strip(),
+                        f"unsure ({lp:.2f}) with music playing (level {level:.0f} dB, floor {floor:.0f} dB)")
+            continue
         kept.append(seg)
     return kept
 

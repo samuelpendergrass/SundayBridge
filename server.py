@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.11.2 Music filter measures against the line's own level (band_gap_db, band_min_level_db). Needs live.py 1.9.4.
+  1.11.1 Operator: music filter (band_filter, band_min_logprob).
   1.11.0 Viewer shows long lines as short display lines (about 14 words, split at
          sentence and clause breaks) and a short live preview; max_utt default 7 s.
          Display only: the transcript and the audio chunks are unchanged.
@@ -44,8 +46,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.11.0"
-MIN_LIVE = (1, 9, 0)  # oldest live.py this server can work with
+__version__ = "1.11.2"
+MIN_LIVE = (1, 9, 4)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -100,6 +102,8 @@ DEFAULTS = {
     "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3,
     "min_speech": 0.2, "max_utt": 7.0, "partial_every": 1.5, "cut_search": 2.5, "cut_grace": 2.0,
     "silent_text": True,
+    # over a steady band, keep only text Whisper is fairly sure of (guessed lyrics are dropped)
+    "band_filter": True, "band_gap_db": 6.0, "band_min_level_db": -32.0, "band_min_logprob": -0.30,
     # voice detection: "energy" = loudness only, "neural" = loudness + Silero voice check
     "vad_mode": "energy", "vad_threshold": 0.5,
     # output filters (change live)
@@ -133,6 +137,8 @@ SPEC = {
     "preroll": ("num", 0, 1.5), "min_speech": ("num", 0.1, 1),
     "max_utt": ("num", 3, 30), "partial_every": ("num", 0.5, 10),
     "cut_search": ("num", 0, 8), "cut_grace": ("num", 0, 6), "silent_text": ("bool",),
+    "band_filter": ("bool",), "band_gap_db": ("num", 1, 30), "band_min_level_db": ("num", -60, 0),
+    "band_min_logprob": ("num", -3, 0),
     "vad_mode": ("choice", ["energy", "neural"]), "vad_threshold": ("num", 0.05, 0.99),
     "max_no_speech": ("num", 0, 1), "min_logprob": ("num", -5, 0),
     "max_compression": ("num", 1, 10), "drop_annotations": ("bool",),
@@ -1246,6 +1252,10 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     <div class="card">
       <h2>Hallucination filters (apply instantly)</h2>
       <label class="sw"><input type="checkbox" data-k="silent_text"> Drop short text that has no sound under it <span class="note">(e.g. &ldquo;Thank you.&rdquo; written over a quiet ending)</span></label>
+      <label class="sw"><input type="checkbox" data-k="band_filter"> Over music, keep only text the model is sure of <span class="note">(drops guessed lyrics; speech over a band still passes)</span></label>
+      <label>Music is playing when the quietest tenth of a line is within this many dB of its level</label><input type="number" data-k="band_gap_db" min="1" max="30" step="1">
+      <label>...and the line is louder than (dB; keeps a quiet room from counting)</label><input type="number" data-k="band_min_level_db" min="-60" max="0" step="1">
+      <label>Over music, drop text with confidence below</label><input type="number" data-k="band_min_logprob" min="-3" max="0" step="0.05">
       <label class="sw"><input type="checkbox" data-k="drop_annotations"> Hide sound descriptions like [Music] and &#9834;</label>
       <label>Drop if the model thinks it is not speech: no-speech probability above <output id="nsv"></output></label>
       <input type="range" data-k="max_no_speech" min="0.1" max="1" step="0.05">
