@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.19.0 The bar covers every white row of the line at the anchor (rows turn white one at a time), growing as
+         rows are added and starting over with the next line.
   1.18.0 A row that has turned white never changes again: the final text only adds the words after the rows
          already shown, and status refreshes no longer rebuild rows. The bar sits in the page (it moves with the
          text) and covers exactly the rows that most recently rose in together.
@@ -68,7 +70,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.18.0"
+__version__ = "1.19.0"
 MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -946,13 +948,13 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   function slotPx(){return window.innerHeight*SLOT}
   // Layout position in the page, ignoring the rise animation, so scrolling and the bar never chase a moving row.
   function docTop(el){var y=0;for(;el;el=el.offsetParent)y+=el.offsetTop;return y}
-  // The rows that most recently rose in together: the newest white text, and what the bar marks.
+  // The white rows at the anchor: every row of the line that the newest row belongs to. This is what the bar marks.
   function curRows(){
-    var k=curBatch?log.querySelectorAll('.ln[data-b="'+curBatch+'"]'):[],out=[];
-    Array.prototype.forEach.call(k,function(d){if(d.offsetParent)out.push(d)});
+    var k=curBatch?log.querySelector('.ln[data-b="'+curBatch+'"]'):null,p=k&&k.parentNode,out=[];
+    if(p&&p.style.display!=='none')Array.prototype.forEach.call(p.children,function(d){if(d.offsetParent)out.push(d)});
     if(out.length)return out;
     for(var e=log.lastElementChild;e;e=e.previousElementSibling){
-      if(e.style.display!=='none'){var l=e.lastElementChild;return(l&&l.classList.contains('ln'))?[l]:[]}
+      if(e.style.display!=='none')return Array.prototype.slice.call(e.children);
     }
     return [];
   }
@@ -1139,8 +1141,8 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   function getProv(id){return provs[id]||(provs[id]={id:id,p:null,prev:null,conf:0,cw:[]})}
   function dropProv(id){var q=provs[id];if(q&&q.p&&q.p.parentNode)q.p.parentNode.removeChild(q.p);delete provs[id]}
   function dropAllProv(){Object.keys(provs).forEach(dropProv)}
-  // The newest batch of white rows carries the bar. The bar sits in the page, so it moves with the text and
-  // always covers exactly those rows.
+  // The white rows at the anchor carry the bar. The bar sits in the page, so it moves with the text and
+  // always covers exactly those rows, however many there are.
   function markFocus(){
     var keep=curRows();
     Array.prototype.forEach.call(log.querySelectorAll('.ln.cur'),function(o){if(keep.indexOf(o)<0)o.classList.remove('cur')});
