@@ -188,6 +188,16 @@ def main():
                  "That you may declare the praises of him who called you."]
     assert fn(z) == "That you may declare the praises of him who called you."
     assert len(calls) == 2 and not reported, (calls, reported)
+    # a loop across many short segments is kept once; a real double stays
+    seg = lambda x: {"text": x, "no_speech_prob": 0.0, "avg_logprob": -0.3}
+    rep = []
+    out = live.filter_segments([seg("We are the first.")] * 26 + [seg("What a Savior.")], {},
+                               lambda t, r: rep.append(r))
+    assert out == "We are the first. What a Savior.", out
+    assert rep and "26 times" in rep[0], rep
+    assert live.filter_segments([seg("Amen."), seg("Amen."), seg("Thank you, Jesus.")], {}) == \
+        "Amen. Amen. Thank you, Jesus."
+
     # tuning stats: one record per segment, with the scores, the loudness and why it was dropped
     got = []
     fn2 = live.make_whisper_fn("m", "en", {"prompt": "Hint.", "silent_text": False,

@@ -20,6 +20,7 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.2  A run of 3+ identical segments in one line (Whisper looping on music) is kept once.
   1.9.1  make_whisper_fn(on_stats=...) and segment_stats() for tuning (bench_cuts --stats).
   1.9.0  A line that starts by repeating the context is transcribed again without
          context (Whisper copied "And the way that you act toward" from it).
@@ -46,7 +47,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.1"
+__version__ = "1.9.2"
 import argparse
 import json
 import re
@@ -264,6 +265,30 @@ def is_annotation(text):
     return "♪" in t or "♫" in t or bool(_ANNOTATION.fullmatch(t))
 
 
+def collapse_repeats(texts, drop=None, min_run=3):
+    """
+    Whisper sometimes loops on music and writes the same short phrase as many
+    separate segments ("We are the first." x26). Each one is too short for the
+    per-segment repetition check, so look across the segments of one line: a run of
+    min_run or more identical segments is kept once. Two in a row stay (a speaker
+    can say "Amen. Amen.").
+    """
+    out, i = [], 0
+    while i < len(texts):
+        j = i
+        while j + 1 < len(texts) and normalize(texts[j + 1]) == normalize(texts[i]):
+            j += 1
+        n = j - i + 1
+        if n >= min_run:
+            out.append(texts[i])
+            if drop:
+                drop(texts[i], f"same phrase repeated {n} times; kept once")
+        else:
+            out.extend(texts[i:j + 1])
+        i = j + 1
+    return out
+
+
 def filter_segments(segments, cfg, on_drop=None):
     """
     Turn Whisper's segments into final text, removing likely hallucinations.
@@ -297,7 +322,7 @@ def filter_segments(segments, cfg, on_drop=None):
         else:
             kept.append(text)
 
-    text = " ".join(kept).strip()
+    text = " ".join(collapse_repeats(kept, drop)).strip()
     extra = {normalize(x) for x in str(cfg.get("blocklist", "")).splitlines() if x.strip()}
     if normalize(text) in HALLUCINATIONS | extra:
         drop(text, "on the ignore list")
