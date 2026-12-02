@@ -20,6 +20,7 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.3  Over a steady band (band_floor_db), segments below band_min_logprob are dropped: guessed lyrics.
   1.9.2  A run of 3+ identical segments in one line (Whisper looping on music) is kept once.
   1.9.1  make_whisper_fn(on_stats=...) and segment_stats() for tuning (bench_cuts --stats).
   1.9.0  A line that starts by repeating the context is transcribed again without
@@ -47,7 +48,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.2"
+__version__ = "1.9.3"
 import argparse
 import json
 import re
@@ -445,6 +446,9 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
         if cfg.get("silent_text", True):
             segs = drop_silent_segments(audio, segs, float(cfg.get("threshold_db", -45.0)),
                                         collect)
+        if cfg.get("band_filter", True):
+            segs = drop_unsure_over_band(audio, segs, float(cfg.get("band_floor_db", -26.0)),
+                                         float(cfg.get("band_min_logprob", -0.45)), collect)
         return filter_segments(segs, cfg, collect), drops, segs
 
     def fn(audio):
@@ -547,6 +551,33 @@ def drop_silent_segments(audio, segments, threshold_db, on_drop=None,
                 if on_drop:
                     on_drop(text, f"no sound under this text ({level:.0f} dB)")
                 continue
+        kept.append(seg)
+    return kept
+
+
+def drop_unsure_over_band(audio, segments, floor_db, min_logprob, on_drop=None):
+    """
+    Over a steady band, Whisper writes sung words, and it gets many of them wrong
+    ("Be yourself, hold it up until you rescue me"). When the quietest tenth of the
+    line is still loud (floor above floor_db), a segment must be at least
+    min_logprob confident to be kept. Clear speech over the music scores well
+    and passes; the shaky guesses at lyrics do not. Without a band, nothing changes.
+    """
+    n = SR // 10
+    k = len(audio) // n
+    if k < 4 or not segments:
+        return segments
+    floor = float(np.percentile([dbfs(audio[i * n:(i + 1) * n]) for i in range(k)], 10))
+    if floor <= floor_db:
+        return segments
+    kept = []
+    for seg in segments:
+        lp = seg.get("avg_logprob")
+        if lp is not None and lp < min_logprob:
+            if on_drop:
+                on_drop((seg.get("text") or "").strip(),
+                        f"unsure ({lp:.2f}) with music playing (floor {floor:.0f} dB)")
+            continue
         kept.append(seg)
     return kept
 

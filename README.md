@@ -156,3 +156,12 @@ also writes `out/cuts-ctx30-stats.tsv`: one row per line Whisper produced, kept 
 time, the model's scores, the loudness of the line and of its quietest tenth (`floor_db`, high when a
 band plays steadily under a voice) and a tonal/noise measure (`flatness`). Fill the first column with
 `S` (spoken) or `M` (sung) to see which numbers separate them.
+
+### Music filter (live 1.9.3, server 1.11.1)
+
+Over a steady band, Whisper writes sung words and gets many wrong. When the quietest tenth of a line
+is still loud (`band_floor_db`, default -26 dB; right for the 11/14 feed, check it against yours), a
+segment must have at least `band_min_logprob` (default -0.45) confidence to be shown. Speech over
+music is usually clear and passes; guessed lyrics mostly do not. In the 11/14 stats run this removes
+about 38% of the sung lines and none of the labeled speech. Turn it off with the "Over music" switch
+on the operator page. A run of three or more identical segments (Whisper looping) is kept once.
