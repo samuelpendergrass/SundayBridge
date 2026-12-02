@@ -26,9 +26,11 @@ glossary is applied to the output afterwards (whole-word, case-insensitive),
 which only helps for words Marian leaves in English (names, places).
 
 Version history (newest first; bump __version__ on every change):
+  1.1.0  Marian: translate one sentence at a time (it silently dropped whole
+         sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 import re
 import sys
@@ -76,6 +78,31 @@ def apply_glossary(text, rules):
         text = re.sub(r"\b" + re.escape(a) + r"\b", lambda m, b=b: b, text,
                       flags=re.I)
     return text
+
+
+_ABBREV = {"mr", "mrs", "ms", "dr", "st", "vs", "no", "etc", "jr", "sr", "rev"}
+
+
+def split_sentences(text, min_words=3):
+    """
+    Split speech text into sentences. Pieces shorter than min_words ("Watch.",
+    "That you.") are joined to the previous piece so they keep their context.
+    """
+    parts, cur = [], ""
+    for tok in text.split():
+        cur = f"{cur} {tok}".strip()
+        if re.search(r"[.!?][\"')”’]*$", tok) and tok.rstrip(".!?\"')”’").lower() not in _ABBREV:
+            parts.append(cur)
+            cur = ""
+    if cur:
+        parts.append(cur)
+    out = []
+    for p in parts:
+        if out and len(p.split()) < min_words:
+            out[-1] += " " + p
+        else:
+            out.append(p)
+    return out or [text.strip()]
 
 
 def clean_output(text):
@@ -135,11 +162,16 @@ class MarianTranslator(Translator):
         if not text:
             return ""
         self.load()
+        # Marian was trained on single sentences and silently drops whole
+        # sentences when given several at once, so translate them one by one
+        # (as one batch, which costs about the same time).
+        pieces = split_sentences(text)
         with self.lock, self._torch.inference_mode():
-            batch = self.tok([text], return_tensors="pt", truncation=True,
-                             max_length=256).to(self.device)
-            out = self.mdl.generate(**batch, num_beams=2, max_new_tokens=256)
-            es = self.tok.batch_decode(out, skip_special_tokens=True)[0].strip()
+            batch = self.tok(pieces, return_tensors="pt", padding=True,
+                             truncation=True, max_length=256).to(self.device)
+            out = self.mdl.generate(**batch, num_beams=2, max_length=256)
+            es = " ".join(t.strip() for t in
+                          self.tok.batch_decode(out, skip_special_tokens=True))
         return apply_glossary(es, parse_glossary(glossary))
 
 
