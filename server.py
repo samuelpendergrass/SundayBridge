@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.5.0  Spanish translation (translate.py): Spanish text follows each English
+         sentence, and phone viewers get an English / Español toggle.
   1.4.0  Version numbers shown at startup and on the operator page; refuses to
          run with a live.py that is too old.
   1.3.0  Pause for music (button + M key), voice-detection and hallucination
@@ -27,7 +29,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 MIN_LIVE = (1, 2, 0)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -47,6 +49,7 @@ from pathlib import Path
 import numpy as np
 
 import live
+import translate
 
 
 def _ver(s):
@@ -91,6 +94,8 @@ DEFAULTS = {
     # transcription
     "model": "mlx-community/whisper-large-v3-turbo", "language": "en",
     "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "",
+    # Spanish translation: "off", "marian" or "llm" (see translate.py)
+    "translate": "off", "translate_model": "", "translate_glossary": "",
     # viewers
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
@@ -115,6 +120,8 @@ SPEC = {
     "min_words": ("num", 0, 20), "paused": ("bool",), "pause_label": ("str",),
     "model": ("str",), "language": ("str",), "prompt": ("str",),
     "blocklist": ("str",), "corrections": ("str",),
+    "translate": ("choice", list(translate.BACKENDS) + ["off"]),
+    "translate_model": ("str",), "translate_glossary": ("str",),
     "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
@@ -125,7 +132,8 @@ EPHEMERAL = {"paused"}
 
 # Changing these while running needs a restart of the audio/model.
 RESTART_KEYS = {"source", "device", "channels", "file", "file_start",
-                "file_speed", "model", "language"}
+                "file_speed", "model", "language", "translate",
+                "translate_model"}
 
 
 def clean(key, v):
@@ -227,6 +235,7 @@ class Hub:
         self.lock = threading.Lock()
         self.clients = set()
         self.backlog = deque(maxlen=backlog)
+        self.tbacklog = deque(maxlen=backlog)  # Spanish for the sentences above
         self.status = None
         self.seq = 0
         self.boot = secrets.token_hex(4)
@@ -238,6 +247,8 @@ class Hub:
             if self.status:
                 q.put_nowait(self.status)
             for ev in self.backlog:
+                q.put_nowait(ev)
+            for ev in self.tbacklog:
                 q.put_nowait(ev)
         return q
 
@@ -251,10 +262,13 @@ class Hub:
                 self.seq += 1
                 ev["seq"] = self.seq
                 self.backlog.append(ev)
+            elif ev["type"] == "translation":
+                self.tbacklog.append(ev)
             elif ev["type"] == "status":
                 self.status = ev
             elif ev["type"] == "clear":
                 self.backlog.clear()
+                self.tbacklog.clear()
             targets = list(self.clients)
         for q in targets:
             try:
@@ -289,6 +303,7 @@ class Engine:
         self.nv = live.NeuralVad(vad_factory)
         self._vad_on, self._vad_broken = False, False
         self.warning, self.tx = "", None
+        self.trans, self.trans_failed = None, False
         self.op_hub, self.pub_hub = op_hub, pub_hub
         self.fn_factory = fn_factory or live.make_whisper_fn
         self.source_factory = source_factory
@@ -319,7 +334,8 @@ class Engine:
             "accent": d["accent"], "show_title": bool(d["show_title"]),
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
-            "paused": bool(d["paused"]), "pause_label": d["pause_label"]})
+            "paused": bool(d["paused"]), "pause_label": d["pause_label"],
+            "translate": d["translate"] != "off" and not self.trans_failed})
 
     def _set_state(self, state, error=""):
         self.state, self.error = state, error
@@ -342,6 +358,7 @@ class Engine:
             self.stop_evt = threading.Event()
             self.pending_restart = False
             self.warning, self._vad_broken, self._vad_on = "", False, False
+            self.trans_failed = False
             self.thread = threading.Thread(
                 target=self._main, args=(self.stop_evt, transcribe), daemon=True)
             self.thread.start()
@@ -402,6 +419,9 @@ class Engine:
                 fn(np.zeros(live.SR, dtype=np.float32))  # warm-up / model load
                 if stop.is_set():
                     return
+                self._load_translator()
+                if stop.is_set():
+                    return
                 tx = live.Transcriber(fn, self._emit)
                 self.tx = tx
             source = self._make_source(stop)
@@ -415,6 +435,9 @@ class Engine:
             if tx:
                 tx.close()
             self.tx = None
+            if self.trans:
+                self.trans.close()
+                self.trans = None
             self._set_state("stopped", error)
 
     # ---- events -----------------------------------------------------------
@@ -469,6 +492,33 @@ class Engine:
             text = rx.sub(lambda m, b=b: b, text)
         return text
 
+    def _load_translator(self):
+        d = self.s.d
+        if d["translate"] == "off":
+            return
+        try:
+            tr = translate.make_translator(d["translate"], d["translate_model"] or None)
+            tr.load()
+        except Exception as e:  # noqa: BLE001
+            self.trans_failed = True
+            self.warning = (f"Spanish translation unavailable ({type(e).__name__}: {e}). "
+                            "Captions continue in English.")
+            print(f"[engine] {self.warning}", file=sys.stderr)
+            self.op_hub.publish({"type": "state", **self.snapshot()})
+            return
+        self.trans = translate.TranslationWorker(
+            tr, lambda: self.s.d["translate_glossary"], self._on_translation)
+
+    def _on_translation(self, seq, en, es, secs):
+        self.logf.write(json.dumps({"type": "translation", "text": en, "es": es,
+                                    "lag": round(secs, 2), "t": time.time()},
+                                   ensure_ascii=False) + "\n")
+        self.logf.flush()
+        self.op_hub.publish({"type": "translation", "text": en, "es": es,
+                             "lag": round(secs, 2)})
+        if seq is not None and self.s.d["publish"]:
+            self.pub_hub.publish({"type": "translation", "seq": seq, "text": es})
+
     def _emit(self, ev):
         text = self._fix(ev["text"])
         ev = {**ev, "text": text}
@@ -479,8 +529,13 @@ class Engine:
                                        ensure_ascii=False) + "\n")
             self.logf.flush()
         self.op_hub.publish(dict(ev))
+        pev = None
         if publish:
-            self.pub_hub.publish({"type": ev["type"], "text": text})
+            pev = {"type": ev["type"], "text": text}
+            self.pub_hub.publish(pev)  # fills in pev["seq"] for finals
+        worker = self.trans
+        if ev["type"] == "final" and text and worker:
+            worker.submit(pev.get("seq") if pev else None, text)
 
 
 # --------------------------------------------------------------------------
@@ -744,6 +799,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
 #log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
 #log p{margin:0 0 .75em;animation:in .4s ease-out}
+#log p.wait{opacity:.55}
 #partial{opacity:.55;min-height:1.5em}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @keyframes in{from{opacity:0;transform:translateY(12px)}}
@@ -756,6 +812,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
   <img id="logo" alt="">
   <div id="title">Live Captions</div>
   <span class="sp"></span>
+  <button id="lang" style="display:none" aria-label="Language"></button>
   <span id="dot" class="dot" title="Connection"></span>
   <button id="smaller" aria-label="Smaller text">A&minus;</button>
   <button id="bigger" aria-label="Larger text">A+</button>
@@ -774,6 +831,8 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
   var log=$('log'),part=$('partial'),idle=$('idle'),banner=$('banner'),jump=$('jump'),
       music=$('music'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24;
+  var lang='en',canTr=false,rows={};
+  try{lang=localStorage.getItem('lang')==='es'?'es':'en'}catch(e){}
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
   try{size=parseInt(localStorage.getItem('fs'),10)||24}catch(e){}
 
@@ -854,11 +913,33 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     }
   }
 
+  // ---- Spanish ------------------------------------------------------------------
+  function row(seq){return rows[seq]||(rows[seq]={})}
+  function paint(r){
+    if(!r.p)return;
+    var es=canTr&&lang==='es';
+    if(es&&r.es){r.p.textContent=r.es;r.p.className=''}
+    else{r.p.textContent=r.en;r.p.className=es?'wait':''}  // English, dimmed, until the Spanish arrives
+  }
+  function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});if(stick)toBottom(false)}
+  function langBtn(){
+    var b=$('lang');
+    b.style.display=canTr?'':'none';
+    b.textContent=lang==='es'?'English':'Español';
+    root.lang=(canTr&&lang==='es')?'es':'en';
+  }
+  $('lang').onclick=function(){
+    lang=lang==='es'?'en':'es';
+    try{localStorage.setItem('lang',lang)}catch(e){}
+    part.textContent='';langBtn();paintAll();
+  };
+
   function refreshIdle(){idle.style.display=(log.children.length||live)?'none':'block'}
   function handle(ev){
     if(ev.type==='status'){
-      if(ev.boot&&ev.boot!==boot){boot=ev.boot;lastSeq=0}
+      if(ev.boot&&ev.boot!==boot){boot=ev.boot;lastSeq=0;rows={}}
       live=!!ev.live;
+      canTr=!!ev.translate;langBtn();paintAll();
       brand(ev);
       music.textContent=ev.pause_label||'♪ Music';
       music.style.display=ev.paused?'block':'none';
@@ -866,17 +947,20 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
-      part.textContent=ev.text;
+      part.textContent=(canTr&&lang==='es')?(ev.text?'…':''):ev.text;
+    }else if(ev.type==='translation'){
+      var tr=row(ev.seq);tr.es=ev.text;paint(tr);
     }else if(ev.type==='final'){
       part.textContent='';
       if(ev.text&&ev.seq>lastSeq){
         lastSeq=ev.seq;
-        var p=document.createElement('p');p.textContent=ev.text;log.appendChild(p);
-        while(log.children.length>400)log.removeChild(log.firstChild);
+        var p=document.createElement('p');log.appendChild(p);
+        var r=row(ev.seq);r.p=p;r.en=ev.text;p.dataset.seq=ev.seq;paint(r);
+        while(log.children.length>400){delete rows[log.firstChild.dataset.seq];log.removeChild(log.firstChild)}
         refreshIdle();
       }
     }else if(ev.type==='clear'){
-      log.textContent='';part.textContent='';refreshIdle();
+      log.textContent='';part.textContent='';rows={};refreshIdle();
     }
     if(stick)toBottom(true);
   }
@@ -935,6 +1019,7 @@ button:disabled{opacity:.4;cursor:default}
 #lines{height:230px;overflow:auto;font-size:14px}
 #lines div{padding:3px 0;border-bottom:1px solid var(--line)}
 #lines small{color:var(--dim);margin-left:8px}
+#lines div.es{color:#2458c9;border-bottom:1px solid var(--line);padding-left:14px}
 #partial{color:var(--dim);min-height:1.4em;margin-top:6px}
 .logobox{width:120px;height:64px;flex:none;border:1px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;background:var(--bg);overflow:hidden}
 .logobox img{max-width:100%;max-height:100%;display:none}
@@ -1041,6 +1126,26 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>Vocabulary hint (names, places, scripture books)</label>
       <textarea data-k="prompt"></textarea>
       <div class="note">Prompt and lists below apply to the next sentence.</div>
+    </div>
+
+    <div class="card">
+      <h2>Spanish translation</h2>
+      <label>Translator <span class="note">(change needs a restart)</span></label>
+      <select data-k="translate">
+        <option value="off">Off (English only)</option>
+        <option value="marian">Marian: small and fast</option>
+        <option value="llm">LLM (MLX): more natural</option>
+      </select>
+      <label>Model (blank = default for that translator)</label>
+      <input type="text" data-k="translate_model" list="tmodels">
+      <datalist id="tmodels">
+        <option value="Helsinki-NLP/opus-mt-en-es">
+        <option value="mlx-community/Qwen2.5-7B-Instruct-4bit">
+        <option value="mlx-community/Qwen2.5-3B-Instruct-4bit">
+      </datalist>
+      <label>Glossary (one per line: English =&gt; Spanish)</label>
+      <textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos&#10;Pastor Jon =&gt; Pastor Jon"></textarea>
+      <div class="note">Viewers get an English / Español button. Spanish appears about a second after the English; until then they see the English dimmed.</div>
     </div>
 
     <div class="card">
@@ -1263,6 +1368,13 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     while(box.children.length>60)box.removeChild(box.firstChild);
     box.scrollTop=box.scrollHeight;
   }
+  function addEs(ev){
+    var d=document.createElement('div');d.className='es';d.textContent='\u2192 '+ev.es;
+    var s=document.createElement('small');s.textContent=ev.lag.toFixed(1)+'s';d.appendChild(s);
+    var box=$('lines');box.appendChild(d);
+    while(box.children.length>120)box.removeChild(box.firstChild);
+    box.scrollTop=box.scrollHeight;
+  }
   function handle(ev){
     if(ev.type==='level'){
       var pct=Math.max(0,Math.min(100,(ev.db+80)/80*100));
@@ -1271,6 +1383,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       if(ev.prob==null){$('pfill').style.width='0';$('pv').textContent='voice probability: off (loudness only)'}
       else{$('pfill').style.width=(ev.prob*100)+'%';$('pv').textContent='voice probability: '+ev.prob.toFixed(2)}
     }else if(ev.type==='dropped'){addDropped(ev)
+    }else if(ev.type==='translation'){addEs(ev)
     }else if(ev.type==='state'){E=ev;renderState()}
     else if(ev.type==='partial'){$('partial').textContent='… '+ev.text}
     else if(ev.type==='final'){$('partial').textContent='';if(ev.text)addLine(ev)}
