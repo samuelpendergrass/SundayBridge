@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.13.2 Language control is an English | Español toggle with the current one highlighted.
   1.13.1 Shorter lines while music plays under the speaker (band_max_utt). Needs live.py 1.9.5.
   1.13.0 Fixed reading position: the newest confirmed row sits at a fixed spot (56% down) marked by a bar
          that never moves; text scrolls through it. Guessed words (purple) are below, with no bar, and
@@ -56,7 +57,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.13.1"
+__version__ = "1.13.2"
 MIN_LIVE = (1, 9, 5)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -845,7 +846,7 @@ VIEWER_HTML = r"""<!doctype html>
 html,body{margin:0}
 body{min-height:100vh;color:var(--fg);font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;
   background:radial-gradient(90% 55% at 100% 0%,rgba(109,40,217,.34),transparent 62%),radial-gradient(70% 50% at 0% 100%,rgba(124,58,237,.26),transparent 60%),var(--bg);background-attachment:fixed}
-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:10px 16px;background:rgba(8,6,13,.72);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
+header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:10px 12px;background:rgba(8,6,13,.72);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
 header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:linear-gradient(90deg,var(--violet),var(--accent) 70%,transparent)}
 #logo{display:none;width:auto;max-width:55vw;object-fit:contain;flex:none}
 #logo.plate{box-sizing:content-box;background:#fff;padding:3px 8px;border-radius:8px}
@@ -855,6 +856,9 @@ header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px
 .dot.on{background:var(--ok);color:var(--ok)}
 button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:6px 14px;min-width:44px;min-height:38px;cursor:pointer;transition:background .15s,border-color .15s}
 button:hover,button:focus-visible{border-color:var(--accent);outline:none}
+.seg{flex:none;display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--chip)}
+.seg button{border:0;border-radius:0;background:transparent;min-width:0;padding:6px 9px;font-size:13px;color:var(--fg);opacity:.7}
+.seg button.on{background:var(--accent);color:#111;opacity:1;font-weight:600}
 main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
@@ -883,7 +887,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
   <img id="logo" alt="">
   <div id="title">Live Captions</div>
   <span class="sp"></span>
-  <button id="lang" style="display:none" aria-label="Language"></button>
+  <div id="lang" class="seg" style="display:none" role="group" aria-label="Language"><button id="lEn" class="on" data-l="en">English</button><button id="lEs" data-l="es">Espa&ntilde;ol</button></div>
   <span id="dot" class="dot" title="Connection"></span>
   <button id="smaller" aria-label="Smaller text">A&minus;</button>
   <button id="bigger" aria-label="Larger text">A+</button>
@@ -1073,12 +1077,14 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
   function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});markFocus();if(stick)toSlot(false)}
   function langBtn(){
     var b=$('lang');
-    b.style.display=canTr?'':'none';
-    b.textContent=lang==='es'?'English':'Español';
+    b.style.display=canTr?'inline-flex':'none';
+    $('lEn').className=lang==='es'?'':'on';$('lEs').className=lang==='es'?'on':'';
     root.lang=(canTr&&lang==='es')?'es':'en';
   }
-  $('lang').onclick=function(){
-    lang=lang==='es'?'en':'es';
+  $('lang').onclick=function(e){
+    var t=e.target&&e.target.getAttribute&&e.target.getAttribute('data-l');
+    if(!t||t===lang)return;
+    lang=t;
     try{localStorage.setItem('lang',lang)}catch(e){}
     part.textContent='';dropAllProv();langBtn();paintAll();
   };
