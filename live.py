@@ -20,6 +20,8 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.0  A line that starts by repeating the context is transcribed again without
+         context (Whisper copied "And the way that you act toward" from it).
   1.8.0  A forced cut waits for a real pause (two quiet 0.1 s chunks in a row)
          for up to --cut-grace seconds past the limit, so it does not land inside
          a word ("Testa|ment"). The single quietest chunk is often a consonant.
@@ -43,7 +45,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 import argparse
 import json
 import re
@@ -308,6 +310,14 @@ def filter_segments(segments, cfg, on_drop=None):
 CONTEXT_MAX_AGE = 30.0  # seconds; an older previous line is no longer context
 
 
+def context_tail(prev_text, prev_age, words):
+    """The last `words` words of the previous line, or "" when there is no usable context."""
+    n = int(words or 0)
+    if n > 0 and prev_text and prev_age <= CONTEXT_MAX_AGE:
+        return " ".join(prev_text.split()[-n:])
+    return ""
+
+
 def build_prompt(hint, prev_text, prev_age, words):
     """
     The prompt Whisper sees: your vocabulary hint, then the last `words` words of
@@ -315,11 +325,24 @@ def build_prompt(hint, prev_text, prev_age, words):
     started, whether this audio continues it). Whisper keeps the END of a prompt
     that is too long, so the previous line is placed last.
     """
-    n = int(words or 0)
-    if n > 0 and prev_text and prev_age <= CONTEXT_MAX_AGE:
-        tail = " ".join(prev_text.split()[-n:])
-        return f"{hint} {tail}".strip()
-    return hint
+    tail = context_tail(prev_text, prev_age, words)
+    return f"{hint} {tail}".strip() if tail else hint
+
+
+COPY_WORDS = 5  # words in a row
+
+
+def copies_context(text, ctx, n=COPY_WORDS):
+    """
+    True when `text` starts with n words that also appear, in a row, in the context.
+    With context in the prompt Whisper sometimes starts a line by repeating it
+    ("And the way that you act toward the people..." after a line that already said it).
+    """
+    a, c = normalize(text).split(), normalize(ctx).split()
+    if len(a) < n or len(c) < n:
+        return False
+    head = a[:n]
+    return any(c[i:i + n] == head for i in range(len(c) - n + 1))
 
 
 def make_whisper_fn(model, language, cfg=None, on_drop=None):
@@ -329,15 +352,22 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None):
 
     The returned function has a .remember(text) method: tell it each finished
     line so the next transcription can use it as context.
+
+    If a line with context starts by repeating the context, it is transcribed
+    again without context and that result is used. Text that is really repeated
+    by the speaker comes out the same both ways; text Whisper made up does not.
     """
     import mlx_whisper
 
     cfg = cfg if cfg is not None else {}
     prev = {"text": "", "t": 0.0}
 
-    def fn(audio):
-        prompt = build_prompt(cfg.get("prompt", INITIAL_PROMPT), prev["text"],
-                              time.time() - prev["t"], cfg.get("context_words", 0))
+    def run(audio, prompt):
+        drops = []
+
+        def collect(text, reason):
+            drops.append((text, reason))
+
         r = mlx_whisper.transcribe(
             audio.astype(np.float32),
             path_or_hf_repo=model,
@@ -349,8 +379,24 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None):
         segs = r.get("segments", [])
         if cfg.get("silent_text", True):
             segs = drop_silent_segments(audio, segs, float(cfg.get("threshold_db", -45.0)),
-                                        on_drop)
-        return filter_segments(segs, cfg, on_drop)
+                                        collect)
+        return filter_segments(segs, cfg, collect), drops
+
+    def fn(audio):
+        hint = cfg.get("prompt", INITIAL_PROMPT)
+        ctx = context_tail(prev["text"], time.time() - prev["t"],
+                           cfg.get("context_words", 0))
+        text, drops = run(audio, f"{hint} {ctx}".strip() if ctx else hint)
+        if ctx and text and copies_context(text, ctx):
+            plain, drops2 = run(audio, hint)
+            if normalize(plain) != normalize(text):
+                drops2.append((text, "repeated the previous line; transcribed again "
+                                     "without context"))
+            text, drops = plain, drops2
+        if on_drop:
+            for t, reason in drops:
+                on_drop(t, reason)
+        return text
 
     def remember(text):
         if text and text.strip():

@@ -20,7 +20,8 @@ reference is Whisper run once over the whole clip, so the numbers then mean
 
 Prints, for each setting: number of lines, average words per line, and the word
 error rate against the reference. Lower is better. Transcripts are saved in
-out/cuts-ctx<N>.txt (one line per caption line) so you can read them side by side.
+out/cuts-ctx<N>.txt (one line per caption line) so you can read them side by side,
+and everything the filters removed, with the reason, in out/cuts-ctx<N>-dropped.txt.
 """
 import argparse
 import itertools
@@ -132,10 +133,12 @@ def main():
     ref = bench.normalize(ref_text)
 
     print(f"\n{'context words':>14}{'lines':>8}{'words/line':>12}{'time(s)':>9}"
-          f"{'WER vs ' + ref_label:>30}")
+          f"{'dropped':>9}{'WER vs ' + ref_label:>30}")
     for n in args.context_words:
         run_cfg = dict(cfg, context_words=n)
-        fn = live.make_whisper_fn(cfg["model"], cfg["language"], run_cfg)
+        drops = []
+        fn = live.make_whisper_fn(cfg["model"], cfg["language"], run_cfg,
+                                  on_drop=lambda t, r, d=drops: d.append(f"{t}   [{r}]"))
         fn(np.zeros(live.SR, dtype=np.float32))  # warm-up
         t0 = time.time()
         lines = replay(args.audio, args.start, args.duration, cfg, fn)
@@ -145,9 +148,11 @@ def main():
         wpl = len(text.split()) / max(1, len(lines))
         with open(f"out/cuts-ctx{n}.txt", "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
-        print(f"{n:>14}{len(lines):>8}{wpl:>12.1f}{dt:>9.0f}{wer:>29.1f}%")
+        with open(f"out/cuts-ctx{n}-dropped.txt", "w", encoding="utf-8") as f:
+            f.write("\n".join(drops) + ("\n" if drops else ""))
+        print(f"{n:>14}{len(lines):>8}{wpl:>12.1f}{dt:>9.0f}{len(drops):>9}{wer:>29.1f}%")
 
-    print("\nTranscripts saved in ./out/cuts-ctx<N>.txt. Differences of a point or two "
+    print("\nTranscripts saved in ./out/cuts-ctx<N>.txt, and the text the filters removed (with the\nreason) in ./out/cuts-ctx<N>-dropped.txt. Differences of a point or two "
           "are noise on a 5-minute clip;\nread the lines where the settings disagree.")
 
 

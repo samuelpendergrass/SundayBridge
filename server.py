@@ -19,6 +19,10 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.11.0 Viewer shows long lines as short display lines (about 14 words, split at
+         sentence and clause breaks) and a short live preview; max_utt default 7 s.
+         Display only: the transcript and the audio chunks are unchanged.
+  1.10.1 Needs live.py 1.9.0 (repeat guard for the Whisper context).
   1.10.0 Setting "Wait past the limit for a real pause" (cut_grace).
   1.9.0  The quiet-ending trim is gone (it clipped soft last words); setting
          "Drop short text that has no sound under it" replaces it.
@@ -40,8 +44,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.10.0"
-MIN_LIVE = (1, 8, 0)  # oldest live.py this server can work with
+__version__ = "1.11.0"
+MIN_LIVE = (1, 9, 0)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -94,7 +98,7 @@ DEFAULTS = {
     "file": "", "file_start": 0.0, "file_speed": 1.0,
     # speech detection (change live)
     "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3,
-    "min_speech": 0.2, "max_utt": 15.0, "partial_every": 1.5, "cut_search": 2.5, "cut_grace": 2.0,
+    "min_speech": 0.2, "max_utt": 7.0, "partial_every": 1.5, "cut_search": 2.5, "cut_grace": 2.0,
     "silent_text": True,
     # voice detection: "energy" = loudness only, "neural" = loudness + Silero voice check
     "vad_mode": "energy", "vad_threshold": 0.5,
@@ -838,6 +842,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
 #log p{margin:0 0 .75em;animation:in .4s ease-out}
 #log p.wait{opacity:.55}
 #partial{opacity:.55;min-height:1.5em}
+#log p .ln{display:block}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @keyframes in{from{opacity:0;transform:translateY(12px)}}
 @media (prefers-reduced-motion:reduce){#log p{animation:none}}
@@ -957,9 +962,42 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     var es=canTr&&lang==='es';
     // a line that continues the one above is folded into it while the Spanish is shown
     r.p.style.display=(es&&(r.hide||(r.cont&&!r.late)))?'none':'';
-    if(es&&r.es){r.p.textContent=r.es;r.p.className=''}
-    else{r.p.textContent=r.en;r.p.className=es?'wait':''}  // English, dimmed, until the Spanish arrives
+    if(es&&r.es){setLines(r.p,r.es);r.p.className=''}
+    else{setLines(r.p,r.en);r.p.className=es?'wait':''}  // English, dimmed, until the Spanish arrives
   }
+  // Short display lines. Only the display is split; the audio and the transcript stay whole.
+  var MAXW=14,MINW=4;
+  function splitLines(t){
+    var out=[];
+    t.split(/(?<=[.?!\u2026])\s+/).forEach(function(sent){
+      var w=sent.split(/\s+/).filter(Boolean);
+      while(w.length>MAXW){
+        // break at the clause mark (comma etc.) closest to the middle, else at the middle
+        var best=-1,mid=w.length/2;
+        for(var i=MINW-1;i<w.length-MINW;i++){
+          if(/[,;:\u2014]$/.test(w[i])&&(best<0||Math.abs(i+1-mid)<Math.abs(best+1-mid)))best=i;
+        }
+        var cut=best>=0&&best+1<=MAXW+2?best+1:Math.ceil(w.length/Math.ceil(w.length/MAXW));
+        out.push(w.slice(0,cut).join(' '));w=w.slice(cut);
+      }
+      if(w.length)out.push(w.join(' '));
+    });
+    // a tiny leftover goes back onto the line before it
+    var res=[];
+    out.forEach(function(l){
+      var n=l.split(' ').length;
+      if(res.length&&n<MINW&&res[res.length-1].split(' ').length+n<=MAXW+4)res[res.length-1]+=' '+l;
+      else res.push(l);
+    });
+    return res;
+  }
+  function setLines(p,t){
+    p.textContent='';
+    var ls=splitLines(t||'');
+    if(ls.length<2){p.textContent=t||'';return}
+    ls.forEach(function(l){var d=document.createElement('span');d.className='ln';d.textContent=l;p.appendChild(d)});
+  }
+  function tailWords(t,n){var w=t.split(/\s+/);return w.length>n?'\u2026 '+w.slice(-n).join(' '):t}
   function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});if(stick)toBottom(false)}
   function langBtn(){
     var b=$('lang');
@@ -986,7 +1024,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
-      part.textContent=(canTr&&lang==='es')?(ev.text?'…':''):ev.text;
+      part.textContent=(canTr&&lang==='es')?(ev.text?'…':''):tailWords(ev.text||'',MAXW);
     }else if(ev.type==='translation'){
       (ev.keys||[ev.seq]).forEach(function(k,i){
         var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;paint(tr);
