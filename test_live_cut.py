@@ -144,6 +144,52 @@ def main():
     assert live.build_prompt("Hint.", "one two", 99.0, 30) == "Hint."       # too old
     assert live.build_prompt("", "one two", 1.0, 30) == "one two"
 
+    # a line that starts by repeating its context is transcribed again without it
+    ctx_text = ("Secondly Colossians four be wise. And the way that you act toward outsiders "
+                "and outsiders would simply be another way of saying unconvinced.")
+    assert live.copies_context("And the way that you act toward the people in your world", ctx_text)
+    assert not live.copies_context("people in your world. Make the most of every opportunity.", ctx_text)
+    assert not live.copies_context("And the way", ctx_text)               # too short to judge
+    assert not live.copies_context("Make the most of it", "")             # no context
+
+    import sys
+    fake = types.ModuleType("mlx_whisper")
+    calls, script = [], []
+
+    def transcribe(audio, path_or_hf_repo, language, initial_prompt,
+                   condition_on_previous_text, temperature):
+        calls.append(initial_prompt)
+        return {"segments": [{"text": script.pop(0), "no_speech_prob": 0.0,
+                              "avg_logprob": -0.2, "start": 0.0, "end": 1.0}]}
+
+    fake.transcribe = transcribe
+    sys.modules["mlx_whisper"] = fake
+    reported = []
+    fn = live.make_whisper_fn("m", "en", {"prompt": "Hint.", "context_words": 30,
+                                          "silent_text": False},
+                              on_drop=lambda t, r: reported.append((t, r)))
+    z = np.zeros(SR, dtype=np.float32)
+    fn.remember(ctx_text)
+    script[:] = ["And the way that you act toward the people in your world, make the most.",
+                 "People in your world. Make the most."]
+    assert fn(z) == "People in your world. Make the most."
+    assert len(calls) == 2 and "outsiders" in calls[0] and calls[1] == "Hint.", calls
+    assert reported and "repeated the previous line" in reported[0][1], reported
+    assert reported[0][0].startswith("And the way"), reported
+    # an ordinary line: one call, nothing reported
+    calls.clear(), reported.clear()
+    script[:] = ["Make the most of every opportunity."]
+    assert fn(z) == "Make the most of every opportunity."
+    assert len(calls) == 1 and not reported, (calls, reported)
+    # the speaker really repeated himself: same text either way, one retry, nothing dropped
+    calls.clear(), reported.clear()
+    fn.remember("that you may declare the praises of him who called you.")
+    script[:] = ["That you may declare the praises of him who called you.",
+                 "That you may declare the praises of him who called you."]
+    assert fn(z) == "That you may declare the praises of him who called you."
+    assert len(calls) == 2 and not reported, (calls, reported)
+    del sys.modules["mlx_whisper"]
+
     # the transcriber tells the function about each finished line, not previews
     told = []
 

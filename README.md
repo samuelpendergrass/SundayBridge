@@ -107,6 +107,10 @@ corrections) after the vocabulary hint, so it knows how a sentence began and whi
 names are in play. Change it in the operator panel (*Words of the previous line
 given to Whisper*, 0 = off); it applies from the next line. The context is dropped
 after a 30 s gap and when you restart.
+If a line starts by repeating five or more words of the context (Whisper
+sometimes copies it), that line is transcribed again without context and the
+second result is used; the copied version is listed under *Filtered out*. A line
+the speaker really repeated comes out the same both ways.
 
 Whisper sometimes writes "Thank you." over a quiet ending (it learned that from
 subtitled video). A short piece of text (4 words or fewer) whose own stretch of
@@ -136,3 +140,11 @@ plumbing and the quiet-moment cut without any model.
 3. Web server + phone page (English)
 4. Spanish translation (done: see above; still to do: pick the winner, tune)
 5. Relay/tunnel, load test, dress rehearsal
+
+### Short display lines (server 1.11.0)
+
+The phone page splits each finished line into short display lines of about 14 words, at sentence
+and clause breaks, in English and Spanish. This changes only how the text is laid out; the audio
+chunks and the transcript are untouched, so it costs no accuracy. The live preview shows only the
+last 14 words. A benchmark at `--max-utt 15` against `--max-utt 7` gave nearly the same text, so
+`max_utt` now defaults to 7 s.
