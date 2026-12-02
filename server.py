@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.16.0 The whole newest line (every row of it) is white, and the bar spans all of its rows, growing and shrinking
+         with them. The newest row sits 80% down the screen.
   1.15.0 The newest line sits lower (68% down). A row joins the log only once it is complete and then rises in
          as one block (no left-to-right build); until then its words show as the purple guess. Older lines never
          animate, even when their final text arrives late.
@@ -62,7 +64,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.15.0"
+__version__ = "1.16.0"
 MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -863,7 +865,7 @@ VIEWER_HTML = r"""<!doctype html>
 <title>Live Captions</title>
 <link rel="icon" href="data:," id="fav">
 <style>
-:root{color-scheme:dark;--slot:68vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
+:root{color-scheme:dark;--slot:80vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{min-height:100vh;color:var(--fg);font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;
@@ -899,7 +901,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
 #partial{color:#c4b5fd;opacity:.85;min-height:1.5em}
 #bar{position:fixed;left:6px;top:0;width:3px;height:0;border-radius:3px;opacity:0;pointer-events:none;z-index:1;
   background:linear-gradient(180deg,var(--accent),var(--violet));box-shadow:0 0 12px rgba(255,154,31,.45);
-  transition:height .35s cubic-bezier(.2,.8,.2,1),opacity .3s}
+  transition:top .35s cubic-bezier(.2,.8,.2,1),height .35s cubic-bezier(.2,.8,.2,1),opacity .3s}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @media (prefers-reduced-motion:reduce){.ln.e{animation:none}}
 #jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(255,154,31,.35),0 2px 12px rgba(0,0,0,.5)}
@@ -939,7 +941,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
 
   // ---- scrolling: a continuous glide toward the newest text -----------------
   var lastSetY=-1,raf=0,lastTs=0;
-  var SLOT=0.68;                       // the current row sits this far down the screen, always
+  var SLOT=0.80;                       // the newest row sits this far down the screen, always
   function slotPx(){return window.innerHeight*SLOT}
   function curRow(){
     for(var e=log.lastElementChild;e;e=e.previousElementSibling){
@@ -950,7 +952,6 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
   function layoutSlot(){        // blank space above the first line so even it can sit at the slot
     var base=log.getBoundingClientRect().top+window.scrollY-spacer.offsetHeight;
     spacer.style.height=Math.max(0,slotPx()-base)+'px';
-    bar.style.top=slotPx()+'px';
   }
   function targetY(){
     var c=curRow();
@@ -1095,13 +1096,22 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
   function getProv(id){return provs[id]||(provs[id]={id:id,p:null,prev:null,conf:0,rows:0,shown:0})}
   function dropProv(id){var q=provs[id];if(q&&q.p&&q.p.parentNode)q.p.parentNode.removeChild(q.p);delete provs[id]}
   function dropAllProv(){Object.keys(provs).forEach(dropProv)}
-  // the current row (newest confirmed) carries the bar, which never moves
+  // The current chunk (the newest line, all of its rows) is white and carries the bar. The bar's bottom stays
+  // at the newest row's slot and its top follows the chunk, so it grows and shrinks with the number of rows.
+  function curChunk(){
+    for(var e=log.lastElementChild;e;e=e.previousElementSibling){if(e.style.display!=='none')return e}
+    return null;
+  }
   function markFocus(){
-    var c=curRow(),o=log.querySelector('.ln.cur');
-    if(o&&o!==c)o.classList.remove('cur');
-    if(c&&!c.classList.contains('cur'))c.classList.add('cur');
+    var c=curRow(),ck=curChunk(),keep=(c&&ck)?ck.querySelectorAll('.ln'):[];
+    Array.prototype.forEach.call(log.querySelectorAll('.ln.cur'),function(o){if(Array.prototype.indexOf.call(keep,o)<0)o.classList.remove('cur')});
+    Array.prototype.forEach.call(keep,function(o){o.classList.add('cur')});
     layoutSlot();
-    bar.style.height=c?c.offsetHeight+'px':'0';
+    if(c&&keep.length){
+      var cb=c.getBoundingClientRect(),fb=keep[0].getBoundingClientRect();
+      bar.style.top=(slotPx()-(cb.top-fb.top))+'px';
+      bar.style.height=(cb.bottom-fb.top)+'px';
+    }else bar.style.height='0';
     syncFree();
   }
   function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});markFocus();if(stick)toSlot(false)}
