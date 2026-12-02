@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.17.0 Earlier text stays white (no fading of older lines); only the bar marks the newest line.
   1.16.0 The whole newest line (every row of it) is white, and the bar spans all of its rows, growing and shrinking
          with them. The newest row sits 75% down the screen.
   1.15.0 The newest line sits lower (68% down). A row joins the log only once it is complete and then rises in
@@ -64,7 +65,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.16.0"
+__version__ = "1.17.0"
 MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -893,9 +894,6 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 #log p.wait{color:var(--dim)}
 /* every line is a row; the newest confirmed row is "current" and sits at the fixed slot */
 .ln{display:block}
-#log .ln{opacity:.55;transition:opacity .45s}
-#log .ln.cur{opacity:1}
-body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
 .ln.e{animation:up .6s cubic-bezier(.2,.8,.2,1) both}   /* a new row rises in as one block */
 @keyframes up{from{opacity:0;transform:translateY(1.3em);color:#c4b5fd}}
 #partial{color:#c4b5fd;opacity:.85;min-height:1.5em}
