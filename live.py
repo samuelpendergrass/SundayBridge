@@ -20,6 +20,7 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.1  make_whisper_fn(on_stats=...) and segment_stats() for tuning (bench_cuts --stats).
   1.9.0  A line that starts by repeating the context is transcribed again without
          context (Whisper copied "And the way that you act toward" from it).
   1.8.0  A forced cut waits for a real pause (two quiet 0.1 s chunks in a row)
@@ -45,7 +46,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.0"
+__version__ = "1.9.1"
 import argparse
 import json
 import re
@@ -345,8 +346,47 @@ def copies_context(text, ctx, n=COPY_WORDS):
     return any(c[i:i + n] == head for i in range(len(c) - n + 1))
 
 
-def make_whisper_fn(model, language, cfg=None, on_drop=None):
+def segment_stats(audio, segs, drops):
     """
+    One record per Whisper segment, for tuning (bench_cuts.py --stats): the model's
+    own scores, whether it was kept (and why not), and what the sound under it is
+    like. floor_db is the quietest tenth of the whole line: a steady band under a
+    voice keeps it high. flat is spectral flatness (near 1 = noise-like, near 0 =
+    tonal, like instruments or singing).
+    """
+    n = SR // 10
+    k = len(audio) // n
+    levels = [dbfs(audio[i * n:(i + 1) * n]) for i in range(k)] or [dbfs(audio)]
+    floor = float(np.percentile(levels, 10))
+    why = {t.strip(): r for t, r in drops}
+    out = []
+    for s in segs:
+        text = (s.get("text") or "").strip()
+        if not text:
+            continue
+        a = int(max(0.0, s.get("start") or 0.0) * SR)
+        b = int(min(len(audio), (s.get("end") or 0.0) * SR))
+        x = audio[a:b] if b - a >= n else audio
+        flats = []
+        for i in range(0, len(x) - n + 1, n):
+            p = np.abs(np.fft.rfft(x[i:i + n] * np.hanning(n))) ** 2 + 1e-12
+            flats.append(float(np.exp(np.mean(np.log(p))) / np.mean(p)))
+        out.append({
+            "text": text, "start": float(s.get("start") or 0.0),
+            "ns": float(s.get("no_speech_prob") or 0.0),
+            "lp": float(s.get("avg_logprob") or 0.0),
+            "cr": compression_ratio(text) if len(text) >= 40 else 0.0,
+            "level_db": float(dbfs(x)), "floor_db": floor,
+            "flat": float(np.median(flats)) if flats else 0.0,
+            "dropped": why.get(text, ""),
+        })
+    return out
+
+
+def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
+    """
+    on_stats(records): optional, for tuning; gets segment_stats() for each line.
+
     cfg: optional dict that is read on every call, so the prompt, the filter
     thresholds, the ignore list and context_words can be changed while running.
 
@@ -380,22 +420,24 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None):
         if cfg.get("silent_text", True):
             segs = drop_silent_segments(audio, segs, float(cfg.get("threshold_db", -45.0)),
                                         collect)
-        return filter_segments(segs, cfg, collect), drops
+        return filter_segments(segs, cfg, collect), drops, segs
 
     def fn(audio):
         hint = cfg.get("prompt", INITIAL_PROMPT)
         ctx = context_tail(prev["text"], time.time() - prev["t"],
                            cfg.get("context_words", 0))
-        text, drops = run(audio, f"{hint} {ctx}".strip() if ctx else hint)
+        text, drops, segs = run(audio, f"{hint} {ctx}".strip() if ctx else hint)
         if ctx and text and copies_context(text, ctx):
-            plain, drops2 = run(audio, hint)
+            plain, drops2, segs2 = run(audio, hint)
             if normalize(plain) != normalize(text):
                 drops2.append((text, "repeated the previous line; transcribed again "
                                      "without context"))
-            text, drops = plain, drops2
+            text, drops, segs = plain, drops2, segs2
         if on_drop:
             for t, reason in drops:
                 on_drop(t, reason)
+        if on_stats:
+            on_stats(segment_stats(audio, segs, drops))
         return text
 
     def remember(text):

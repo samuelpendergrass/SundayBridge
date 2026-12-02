@@ -148,3 +148,11 @@ and clause breaks, in English and Spanish. This changes only how the text is lai
 chunks and the transcript are untouched, so it costs no accuracy. The live preview shows only the
 last 14 words. A benchmark at `--max-utt 15` against `--max-utt 7` gave nearly the same text, so
 `max_utt` now defaults to 7 s.
+
+### Tuning music handling (bench_cuts --stats)
+
+`python bench_cuts.py service.wav --start 60 --duration 1200 --context-words 30 --stats`
+also writes `out/cuts-ctx30-stats.tsv`: one row per line Whisper produced, kept or dropped, with its
+time, the model's scores, the loudness of the line and of its quietest tenth (`floor_db`, high when a
+band plays steadily under a voice) and a tonal/noise measure (`flatness`). Fill the first column with
+`S` (spoken) or `M` (sung) to see which numbers separate them.

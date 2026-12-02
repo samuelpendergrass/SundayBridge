@@ -52,27 +52,57 @@ def load_settings(path):
     return {k: d[k] for k in KEYS if k in d}
 
 
-def replay(clip, start, duration, cfg, fn):
-    """Run the live pipeline over the clip; return the list of caption lines."""
+def replay(clip, start, duration, cfg, fn, times=None):
+    """Run the live pipeline over the clip; return the list of caption lines.
+    times, if given, gets the clip time (s) at which each line was sent to Whisper."""
     lines = []
+    pos = [0]
 
     def emit(ev):
         if ev["type"] == "final" and ev["text"]:
             lines.append(ev["text"])
 
     tx = live.Transcriber(fn, emit)
+    if times is not None:
+        send = tx.submit_final
+
+        def timed(*a, **k):
+            times.append(start + pos[0] / 10)
+            return send(*a, **k)
+        tx.submit_final = timed
     args = types.SimpleNamespace(
         threshold_db=cfg["threshold_db"], hangover=cfg["hangover"],
         preroll=cfg["preroll"], min_speech=cfg["min_speech"], max_utt=cfg["max_utt"],
         cut_search=cfg["cut_search"], cut_grace=cfg.get("cut_grace", 2.0), partial_every=1e9)  # no live previews here
     gen = live.file_source(clip, start, 1e6)           # as fast as possible
-    src = itertools.islice(gen, int(duration * 10))    # 10 chunks per second
+    sliced = itertools.islice(gen, int(duration * 10))  # 10 chunks per second
+
+    def counted():
+        for c in sliced:
+            pos[0] += 1
+            yield c
+    src = counted()
     try:
         live.run(src, args, tx)
     finally:
         tx.close()
         gen.close()  # stops ffmpeg
     return lines
+
+
+def write_stats(path, stats, times):
+    """One row per Whisper segment. Fill the first column with S (spoken) or M (sung/music)."""
+    cols = ["label", "time", "kept", "why_dropped", "no_speech", "logprob", "level_db",
+            "floor_db", "flatness", "text"]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\t".join(cols) + "\n")
+        for i, recs in enumerate(stats):
+            t = times[i] if i < len(times) else 0.0
+            for r in recs:
+                f.write("\t".join([
+                    "", f"{int(t // 60)}:{int(t % 60):02d}", "n" if r["dropped"] else "y",
+                    r["dropped"], f"{r['ns']:.2f}", f"{r['lp']:.2f}", f"{r['level_db']:.0f}",
+                    f"{r['floor_db']:.0f}", f"{r['flat']:.3f}", r["text"]]) + "\n")
 
 
 def main():
@@ -88,6 +118,9 @@ def main():
     ap.add_argument("--cut-search", type=float)
     ap.add_argument("--cut-grace", type=float)
     ap.add_argument("--model")
+    ap.add_argument("--stats", action="store_true",
+                    help="also write out/cuts-ctx<N>-stats.tsv: every line with the model's "
+                         "scores, loudness and sound features, for tuning music handling")
     args = ap.parse_args()
 
     try:
@@ -136,13 +169,17 @@ def main():
           f"{'dropped':>9}{'WER vs ' + ref_label:>30}")
     for n in args.context_words:
         run_cfg = dict(cfg, context_words=n)
-        drops = []
+        drops, stats, times = [], [], []
         fn = live.make_whisper_fn(cfg["model"], cfg["language"], run_cfg,
-                                  on_drop=lambda t, r, d=drops: d.append(f"{t}   [{r}]"))
+                                  on_drop=lambda t, r, d=drops: d.append(f"{t}   [{r}]"),
+                                  on_stats=(lambda recs, s=stats: s.append(recs)) if args.stats else None)
         fn(np.zeros(live.SR, dtype=np.float32))  # warm-up
+        stats.clear()
         t0 = time.time()
-        lines = replay(args.audio, args.start, args.duration, cfg, fn)
+        lines = replay(args.audio, args.start, args.duration, cfg, fn, times)
         dt = time.time() - t0
+        if args.stats:
+            write_stats(f"out/cuts-ctx{n}-stats.tsv", stats, times)
         text = " ".join(lines)
         wer = jiwer.wer(ref, bench.normalize(text)) * 100 if ref and text else float("nan")
         wpl = len(text.split()) / max(1, len(lines))

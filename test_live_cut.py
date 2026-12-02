@@ -188,6 +188,17 @@ def main():
                  "That you may declare the praises of him who called you."]
     assert fn(z) == "That you may declare the praises of him who called you."
     assert len(calls) == 2 and not reported, (calls, reported)
+    # tuning stats: one record per segment, with the scores, the loudness and why it was dropped
+    got = []
+    fn2 = live.make_whisper_fn("m", "en", {"prompt": "Hint.", "silent_text": False,
+                                           "max_no_speech": 0.6},
+                               on_stats=lambda recs: got.append(recs))
+    script[:] = ["Hello there everyone."]
+    tone = (0.1 * np.sin(2 * np.pi * 220 * np.arange(SR) / SR)).astype(np.float32)
+    assert fn2(tone) == "Hello there everyone."
+    r = got[0][0]
+    assert r["text"] == "Hello there everyone." and r["dropped"] == "", r
+    assert -30 < r["level_db"] < -15 and r["flat"] < 0.1, r      # a pure tone is not noise-like
     del sys.modules["mlx_whisper"]
 
     # the transcriber tells the function about each finished line, not previews
@@ -227,6 +238,12 @@ def main():
         "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3, "min_speech": 0.2,
         "max_utt": 7.0, "cut_search": 2.5}, Fn2())
     assert lines == ["line %d" % (i + 1) for i in range(len(finals))], (lines, finals)
+    times = []
+    seen.clear()
+    bench_cuts.replay("x.wav", 100, 20, {
+        "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3, "min_speech": 0.2,
+        "max_utt": 7.0, "cut_search": 2.5}, Fn2(), times)
+    assert len(times) == len(finals) and all(100 <= t <= 120 for t in times) and times == sorted(times), times
     # a natural pause ends the sentence: the next line is not a continuation
     gap = [loud() for _ in range(30)] + [quiet() for _ in range(12)] + [loud() for _ in range(30)]
     finals.clear()
