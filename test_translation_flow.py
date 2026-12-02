@@ -111,6 +111,14 @@ def main():
     # glossary / output cleanup helpers
     assert translate.clean_output('Spanish: "Hola."') == "Hola."
     assert translate.parse_glossary("a => b\nbad\n => x") == [("a", "b")]
+    # sentence splitting (Marian drops sentences when given several at once)
+    assert translate.split_sentences("One two three. Four five six! Seven eight nine?") == [
+        "One two three.", "Four five six!", "Seven eight nine?"]
+    assert translate.split_sentences("Watch. That you.") == ["Watch. That you."]
+    assert translate.split_sentences("Hello Dr. Smith is here. Amen amen amen.") == [
+        "Hello Dr. Smith is here.", "Amen amen amen."]
+    assert translate.split_sentences("no end punctuation here") == ["no end punctuation here"]
+    assert translate.split_sentences("") == [""]
     print("ok")
 
 
