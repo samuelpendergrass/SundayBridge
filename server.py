@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.14.0 New text slides up as one piece (no word-by-word ripple).
+  1.14.0 Operator page: live music meter with Auto detection and a sensitivity slider, Advanced sections, plain descriptions. Needs live.py 1.9.6.
   1.13.2 Language control shows the current language; tapping it opens a menu to pick another.
   1.13.1 Shorter lines while music plays under the speaker (band_max_utt). Needs live.py 1.9.5.
   1.13.0 Fixed reading position: the newest confirmed row sits at a fixed spot (56% down) marked by a bar
@@ -57,8 +59,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.13.2"
-MIN_LIVE = (1, 9, 5)  # oldest live.py this server can work with
+__version__ = "1.14.0"
+MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -115,7 +117,7 @@ DEFAULTS = {
     "band_max_utt": 4.0,
     "silent_text": True,
     # over a steady band, keep only text Whisper is fairly sure of (guessed lyrics are dropped)
-    "band_filter": True, "band_gap_db": 6.0, "band_min_level_db": -32.0, "band_min_logprob": -0.30,
+    "band_filter": True, "band_auto": True, "band_gap_db": 6.0, "band_min_level_db": -32.0, "band_min_logprob": -0.30,
     # voice detection: "energy" = loudness only, "neural" = loudness + Silero voice check
     "vad_mode": "energy", "vad_threshold": 0.5,
     # output filters (change live)
@@ -149,7 +151,7 @@ SPEC = {
     "preroll": ("num", 0, 1.5), "min_speech": ("num", 0.1, 1),
     "max_utt": ("num", 3, 30), "partial_every": ("num", 0.5, 10),
     "cut_search": ("num", 0, 8), "cut_grace": ("num", 0, 6), "band_max_utt": ("num", 0, 30), "silent_text": ("bool",),
-    "band_filter": ("bool",), "band_gap_db": ("num", 1, 30), "band_min_level_db": ("num", -60, 0),
+    "band_filter": ("bool",), "band_auto": ("bool",), "band_gap_db": ("num", 1, 30), "band_min_level_db": ("num", -60, 0),
     "band_min_logprob": ("num", -3, 0),
     "vad_mode": ("choice", ["energy", "neural"]), "vad_threshold": ("num", 0.05, 0.99),
     "max_no_speech": ("num", 0, 1), "min_logprob": ("num", -5, 0),
@@ -239,6 +241,15 @@ class Settings:
         with self.lock:
             changed = {k for k, v in cleaned.items() if self.d.get(k) != v}
             self.d.update(cleaned)
+            # Music detection: "auto" means the tuned built-in values. Turning it on restores them;
+            # moving the sensitivity (or the minimum level) by hand turns it off.
+            if cleaned.get("band_auto") is True:
+                self.d["band_gap_db"] = DEFAULTS["band_gap_db"]
+                self.d["band_min_level_db"] = DEFAULTS["band_min_level_db"]
+                changed |= {"band_gap_db", "band_min_level_db"}
+            elif "band_auto" not in cleaned and changed & {"band_gap_db", "band_min_level_db"}:
+                self.d["band_auto"] = False
+                changed.add("band_auto")
             if changed:
                 self.save()
         return changed
@@ -357,6 +368,7 @@ class Engine:
         self.transcribing = True
         self.lags = deque(maxlen=20)
         self._last_level_t = 0.0
+        self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
         self._corr_src, self._corr = None, []
         self.logf = open(logpath or HERE / "transcript.jsonl", "a", encoding="utf-8")
 
@@ -488,10 +500,17 @@ class Engine:
 
     # ---- events -----------------------------------------------------------
     def _on_level(self, db, loud, in_speech, prob=None):
+        self._lv.append(float(db))
         now = time.time()
         if now - self._last_level_t >= 0.1:
             self._last_level_t = now
+            gap = music = None
+            if len(self._lv) == self._lv.maxlen:
+                level, g = live.steadiness(self._lv)
+                gap = round(g, 1)
+                music = bool(level > self.s.d["band_min_level_db"] and g < self.s.d["band_gap_db"])
             self.op_hub.publish({"type": "level", "db": round(float(db), 1),
+                                 "gap": gap, "music": music,
                                  "speaking": bool(in_speech or loud),
                                  "prob": None if prob is None else round(float(prob), 2)})
 
@@ -1050,7 +1069,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
       var d=document.createElement('div');d.className='ln';
       r.forEach(function(w,j){
         var s=document.createElement('span');s.className='w';s.textContent=w;
-        if(i>=animFrom&&!reduce){s.className='w e';s.style.animationDelay=Math.min(i-animFrom,10)*0.05+'s'}
+        if(i>=animFrom&&!reduce)s.className='w e';   // no stagger: every new word rises together
         if(j)d.appendChild(document.createTextNode(' '));
         d.appendChild(s);i++;
       });
@@ -1202,6 +1221,13 @@ button:disabled{opacity:.4;cursor:default}
 .chans button{min-width:44px;padding:6px 0}
 .chans button.on{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
 .note{font-size:12px;color:var(--dim);margin-top:4px}
+details{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+summary{cursor:pointer;font-size:13px;color:var(--dim);padding:4px 0}
+#mfill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dim);transition:width .15s linear}
+#mfill.on{background:#b48cff}
+#mmark{position:absolute;top:0;bottom:0;width:2px;background:var(--bad)}
+.tag{margin-left:8px;padding:2px 8px;border-radius:99px;background:var(--line);font-size:11px;letter-spacing:0;text-transform:none}
+.tag.on{background:#b48cff;color:#1a0f00}
 #err{color:var(--bad);font-size:13px;margin:6px 0 0;white-space:pre-wrap}
 #msg{color:var(--bad);font-size:13px}
 #lines{height:230px;overflow:auto;font-size:14px}
@@ -1250,22 +1276,38 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <span class="note">Red line = speech threshold. The bar turns green when speech is detected.</span>
       </div>
       <label>Speech threshold <output id="thrv"></output> dBFS</label>
+      <div class="note">How loud the sound must be to count as someone speaking. Set it just above the room's background noise: too low and hum or breathing starts lines, too high and quiet speech is missed.</div>
       <input type="range" data-k="threshold_db" min="-80" max="-10" step="1">
 
-      <h2 style="margin-top:18px">Voice detection</h2>
-      <label>Speech detector</label>
-      <select data-k="vad_mode">
-        <option value="energy">Loudness only</option>
-        <option value="neural">Loudness + voice detection (Silero)</option>
-      </select>
-      <div class="meter small"><div id="pfill"></div><div id="pmark"></div></div>
+      <h2 style="margin-top:18px">Music detection <span id="musState" class="tag"></span></h2>
+      <div class="note" style="margin:0 0 8px">Music never goes quiet, so the program watches the last 3 seconds. When the quietest moments are almost as loud as the rest, a band is playing. Then lines are cut shorter (<em>Longest line while music plays</em>) and low-confidence text is dropped.</div>
+      <div class="meter small"><div id="mfill"></div><div id="mmark"></div></div>
       <div class="row" style="margin-top:6px">
-        <span id="pv" class="note">voice probability: off</span>
-        <span class="note">Red line = voice threshold</span>
+        <span id="mv" class="note">steadiness: waiting for audio</span>
+        <span class="note">Red line = music threshold. Bar past the line = music.</span>
       </div>
-      <label>Voice threshold <output id="vtv"></output></label>
-      <input type="range" data-k="vad_threshold" min="0.05" max="0.95" step="0.05">
-      <div class="note">Needs a one-time <code>pip install silero-vad-lite</code>. It helps ignore instruments; sung vocals can still look like speech to it. Watch the blue bar during music and during speaking to choose a threshold.</div>
+      <label class="sw"><input type="checkbox" data-k="band_auto"> Auto detection <span class="note">(on = built-in settings that were tuned on real services; moving the slider turns it off)</span></label>
+      <label>Music sensitivity <output id="msv"></output></label>
+      <div class="note">Slide right to treat more of the sound as music (more lines shortened and filtered), left to treat less. Watch the bar during a song and during the sermon, and put the red line between them.</div>
+      <input type="range" id="musSens" min="1" max="29" step="1">
+
+      <details>
+        <summary>Advanced: voice detection (Silero)</summary>
+        <label>Speech detector</label>
+        <div class="note">Optional second opinion on whether a sound is a human voice, not just loud. Needs a one-time <code>pip install silero-vad-lite</code>.</div>
+        <select data-k="vad_mode">
+          <option value="energy">Loudness only</option>
+          <option value="neural">Loudness + voice detection (Silero)</option>
+        </select>
+        <div class="meter small"><div id="pfill"></div><div id="pmark"></div></div>
+        <div class="row" style="margin-top:6px">
+          <span id="pv" class="note">voice probability: off</span>
+          <span class="note">Red line = voice threshold</span>
+        </div>
+        <label>Voice threshold <output id="vtv"></output></label>
+        <div class="note">How sure the detector must be that it hears a voice. It helps ignore instruments; sung vocals can still look like speech to it. Watch the blue bar during music and during speaking to choose.</div>
+        <input type="range" data-k="vad_threshold" min="0.05" max="0.95" step="0.05">
+      </details>
     </div>
 
     <div class="card">
@@ -1292,14 +1334,34 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card">
       <h2>Sentence detection (applies instantly)</h2>
-      <label>Pause that ends a sentence (s)</label><input type="number" data-k="hangover" min="0.2" max="3" step="0.1">
-      <label>Lead-in kept before speech (s)</label><input type="number" data-k="preroll" min="0" max="1.5" step="0.1">
-      <label>Minimum speech to trigger (s)</label><input type="number" data-k="min_speech" min="0.1" max="1" step="0.05">
-      <label>Longest sentence before a forced cut (s)</label><input type="number" data-k="max_utt" min="3" max="30" step="1">
-      <label>Live preview refresh (s)</label><input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
-      <label>Forced cut looks back for a pause (s)</label><input type="number" data-k="cut_search" min="0" max="8" step="0.5">
-      <label>Wait up to this long past the limit for a real pause (s) <span class="note">(lines can run this much longer than the limit; 0 = cut at once)</span></label><input type="number" data-k="cut_grace" min="0" max="6" step="0.5">
-      <label>Longest line while music plays under the speaker (s) <span class="note">(a band never pauses, so lines would run to the full limit; 0 = same limit as above)</span></label><input type="number" data-k="band_max_utt" min="0" max="30" step="0.5">
+      <label>Longest sentence before a forced cut (s)</label>
+      <div class="note">Speech with no pause is cut after this long so the text keeps flowing. Shorter = smaller chunks on screen, but each chunk has less context for the model.</div>
+      <input type="number" data-k="max_utt" min="3" max="30" step="1">
+      <label>Longest line while music plays under the speaker (s)</label>
+      <div class="note">Same as above but used only while music is detected, because a band gives no pauses to cut on. 0 = use the limit above.</div>
+      <input type="number" data-k="band_max_utt" min="0" max="30" step="0.5">
+
+      <details>
+        <summary>Advanced: pauses and timing</summary>
+        <label>Pause that ends a sentence (s)</label>
+        <div class="note">How long it must be quiet before a sentence is finished and sent to the model. Lower = faster, but a breath can split a sentence.</div>
+        <input type="number" data-k="hangover" min="0.2" max="3" step="0.1">
+        <label>Lead-in kept before speech (s)</label>
+        <div class="note">Audio saved from just before the speech began, so the first word is not clipped.</div>
+        <input type="number" data-k="preroll" min="0" max="1.5" step="0.1">
+        <label>Minimum speech to trigger (s)</label>
+        <div class="note">Sounds shorter than this (a cough, a door) do not start a line.</div>
+        <input type="number" data-k="min_speech" min="0.1" max="1" step="0.05">
+        <label>Live preview refresh (s)</label>
+        <div class="note">How often the grey/purple preview words update while someone is still talking. Lower = more live, more computer work.</div>
+        <input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
+        <label>Forced cut looks back for a pause (s)</label>
+        <div class="note">When a line must be cut, the program looks this far back for the quietest spot and cuts there, so words are not split.</div>
+        <input type="number" data-k="cut_search" min="0" max="8" step="0.5">
+        <label>Wait past the limit for a real pause (s)</label>
+        <div class="note">Lines may run this much longer than the limit if a natural pause is about to come. 0 = cut right at the limit. Over music this wait is capped at 1 s.</div>
+        <input type="number" data-k="cut_grace" min="0" max="6" step="0.5">
+      </details>
     </div>
 
     <div class="card">
@@ -1352,21 +1414,35 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card">
       <h2>Hallucination filters (apply instantly)</h2>
-      <label class="sw"><input type="checkbox" data-k="silent_text"> Drop short text that has no sound under it <span class="note">(e.g. &ldquo;Thank you.&rdquo; written over a quiet ending)</span></label>
-      <label class="sw"><input type="checkbox" data-k="band_filter"> Over music, keep only text the model is sure of <span class="note">(drops guessed lyrics; speech over a band still passes)</span></label>
-      <label>Music is playing when the quietest tenth of a line is within this many dB of its level</label><input type="number" data-k="band_gap_db" min="1" max="30" step="1">
-      <label>...and the line is louder than (dB; keeps a quiet room from counting)</label><input type="number" data-k="band_min_level_db" min="-60" max="0" step="1">
-      <label>Over music, drop text with confidence below</label><input type="number" data-k="band_min_logprob" min="-3" max="0" step="0.05">
+      <label class="sw"><input type="checkbox" data-k="silent_text"> Drop short text that has no sound under it</label>
+      <div class="note">Whisper sometimes invents &ldquo;Thank you.&rdquo; over a quiet ending. This removes short text when there is almost no sound in the audio behind it.</div>
+      <label class="sw"><input type="checkbox" data-k="band_filter"> Over music, keep only text the model is sure of</label>
+      <div class="note">While music is detected, drops guessed lyrics and other low-confidence text. Speech over a band that the model is confident about still passes.</div>
       <label class="sw"><input type="checkbox" data-k="drop_annotations"> Hide sound descriptions like [Music] and &#9834;</label>
-      <label>Drop if the model thinks it is not speech: no-speech probability above <output id="nsv"></output></label>
-      <input type="range" data-k="max_no_speech" min="0.1" max="1" step="0.05">
-      <label>Drop low-confidence text: average log-probability below <output id="lpv"></output></label>
-      <input type="range" data-k="min_logprob" min="-3" max="0" step="0.1">
-      <label>Drop repetitive text: compression ratio above <output id="crv"></output></label>
-      <input type="range" data-k="max_compression" min="1" max="5" step="0.1">
-      <label>Ignore results shorter than (words)</label>
-      <input type="number" data-k="min_words" min="0" max="20" step="1">
-      <div class="note">Stricter = move the first slider left, the second right, the third left. Stricter settings remove more music nonsense but can also remove real speech, so check the &ldquo;Filtered out&rdquo; list below.</div>
+      <div class="note">Whisper labels non-speech sounds. Viewers do not need them.</div>
+
+      <details>
+        <summary>Advanced: filter thresholds</summary>
+        <label>Music needs the line to be louder than (dB)</label>
+        <div class="note">A quiet room can look &ldquo;steady&rdquo; too. Below this level nothing counts as music. Changing it turns Auto detection off.</div>
+        <input type="number" data-k="band_min_level_db" min="-60" max="0" step="1">
+        <label>Over music, drop text with confidence below</label>
+        <div class="note">Confidence is the model's average log-probability (closer to 0 = surer). Raise toward 0 to drop more over music.</div>
+        <input type="number" data-k="band_min_logprob" min="-3" max="0" step="0.05">
+        <label>Not speech: drop if no-speech probability above <output id="nsv"></output></label>
+        <div class="note">The model's own guess that a segment is not speech. Lower = stricter.</div>
+        <input type="range" data-k="max_no_speech" min="0.1" max="1" step="0.05">
+        <label>Low confidence: drop if average log-probability below <output id="lpv"></output></label>
+        <div class="note">Applies everywhere, not only over music. Raise toward 0 = stricter.</div>
+        <input type="range" data-k="min_logprob" min="-3" max="0" step="0.1">
+        <label>Repetitive text: drop if compression ratio above <output id="crv"></output></label>
+        <div class="note">Catches loops such as the same phrase repeated. Lower = stricter.</div>
+        <input type="range" data-k="max_compression" min="1" max="5" step="0.1">
+        <label>Ignore results shorter than (words)</label>
+        <div class="note">Drops one-word scraps. 1 keeps everything.</div>
+        <input type="number" data-k="min_words" min="0" max="20" step="1">
+        <div class="note">Stricter settings remove more music nonsense but can also remove real speech, so check the &ldquo;Filtered out&rdquo; list below.</div>
+      </details>
     </div>
 
     <div class="card">
@@ -1412,6 +1488,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   var $=function(id){return document.getElementById(id)};
   var S={},E={},DEV=[],timers={};
   var HDR={'X-Requested-With':'operator','Content-Type':'application/json'};
+  var MAXG=30;
   var OUT={threshold_db:'thrv',logo_size:'lsv',vad_threshold:'vtv',max_no_speech:'nsv',min_logprob:'lpv',max_compression:'crv'};
 
   function api(path,body){
@@ -1462,7 +1539,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       if(el.type==='checkbox')el.checked=!!S[k];else el.value=S[k];
     });
     Object.keys(OUT).forEach(function(k){if(k in S)$(OUT[k]).textContent=S[k]});
-    moveMark(S.threshold_db);moveVMark(S.vad_threshold);
+    moveMark(S.threshold_db);moveVMark(S.vad_threshold);moveMus(S.band_gap_db);
     var has=!!S.logo_type,img=$('logoPrev'),u='/logo?v='+S.logo_ver;
     if(has){if(img.getAttribute('src')!==u)img.src=u}else img.removeAttribute('src');
     img.style.display=has?'block':'none';
@@ -1500,6 +1577,17 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       box.appendChild(b);
     })(i)}
   }
+  function moveMus(gap){
+    if(typeof gap!=='number')return;
+    var sens=Math.round(MAXG-gap);
+    $('mmark').style.left=Math.max(0,Math.min(100,sens/MAXG*100))+'%';
+    $('msv').textContent=sens;
+    if(document.activeElement!==$('musSens'))$('musSens').value=sens;
+  }
+  $('musSens').addEventListener('input',function(){
+    var sens=parseFloat(this.value);if(isNaN(sens))return;
+    moveMus(MAXG-sens);save('band_gap_db',MAXG-sens,400);
+  });
   function moveMark(v){$('mark').style.left=Math.max(0,Math.min(100,(v+80)/80*100))+'%'}
 
   var LABEL={stopped:'Stopped',loading:'Loading model…',running:'Live',monitoring:'Monitoring'};
@@ -1579,6 +1667,14 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       var pct=Math.max(0,Math.min(100,(ev.db+80)/80*100));
       $('fill').style.width=pct+'%';$('fill').className=ev.speaking?'sp':'';
       $('db').textContent=ev.db.toFixed(1)+' dBFS';
+      if(ev.gap==null){$('mfill').style.width='0';$('mfill').className='';$('mv').textContent='steadiness: waiting for audio';$('musState').textContent='';$('musState').className='tag'}
+      else{
+        $('mfill').style.width=Math.max(0,Math.min(100,(MAXG-ev.gap)/MAXG*100))+'%';
+        $('mfill').className=ev.music?'on':'';
+        $('mv').textContent='steadiness: '+(MAXG-ev.gap).toFixed(0)+' (quiet moments are '+ev.gap.toFixed(0)+' dB below the level)';
+        $('musState').textContent=ev.music?'music detected':'no music';
+        $('musState').className='tag'+(ev.music?' on':'');
+      }
       if(ev.prob==null){$('pfill').style.width='0';$('pv').textContent='voice probability: off (loudness only)'}
       else{$('pfill').style.width=(ev.prob*100)+'%';$('pv').textContent='voice probability: '+ev.prob.toFixed(2)}
     }else if(ev.type==='dropped'){addDropped(ev)
