@@ -65,6 +65,39 @@ def main():
     assert all(d <= 7.3 for _, d, _ in finals), finals
     # every piece after a forced cut is marked as carrying on the same sentence
     assert [f[2] for f in finals] == [False] + [True] * (len(finals) - 1), finals
+    # a steady band: no pause ever comes, so lines run to the limit. With band_max_utt they are cut shorter.
+    got = []
+
+    class BandTx:
+        def submit_final(self, uid, audio, cont=False):
+            got.append(len(audio) / SR)
+
+        def submit_partial(self, uid, audio):
+            pass
+
+        def wait_idle(self):
+            pass
+
+    def run_band(src_chunks, band_max):
+        got.clear()
+        a = types.SimpleNamespace(threshold_db=-45.0, hangover=0.7, preroll=0.3, min_speech=0.2,
+                                  max_utt=7.0, partial_every=999, cut_search=2.5, cut_grace=2.0,
+                                  band_max_utt=band_max, band_gap_db=6.0, band_min_level_db=-32.0)
+        live.run(iter(src_chunks), a, BandTx())
+        return list(got)
+
+    def tone(k):
+        return (0.1 * np.sin(2 * np.pi * 220 * (np.arange(SR // 10) + k * (SR // 10)) / SR)
+                + rng.standard_normal(SR // 10) * 0.005).astype(np.float32)
+    band_src = [tone(k) for k in range(300)]           # 30 s, steady, about -23 dB, no dips
+    long_lines, short_lines = run_band(band_src, 0.0), run_band(band_src, 4.0)
+    assert max(long_lines) > 8.0, long_lines            # without it: 7 s plus the wait for a pause
+    assert max(short_lines) <= 5.6, short_lines         # with it: about 4 s plus a short wait
+    assert abs(sum(short_lines) - 30) < 1.0, short_lines  # nothing lost
+    # speech with dips is not a band: its lines still run to the normal limit
+    spoken = [quiet() if i % 7 == 6 else loud() for i in range(120)]   # 12 s of words, single 0.1 s dips
+    assert run_band(spoken, 4.0)[0] >= 6.9, "speech was treated as a band"
+
     # a real pause is two quiet chunks in a row; one quiet chunk (a consonant) is not
     one = [loud() for _ in range(70)]
     one[56] = quiet()
@@ -261,13 +294,13 @@ def main():
 
     lines = bench_cuts.replay("x.wav", 0, 20, {
         "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3, "min_speech": 0.2,
-        "max_utt": 7.0, "cut_search": 2.5}, Fn2())
+        "max_utt": 7.0, "cut_search": 2.5, "band_max_utt": 0.0}, Fn2())
     assert lines == ["line %d" % (i + 1) for i in range(len(finals))], (lines, finals)
     times = []
     seen.clear()
     bench_cuts.replay("x.wav", 100, 20, {
         "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3, "min_speech": 0.2,
-        "max_utt": 7.0, "cut_search": 2.5}, Fn2(), times)
+        "max_utt": 7.0, "cut_search": 2.5, "band_max_utt": 0.0}, Fn2(), times)
     assert len(times) == len(finals) and all(100 <= t <= 120 for t in times) and times == sorted(times), times
     # a natural pause ends the sentence: the next line is not a continuation
     gap = [loud() for _ in range(30)] + [quiet() for _ in range(12)] + [loud() for _ in range(30)]

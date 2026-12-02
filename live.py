@@ -20,6 +20,7 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.5  Shorter lines (band_max_utt) while a band plays under the speaker: no pause ever comes, so they ran long.
   1.9.4  Music filter compares a line's floor with its own level (band_gap_db), not a fixed dB.
   1.9.3  Over a steady band, segments below band_min_logprob are dropped: guessed lyrics.
   1.9.2  A run of 3+ identical segments in one line (Whisper looping on music) is kept once.
@@ -49,7 +50,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.4"
+__version__ = "1.9.5"
 import argparse
 import json
 import re
@@ -590,6 +591,20 @@ def drop_unsure_over_band(audio, segments, gap_db, min_level_db, min_logprob, on
     return kept
 
 
+def band_playing(chunks, gap_db, min_level_db, n=30):
+    """
+    True while a steady band seems to be playing under the last n chunks (3 s): the
+    quietest tenth is within gap_db of the overall level, and it is loud enough that
+    it is not just a quiet room. A band never pauses, so lines run to the length
+    limit; callers use this to cut them shorter.
+    """
+    if len(chunks) < n:
+        return False
+    lv = np.array([dbfs(c) for c in chunks[-n:]])
+    level = 10 * np.log10(np.mean(10 ** (lv / 10)) + 1e-12)
+    return bool(level > min_level_db and level - np.percentile(lv, 10) < gap_db)
+
+
 def pause_split(chunks, search, threshold_db, rel_db=15.0):
     """
     Index j such that chunks[:j] end one line and chunks[j:] begin the next, at a
@@ -667,7 +682,16 @@ def run(source, args, tx, on_level=None, detector=None):
             tx.submit_final(uid, audio, cont)
         buf, n_buf, in_speech, silence = [], 0, False, 0.0
 
-    def forced_cut():
+    def limits():
+        """(length limit, wait for a pause) now: shorter while a band plays, since no pause comes"""
+        lim, grace = args.max_utt, getattr(args, "cut_grace", 2.0)
+        bm = getattr(args, "band_max_utt", 0.0)
+        if bm and bm < lim and n_buf / SR >= bm and band_playing(
+                buf, getattr(args, "band_gap_db", 6.0), getattr(args, "band_min_level_db", -32.0)):
+            return bm, min(grace, 1.0)
+        return lim, grace
+
+    def forced_cut(lim, grace):
         """
         The line is at its length limit and the speaker has not paused long enough
         to end it. Cut at a real pause in the last cut_search seconds. If there is
@@ -678,7 +702,7 @@ def run(source, args, tx, on_level=None, detector=None):
         search = getattr(args, "cut_search", 2.5)
         j = pause_split(buf, search, args.threshold_db)
         if j is None:
-            if n_buf / SR < args.max_utt + getattr(args, "cut_grace", 2.0):
+            if n_buf / SR < lim + grace:
                 return False
             j = quietest_split(buf, search)
             if j is None:
@@ -736,7 +760,7 @@ def run(source, args, tx, on_level=None, detector=None):
             silence = 0.0 if loud else silence + dur
             if silence >= args.hangover:
                 finish(silence)
-            elif n_buf / SR >= args.max_utt and forced_cut():
+            elif n_buf / SR >= limits()[0] and forced_cut(*limits()):
                 pass  # a long run-on was cut (see forced_cut)
             elif time.time() - last_partial >= args.partial_every:
                 tx.submit_partial(uid, np.concatenate(buf))
@@ -796,6 +820,8 @@ def main():
     ap.add_argument("--preroll", type=float, default=0.3)
     ap.add_argument("--min-speech", type=float, default=0.2)
     ap.add_argument("--max-utt", type=float, default=15.0)
+    ap.add_argument("--band-max-utt", type=float, default=4.0,
+                    help="line length limit while a band plays under the speaker (0 = same as --max-utt)")
     ap.add_argument("--cut-grace", type=float, default=2.0,
                     help="a forced cut may wait this many seconds past --max-utt for a real pause")
     ap.add_argument("--cut-search", type=float, default=2.5,

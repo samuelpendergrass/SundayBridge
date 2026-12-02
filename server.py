@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.13.1 Shorter lines while music plays under the speaker (band_max_utt). Needs live.py 1.9.5.
   1.13.0 Fixed reading position: the newest confirmed row sits at a fixed spot (56% down) marked by a bar
          that never moves; text scrolls through it. Guessed words (purple) are below, with no bar, and
          slide up into the slot when confirmed. Scrolling away makes every line solid.
@@ -55,8 +56,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.13.0"
-MIN_LIVE = (1, 9, 4)  # oldest live.py this server can work with
+__version__ = "1.13.1"
+MIN_LIVE = (1, 9, 5)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -110,6 +111,7 @@ DEFAULTS = {
     # speech detection (change live)
     "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3,
     "min_speech": 0.2, "max_utt": 7.0, "partial_every": 1.5, "cut_search": 2.5, "cut_grace": 2.0,
+    "band_max_utt": 4.0,
     "silent_text": True,
     # over a steady band, keep only text Whisper is fairly sure of (guessed lyrics are dropped)
     "band_filter": True, "band_gap_db": 6.0, "band_min_level_db": -32.0, "band_min_logprob": -0.30,
@@ -145,7 +147,7 @@ SPEC = {
     "threshold_db": ("num", -90, 0), "hangover": ("num", 0.2, 3),
     "preroll": ("num", 0, 1.5), "min_speech": ("num", 0.1, 1),
     "max_utt": ("num", 3, 30), "partial_every": ("num", 0.5, 10),
-    "cut_search": ("num", 0, 8), "cut_grace": ("num", 0, 6), "silent_text": ("bool",),
+    "cut_search": ("num", 0, 8), "cut_grace": ("num", 0, 6), "band_max_utt": ("num", 0, 30), "silent_text": ("bool",),
     "band_filter": ("bool",), "band_gap_db": ("num", 1, 30), "band_min_level_db": ("num", -60, 0),
     "band_min_logprob": ("num", -3, 0),
     "vad_mode": ("choice", ["energy", "neural"]), "vad_threshold": ("num", 0.05, 0.99),
@@ -1284,6 +1286,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>Live preview refresh (s)</label><input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
       <label>Forced cut looks back for a pause (s)</label><input type="number" data-k="cut_search" min="0" max="8" step="0.5">
       <label>Wait up to this long past the limit for a real pause (s) <span class="note">(lines can run this much longer than the limit; 0 = cut at once)</span></label><input type="number" data-k="cut_grace" min="0" max="6" step="0.5">
+      <label>Longest line while music plays under the speaker (s) <span class="note">(a band never pauses, so lines would run to the full limit; 0 = same limit as above)</span></label><input type="number" data-k="band_max_utt" min="0" max="30" step="0.5">
     </div>
 
     <div class="card">
