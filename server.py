@@ -19,6 +19,9 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.18.0 A row that has turned white never changes again: the final text only adds the words after the rows
+         already shown, and status refreshes no longer rebuild rows. The bar sits in the page (it moves with the
+         text) and covers exactly the rows that most recently rose in together.
   1.17.0 Earlier text stays white (no fading of older lines); only the bar marks the newest line.
   1.16.0 The whole newest line (every row of it) is white, and the bar spans all of its rows, growing and shrinking
          with them. The newest row sits 75% down the screen.
@@ -65,7 +68,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.17.0"
+__version__ = "1.18.0"
 MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -897,9 +900,9 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 .ln.e{animation:up .6s cubic-bezier(.2,.8,.2,1) both}   /* a new row rises in as one block */
 @keyframes up{from{opacity:0;transform:translateY(1.3em);color:#c4b5fd}}
 #partial{color:#c4b5fd;opacity:.85;min-height:1.5em}
-#bar{position:fixed;left:6px;top:0;width:3px;height:0;border-radius:3px;opacity:0;pointer-events:none;z-index:1;
+#bar{position:absolute;left:6px;top:0;width:3px;height:0;border-radius:3px;opacity:0;pointer-events:none;z-index:1;
   background:linear-gradient(180deg,var(--accent),var(--violet));box-shadow:0 0 12px rgba(255,154,31,.45);
-  transition:top .35s cubic-bezier(.2,.8,.2,1),height .35s cubic-bezier(.2,.8,.2,1),opacity .3s}
+  transition:opacity .3s}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @media (prefers-reduced-motion:reduce){.ln.e{animation:none}}
 #jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(255,154,31,.35),0 2px 12px rgba(0,0,0,.5)}
@@ -930,8 +933,8 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   var $=function(id){return document.getElementById(id)};
   var log=$('log'),part=$('partial'),idle=$('idle'),banner=$('banner'),jump=$('jump'),
       music=$('music'),bar=$('bar'),spacer=$('spacer'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
-  var lastSeq=0,boot=null,stick=true,live=false,size=24;
-  var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,rows,shown}
+  var lastSeq=0,boot=null,stick=true,live=false,size=24,curBatch=0,batchNo=0;
+  var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,cw}
   var lang='en',canTr=false,rows={};
   try{lang=localStorage.getItem('lang')==='es'?'es':'en'}catch(e){}
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -941,19 +944,26 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   var lastSetY=-1,raf=0,lastTs=0;
   var SLOT=0.75;                       // the newest row sits this far down the screen, always
   function slotPx(){return window.innerHeight*SLOT}
-  function curRow(){
+  // Layout position in the page, ignoring the rise animation, so scrolling and the bar never chase a moving row.
+  function docTop(el){var y=0;for(;el;el=el.offsetParent)y+=el.offsetTop;return y}
+  // The rows that most recently rose in together: the newest white text, and what the bar marks.
+  function curRows(){
+    var k=curBatch?log.querySelectorAll('.ln[data-b="'+curBatch+'"]'):[],out=[];
+    Array.prototype.forEach.call(k,function(d){if(d.offsetParent)out.push(d)});
+    if(out.length)return out;
     for(var e=log.lastElementChild;e;e=e.previousElementSibling){
-      if(e.style.display!=='none'){var l=e.lastElementChild;return(l&&l.classList.contains('ln'))?l:null}
+      if(e.style.display!=='none'){var l=e.lastElementChild;return(l&&l.classList.contains('ln'))?[l]:[]}
     }
-    return null;
+    return [];
   }
+  function curRow(){var r=curRows();return r.length?r[r.length-1]:null}
   function layoutSlot(){        // blank space above the first line so even it can sit at the slot
-    var base=log.getBoundingClientRect().top+window.scrollY-spacer.offsetHeight;
+    var base=docTop(log)-spacer.offsetHeight;
     spacer.style.height=Math.max(0,slotPx()-base)+'px';
   }
   function targetY(){
     var c=curRow();
-    return c?Math.max(0,c.getBoundingClientRect().top+window.scrollY-slotPx()):0;
+    return c?Math.max(0,docTop(c)-slotPx()):0;
   }
   function nearTarget(){return Math.abs(targetY()-window.scrollY)<=90}
   function snap(){lastSetY=targetY();window.scrollTo(0,lastSetY)}
@@ -975,7 +985,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   }
   function syncFree(){
     document.body.classList.toggle('free',!stick);
-    bar.style.opacity=(stick&&curRow())?1:0;
+    bar.style.opacity=curRow()?1:0;
   }
   window.addEventListener('resize',function(){layoutSlot();markFocus();if(stick)toSlot(false)});
 
@@ -983,6 +993,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     size=Math.max(14,Math.min(64,n));
     root.style.setProperty('--fs',size+'px');
     try{localStorage.setItem('fs',size)}catch(e){}
+    markFocus();
     if(stick)toSlot(true);
   }
   setSize(size);
@@ -1041,8 +1052,11 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     var es=canTr&&lang==='es';
     // a line that continues the one above is folded into it while the Spanish is shown
     r.p.style.display=(es&&(r.hide||(r.cont&&!r.late)))?'none':'';
-    var txt=(es&&r.es)?r.es:r.en;
-    renderRows(r.p,(txt||'').split(/\s+/).filter(Boolean),r.animFrom==null?1e9:r.animFrom);
+    var txt=(es&&r.es)?r.es:r.en,key=((es&&r.es)?'es|':'en|')+txt;
+    if(r.key!==key){                    // rows already showing this text are left exactly as they are
+      r.key=key;
+      renderRows(r.p,(txt||'').split(/\s+/).filter(Boolean),r.animFrom==null?1e9:r.animFrom);
+    }
     r.animFrom=null;
     r.p.className=(es&&!r.es)?'wait':'';  // English, dimmed, until the Spanish arrives
   }
@@ -1062,19 +1076,50 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     if(done&&n>1&&rows[n-1].length<MINW&&rows[n-2].length+rows[n-1].length<=MAXW+3){rows[n-2]=rows[n-2].concat(rows.pop())}
     return rows;
   }
-  // Rows are only rebuilt where their text differs. Rows from index animFrom on rise in together as one block.
+  // A batch is a set of rows that rise in together. The newest batch is what the bar marks.
+  function stamp(d,b,quiet){
+    if(quiet)return;
+    d.dataset.b=b;
+    if(!reduce)d.className='ln e';
+  }
+  // Rebuild a whole line (Spanish, or a language switch). Rows from animFrom on rise in together.
   function renderRows(p,words,animFrom){
-    var rs=rowsOf(words,true);
+    var rs=rowsOf(words,true),b=0;
     rs.forEach(function(r,i){
       var t=r.join(' '),old=p.children[i];
       if(old&&old.textContent===t)return;
-      var d=document.createElement('div');d.className=(i>=animFrom&&!reduce)?'ln e':'ln';d.textContent=t;
+      var d=document.createElement('div');d.className='ln';d.textContent=t;
+      if(i>=animFrom&&!p.nextElementSibling){if(!b)b=++batchNo;stamp(d,b,false)}
       if(old)p.replaceChild(d,old);else p.appendChild(d);
     });
     while(p.children.length>rs.length)p.removeChild(p.lastChild);
+    if(b)curBatch=b;
   }
-  // only the newest line may animate: an older line that gets its final text late just updates quietly
-  function animFor(p,from){return p.nextElementSibling?1e9:from}
+  // Add rows after the ones already showing. They never touch what is there. They rise in as one batch,
+  // unless this is not the newest line, which just gets its rows quietly.
+  function commitRows(p,words,done){
+    var rs=rowsOf(words,done),quiet=!!p.nextElementSibling,b=quiet?0:++batchNo;
+    rs.forEach(function(r){
+      var d=document.createElement('div');d.className='ln';d.textContent=r.join(' ');
+      stamp(d,b,quiet);p.appendChild(d);
+    });
+    if(b)curBatch=b;
+  }
+  // The words of a final text that come after the rows already committed. The committed rows stay as they are
+  // even if the final worded them differently.
+  function restAfter(cw,fw){
+    var n=cw.length,i=0;
+    if(!n)return fw;
+    while(i<n&&i<fw.length&&wnorm(cw[i])===wnorm(fw[i]))i++;
+    if(i===n)return fw.slice(n);
+    var tail=cw.slice(-3).map(wnorm),best=-1;                 // reworded inside: find where the committed text ends
+    for(var j=tail.length;j<=fw.length;j++){
+      var ok=true;
+      for(var q=0;q<tail.length;q++)if(wnorm(fw[j-tail.length+q])!==tail[q]){ok=false;break}
+      if(ok&&(best<0||Math.abs(j-n)<Math.abs(best-n)))best=j;
+    }
+    return fw.slice(best>=0?best:Math.min(n,fw.length));
+  }
   // rows that can no longer grow: every row except a last one that is still open
   function doneRows(words){
     var rs=rowsOf(words,false),n=rs.length;
@@ -1091,24 +1136,20 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   }
   // Words that two previews in a row agree on, in order: the only words we call confirmed.
   function agreed(a,b){var k=0;while(k<a.length&&k<b.length&&wnorm(a[k])===wnorm(b[k]))k++;return k}
-  function getProv(id){return provs[id]||(provs[id]={id:id,p:null,prev:null,conf:0,rows:0,shown:0})}
+  function getProv(id){return provs[id]||(provs[id]={id:id,p:null,prev:null,conf:0,cw:[]})}
   function dropProv(id){var q=provs[id];if(q&&q.p&&q.p.parentNode)q.p.parentNode.removeChild(q.p);delete provs[id]}
   function dropAllProv(){Object.keys(provs).forEach(dropProv)}
-  // The current chunk (the newest line, all of its rows) is white and carries the bar. The bar's bottom stays
-  // at the newest row's slot and its top follows the chunk, so it grows and shrinks with the number of rows.
-  function curChunk(){
-    for(var e=log.lastElementChild;e;e=e.previousElementSibling){if(e.style.display!=='none')return e}
-    return null;
-  }
+  // The newest batch of white rows carries the bar. The bar sits in the page, so it moves with the text and
+  // always covers exactly those rows.
   function markFocus(){
-    var c=curRow(),ck=curChunk(),keep=(c&&ck)?ck.querySelectorAll('.ln'):[];
-    Array.prototype.forEach.call(log.querySelectorAll('.ln.cur'),function(o){if(Array.prototype.indexOf.call(keep,o)<0)o.classList.remove('cur')});
-    Array.prototype.forEach.call(keep,function(o){o.classList.add('cur')});
+    var keep=curRows();
+    Array.prototype.forEach.call(log.querySelectorAll('.ln.cur'),function(o){if(keep.indexOf(o)<0)o.classList.remove('cur')});
+    keep.forEach(function(o){if(!o.classList.contains('cur'))o.classList.add('cur')});
     layoutSlot();
-    if(c&&keep.length){
-      var cb=c.getBoundingClientRect(),fb=keep[0].getBoundingClientRect();
-      bar.style.top=(slotPx()-(cb.top-fb.top))+'px';
-      bar.style.height=(cb.bottom-fb.top)+'px';
+    if(keep.length){
+      var t=docTop(keep[0]),h=docTop(keep[keep.length-1])+keep[keep.length-1].offsetHeight-t;
+      if(bar.style.top!==t+'px')bar.style.top=t+'px';
+      if(bar.style.height!==h+'px')bar.style.height=h+'px';
     }else bar.style.height='0';
     syncFree();
   }
@@ -1154,15 +1195,16 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
       var pv=getProv(ev.id),k=pv.prev?agreed(pv.prev,words):0;pv.prev=words;
       if(k>pv.conf){                                            // only grow; a correction waits for the final
         pv.conf=k;
-        var dr=doneRows(words.slice(0,k));
-        if(dr.length>pv.rows){                                  // a row is complete: it rises into the log as one block
-          var n=0;dr.forEach(function(r){n+=r.length});
+        var dr=doneRows(words.slice(0,k)),n=0;
+        dr.forEach(function(r){n+=r.length});
+        // a row turns white only once it is complete, and only if the white rows before it are still what was said
+        if(n>pv.cw.length&&agreed(pv.cw,words)===pv.cw.length){
           if(!pv.p){pv.p=document.createElement('p');log.appendChild(pv.p);refreshIdle()}
-          renderRows(pv.p,words.slice(0,n),animFor(pv.p,pv.rows));
-          pv.rows=dr.length;pv.shown=n;
+          commitRows(pv.p,words.slice(pv.cw.length,n),false);
+          pv.cw=words.slice(0,n);
         }
       }
-      setGuess(words.slice(pv.shown,pv.shown+GUESSW));          // the rest is still a guess: purple, no bar
+      setGuess(words.slice(pv.cw.length,pv.cw.length+GUESSW));          // the rest is still a guess: purple, no bar
     }else if(ev.type==='translation'){
       (ev.keys||[ev.seq]).forEach(function(k,i){
         var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;if(tr.es)tr.animFrom=0;paint(tr);
@@ -1179,7 +1221,12 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
         lastSeq=ev.seq;
         var p=(pv2&&pv2.p)||document.createElement('p');
         if(!(pv2&&pv2.p))log.appendChild(p);
-        var r=row(ev.seq);r.p=p;r.animFrom=(pv2&&pv2.p)?animFor(p,pv2.rows):0;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;
+        var r=row(ev.seq);r.p=p;r.animFrom=0;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;
+        if(pv2&&pv2.p&&!(canTr&&lang==='es')){                    // rows already white stay; only the rest is added
+          var rest=restAfter(pv2.cw,(ev.text||'').split(/\s+/).filter(Boolean));
+          if(rest.length)commitRows(p,rest,true);
+          r.key='en|'+ev.text;
+        }
         if(pv2)delete provs[ev.id];
         paint(r);
         if(r.cont&&!r.done)setTimeout(function(){   // Spanish never came: show the English

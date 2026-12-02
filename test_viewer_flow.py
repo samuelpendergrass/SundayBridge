@@ -67,6 +67,32 @@ var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringif
 </script>"""
 
 
+STABLE_DRIVE = """<script>
+setTimeout(function(){
+var out=[];
+function send(o){window.__es.onmessage({data:JSON.stringify(o)})}
+function texts(p){return Array.prototype.map.call(p.querySelectorAll('.ln'),function(l){return l.textContent})}
+send({type:'status',live:true});
+var w='one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen';
+send({type:'partial',id:1,text:w});send({type:'partial',id:1,text:w});
+var p=document.querySelector('#log p');
+Array.prototype.forEach.call(p.querySelectorAll('.ln'),function(l){l.__mark=1});
+out.push({rows:texts(p)});
+// the final words the white rows differently and merges the tail: the white rows must not change
+send({type:'final',id:1,seq:1,text:'One two three FOR five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen.'});
+out.push({rows:texts(p),marked:Array.prototype.filter.call(p.querySelectorAll('.ln'),function(l){return l.__mark}).length});
+// status refreshes must not rebuild rows
+send({type:'status',live:true});send({type:'status',live:true});
+out.push({rows:texts(p),marked:Array.prototype.filter.call(p.querySelectorAll('.ln'),function(l){return l.__mark}).length});
+// the bar covers exactly the newest batch, and the batch is the rows added by the final
+var cur=document.querySelectorAll('#log .ln.cur'),bar=document.getElementById('bar').getBoundingClientRect();
+var f=cur[0].getBoundingClientRect(),l=cur[cur.length-1].getBoundingClientRect();
+out.push({cur:Array.prototype.map.call(cur,function(c){return c.textContent}),top_off:bar.top-f.top,bottom_off:bar.bottom-l.bottom});
+var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify(out);document.body.appendChild(pre);
+},50);
+</script>"""
+
+
 ES_DRIVE = """<script>
 setTimeout(function(){
 var out=[];
@@ -124,6 +150,25 @@ def main():
     assert e[0]["guess"] == "\u2026" and e[0]["log"] == [], e[0]
     assert e[1]["log"][0].startswith("wait|Hello there everyone today.") and e[1]["guess"] == "", e[1]
     assert e[2]["log"][0].startswith("|Hola a todos hoy."), e[2]
+    # A white row never changes: the final only adds what follows, refreshes leave rows alone, and the bar
+    # covers exactly the newest batch of rows
+    h4 = server.VIEWER_HTML.replace("<script>", STUB + "<script>", 1).replace("</body>", STABLE_DRIVE + "</body>", 1)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "stable.html")
+        open(path, "w", encoding="utf-8").write(h4)
+        dom = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=430,880",
+                              "--virtual-time-budget=4000", "--dump-dom", "file://" + path],
+                             capture_output=True, text=True, timeout=90).stdout
+    m = re.search(r'<pre id="res">(.*?)</pre>', dom, re.S)
+    assert m, "the stability page did not run: " + dom[-300:]
+    q = json.loads(html.unescape(m.group(1)))
+    first = q[0]["rows"]
+    assert len(first) >= 1 and first[0].startswith("one two three four five six seven eight"), q[0]
+    assert q[1]["rows"][:len(first)] == first and q[1]["marked"] == len(first), q[1]   # the white rows are untouched
+    assert len(q[1]["rows"]) > len(first) and q[1]["rows"][-1].endswith("sixteen."), q[1]   # the rest was added
+    assert q[2] == {"rows": q[1]["rows"], "marked": len(first)}, q[2]                  # refreshes rebuild nothing
+    assert q[3]["cur"] == q[1]["rows"][len(first):], q[3]                              # the bar marks the newest batch
+    assert abs(q[3]["top_off"]) <= 2 and abs(q[3]["bottom_off"]) <= 2, q[3]            # and sits exactly on it
     # Animation (reduced motion off): a new row rises in as one block, and an older line never animates
     h3 = server.VIEWER_HTML.replace("<script>", STUB_ANIM + "<script>", 1).replace("</body>", ANIM_DRIVE + "</body>", 1)
     with tempfile.TemporaryDirectory() as d:
