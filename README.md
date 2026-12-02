@@ -179,3 +179,13 @@ words, so only words the model repeated are shown. It grows but never shrinks or
 correction waits for the final text, which replaces it in place and turns it white. If the final text is
 empty (the music filter or another filter removed it) the preview is removed. The preview rate is
 "Live preview refresh" on the operator page: a shorter time shows words sooner and uses more of the Mac.
+
+### Fixed reading position (server 1.13.0)
+
+The newest confirmed row always sits at the same spot on the phone (56% down the screen), marked by a
+gradient bar that never moves; the text scrolls up through it. Below it, purple words are still guesses
+(no bar). When two live previews agree on words, those words slide up from the guess area into the
+current row and turn white; the final text confirms the line in place. Older rows fade; scroll away and
+every row turns solid white until you tap "Jump to live". Rows are cut left to right at about 8 words,
+so a finished row never changes while a line grows. Tests: `test_viewer_flow.py` (headless Chrome) and
+`test_viewer_split.py`.

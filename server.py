@@ -19,6 +19,9 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.13.0 Fixed reading position: the newest confirmed row sits at a fixed spot (56% down) marked by a bar
+         that never moves; text scrolls through it. Guessed words (purple) are below, with no bar, and
+         slide up into the slot when confirmed. Scrolling away makes every line solid.
   1.12.2 The line being spoken is shown in the log (purple) once two previews agree on the words, grows
          only, and is confirmed in place by the final text; nothing disappears or jumps.
   1.12.1 Smoother flow: display lines of about 8 words that unroll one at a time, a 9-word preview,
@@ -52,7 +55,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.12.2"
+__version__ = "1.13.0"
 MIN_LIVE = (1, 9, 4)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -835,7 +838,7 @@ VIEWER_HTML = r"""<!doctype html>
 <title>Live Captions</title>
 <link rel="icon" href="data:," id="fav">
 <style>
-:root{color-scheme:dark;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
+:root{color-scheme:dark;--slot:56vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{min-height:100vh;color:var(--fg);font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;
@@ -850,27 +853,26 @@ header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px
 .dot.on{background:var(--ok);color:var(--ok)}
 button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:6px 14px;min-width:44px;min-height:38px;cursor:pointer;transition:background .15s,border-color .15s}
 button:hover,button:focus-visible{border-color:var(--accent);outline:none}
-main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
+main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
 #log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
-#log p{position:relative;margin:0 0 .8em;animation:in .4s ease-out;opacity:.62}
-#log p.now{opacity:1}
-#log p.wait{opacity:.5}
-#log p.prov{color:#c4b5fd}
-#log p{transition:opacity .5s,color .5s}
-#log p::before,#partial::before{content:"";position:absolute;left:-15px;top:.25em;bottom:.25em;width:3px;border-radius:3px;opacity:0;transition:opacity .4s}
-#log p::before{background:linear-gradient(180deg,var(--accent),var(--violet));box-shadow:0 0 12px rgba(255,154,31,.45)}
-#log p.now::before{opacity:1}
-#partial{position:relative;color:#c4b5fd;opacity:.8;min-height:1.5em}
-#partial::before{background:var(--violet);box-shadow:0 0 10px rgba(124,58,237,.5)}
-#partial:not(:empty)::before{opacity:.9}
-#log p .ln{display:block}
-#log p .ln.rv{animation:lnin .35s ease-out both}
-@keyframes lnin{from{opacity:0;transform:translateY(8px)}}
+#log p{margin:0 0 .8em;animation:in .4s ease-out}
+#log p.wait{color:var(--dim)}
+/* every line is a row; the newest confirmed row is "current" and sits at the fixed slot */
+.ln{display:block}
+#log .ln{opacity:.55;transition:opacity .45s}
+#log .ln.cur{opacity:1}
+body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
+.w.e{display:inline-block;animation:up .6s cubic-bezier(.2,.8,.2,1) both}
+@keyframes up{from{opacity:0;transform:translateY(1.3em);color:#c4b5fd}}
+#partial{color:#c4b5fd;opacity:.85;min-height:1.5em}
+#bar{position:fixed;left:6px;top:0;width:3px;height:0;border-radius:3px;opacity:0;pointer-events:none;z-index:1;
+  background:linear-gradient(180deg,var(--accent),var(--violet));box-shadow:0 0 12px rgba(255,154,31,.45);
+  transition:height .35s cubic-bezier(.2,.8,.2,1),opacity .3s}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @keyframes in{from{opacity:0;transform:translateY(12px)}}
-@media (prefers-reduced-motion:reduce){#log p{animation:none}}
+@media (prefers-reduced-motion:reduce){#log p{animation:none}.w.e{animation:none}}
 #jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(255,154,31,.35),0 2px 12px rgba(0,0,0,.5)}
 </style>
 </head>
@@ -887,18 +889,20 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
 <main>
   <div id="banner"></div>
   <div id="idle">Captions will appear here when the service begins.</div>
+  <div id="spacer"></div>
   <div id="log"></div>
   <div id="partial"></div>
   <div id="music"></div>
 </main>
+<div id="bar"></div>
 <button id="jump">Jump to live &darr;</button>
 <script>
 (function(){
   var $=function(id){return document.getElementById(id)};
   var log=$('log'),part=$('partial'),idle=$('idle'),banner=$('banner'),jump=$('jump'),
-      music=$('music'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
+      music=$('music'),bar=$('bar'),spacer=$('spacer'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24;
-  var prov=null,lastFinalId=0;   // the line being spoken now: {id,p,prev,shown}
+  var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,anim}
   var lang='en',canTr=false,rows={};
   try{lang=localStorage.getItem('lang')==='es'?'es':'en'}catch(e){}
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -906,31 +910,52 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
 
   // ---- scrolling: a continuous glide toward the newest text -----------------
   var lastSetY=-1,raf=0,lastTs=0;
-  function maxY(){return Math.max(0,document.body.scrollHeight-window.innerHeight)}
-  function nearBottom(){return maxY()-window.scrollY<=90}
-  function snap(){lastSetY=maxY();window.scrollTo(0,lastSetY)}
+  var SLOT=0.56;                       // the current row sits this far down the screen, always
+  function slotPx(){return window.innerHeight*SLOT}
+  function curRow(){
+    for(var e=log.lastElementChild;e;e=e.previousElementSibling){
+      if(e.style.display!=='none'){var l=e.lastElementChild;return(l&&l.classList.contains('ln'))?l:null}
+    }
+    return null;
+  }
+  function layoutSlot(){        // blank space above the first line so even it can sit at the slot
+    var base=log.getBoundingClientRect().top+window.scrollY-spacer.offsetHeight;
+    spacer.style.height=Math.max(0,slotPx()-base)+'px';
+    bar.style.top=slotPx()+'px';
+  }
+  function targetY(){
+    var c=curRow();
+    return c?Math.max(0,c.getBoundingClientRect().top+window.scrollY-slotPx()):0;
+  }
+  function nearTarget(){return Math.abs(targetY()-window.scrollY)<=90}
+  function snap(){lastSetY=targetY();window.scrollTo(0,lastSetY)}
   function follow(ts){
     raf=0;
     if(!stick){lastTs=0;return}
     var dt=lastTs?Math.min(50,ts-lastTs):16.7;lastTs=ts;
-    var d=maxY()-window.scrollY;
-    if(d<=0.5){lastTs=0;if(d>0)snap();return}
-    var step=d*(1-Math.pow(1-0.09,dt/16.7)); // same feel at 60 or 120 Hz
-    if(step<1)step=Math.min(1,d);
+    var d=targetY()-window.scrollY;
+    if(Math.abs(d)<=0.5){lastTs=0;if(d!==0)snap();return}
+    var step=d*(1-Math.pow(1-0.08,dt/16.7)); // same feel at 60 or 120 Hz
+    if(Math.abs(step)<1)step=d>0?Math.min(1,d):Math.max(-1,d);
     lastSetY=window.scrollY+step;
     window.scrollTo(0,lastSetY);
     raf=requestAnimationFrame(follow);
   }
-  function toBottom(smooth){
+  function toSlot(smooth){
     if(reduce||!smooth){snap();return}
     if(!raf)raf=requestAnimationFrame(follow);
   }
+  function syncFree(){
+    document.body.classList.toggle('free',!stick);
+    bar.style.opacity=(stick&&curRow())?1:0;
+  }
+  window.addEventListener('resize',function(){layoutSlot();markFocus();if(stick)toSlot(false)});
 
   function setSize(n){
     size=Math.max(14,Math.min(64,n));
     root.style.setProperty('--fs',size+'px');
     try{localStorage.setItem('fs',size)}catch(e){}
-    if(stick)toBottom(true);
+    if(stick)toSlot(true);
   }
   setSize(size);
   $('smaller').onclick=function(){setSize(size-2)};
@@ -947,12 +972,12 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
   });
   window.addEventListener('scroll',function(){
     var ours=Math.abs(window.scrollY-lastSetY)<=2;
-    if(nearBottom())stick=true;else if(touching&&!ours)stick=false;
-    jump.style.display=stick?'none':'block';
+    if(nearTarget())stick=true;else if(touching&&!ours)stick=false;
+    jump.style.display=stick?'none':'block';syncFree();
   });
   jump.onclick=function(){
     touching=false;clearTimeout(touchTimer);
-    stick=true;toBottom(true);jump.style.display='none';
+    stick=true;toSlot(true);jump.style.display='none';syncFree();
   };
 
   // ---- branding ---------------------------------------------------------------
@@ -988,68 +1013,62 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
     var es=canTr&&lang==='es';
     // a line that continues the one above is folded into it while the Spanish is shown
     r.p.style.display=(es&&(r.hide||(r.cont&&!r.late)))?'none':'';
-    var was=r.p.classList.contains('now'),rv=r.fresh;r.fresh=false;
-    if(es&&r.es){setLines(r.p,r.es,rv);r.p.className=''}
-    else{setLines(r.p,r.en,rv);r.p.className=es?'wait':''}  // English, dimmed, until the Spanish arrives
-    if(was)r.p.classList.add('now');
+    var txt=(es&&r.es)?r.es:r.en;
+    renderRows(r.p,(txt||'').split(/\s+/).filter(Boolean),r.animFrom==null?1e9:r.animFrom);
+    r.animFrom=null;
+    r.p.className=(es&&!r.es)?'wait':'';  // English, dimmed, until the Spanish arrives
   }
-  // Short display lines. Only the display is split; the audio and the transcript stay whole.
-  var MAXW=8,MINW=3,PREVW=9,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
-  function splitLines(t){
-    var out=[];
-    t.split(/(?<=[.?!\u2026])\s+/).forEach(function(sent){
-      var w=sent.split(/\s+/).filter(Boolean);
-      while(w.length>MAXW){
-        // break at the clause mark (comma etc.) closest to the middle, else at the middle
-        var best=-1,mid=w.length/2;
-        for(var i=MINW-1;i<w.length-MINW;i++){
-          if(/[,;:\u2014]$/.test(w[i])&&(best<0||Math.abs(i+1-mid)<Math.abs(best+1-mid)))best=i;
-        }
-        var cut=best>=0&&best+1<=MAXW+2?best+1:Math.ceil(w.length/Math.ceil(w.length/MAXW));
-        if(!(best>=0&&best+1<=MAXW+2)){   // no comma: prefer a break just before a joining word
-          var offs=[0,-1,1,-2,2];
-          for(var j=0;j<offs.length;j++){
-            var c=cut+offs[j];
-            if(c>=4&&w.length-c>=4&&c<=MAXW+1&&JOIN.test(w[c].toLowerCase().replace(/[^a-z']/g,''))){cut=c;break}
-          }
-        }
-        out.push(w.slice(0,cut).join(' '));w=w.slice(cut);
-      }
-      if(w.length)out.push(w.join(' '));
-    });
-    // a tiny leftover goes back onto the line before it
-    var res=[];
-    out.forEach(function(l){
-      var n=l.split(' ').length;
-      if(res.length&&n<MINW&&res[res.length-1].split(' ').length+n<=MAXW+4)res[res.length-1]+=' '+l;
-      else res.push(l);
-    });
-    return res;
+  // Short rows (about 8 words), cut left to right so a finished row never changes while the line grows.
+  var MAXW=8,MINW=3,GUESSW=10,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
+  function wnorm(w){return w.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f']/g,'')}
+  function rowsOf(words,done){
+    var rows=[],cur=[];
+    for(var i=0;i<words.length;i++){
+      var w=words[i];
+      if(cur.length>=4&&JOIN.test(wnorm(w))){rows.push(cur);cur=[]}      // break before and/but/so/that...
+      cur.push(w);
+      if(cur.length>=MAXW||(/[.?!\u2026]$/.test(w)&&cur.length>=MINW)||(/[,;:\u2014]$/.test(w)&&cur.length>=4)){rows.push(cur);cur=[]}
+    }
+    if(cur.length)rows.push(cur);
+    var n=rows.length;
+    if(done&&n>1&&rows[n-1].length<MINW&&rows[n-2].length+rows[n-1].length<=MAXW+3){rows[n-2]=rows[n-2].concat(rows.pop())}
+    return rows;
   }
-  function setLines(p,t,reveal){
+  // words at index >= animFrom slide up from the guess area into place
+  function renderRows(p,words,animFrom){
     p.textContent='';
-    var ls=splitLines(t||'');
-    if(ls.length<2){p.textContent=t||'';return}
-    ls.forEach(function(l,i){
-      var d=document.createElement('span');d.className='ln';d.textContent=l;
-      if(reveal&&!reduce){d.className='ln rv';d.style.animationDelay=(i*0.3)+'s'}   // unrolls line by line
+    var i=0;
+    rowsOf(words,true).forEach(function(r){
+      var d=document.createElement('div');d.className='ln';
+      r.forEach(function(w,j){
+        var s=document.createElement('span');s.className='w';s.textContent=w;
+        if(i>=animFrom&&!reduce){s.className='w e';s.style.animationDelay=Math.min(i-animFrom,10)*0.05+'s'}
+        if(j)d.appendChild(document.createTextNode(' '));
+        d.appendChild(s);i++;
+      });
       p.appendChild(d);
     });
   }
-  // Words that two previews in a row agree on, in order: the only words we dare show early.
-  function wnorm(w){return w.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f']/g,'')}
-  function agreed(a,b){var k=0;while(k<a.length&&k<b.length&&wnorm(a[k])===wnorm(b[k]))k++;return k}
-  function dropProv(){if(prov){if(prov.p.parentNode)prov.p.parentNode.removeChild(prov.p);prov=null}}
-  function tailWords(t,n){var w=t.split(/\s+/);return w.length>n?'\u2026 '+w.slice(-n).join(' '):t}
-  // the newest line that is showing gets the colored bar (a hidden continuation row does not count)
-  function markFocus(){
-    var now=null;
-    for(var e=log.lastElementChild;e;e=e.previousElementSibling){if(e.style.display!=='none'){now=e;break}}
-    var old=log.querySelector('p.now');
-    if(old&&old!==now)old.classList.remove('now');
-    if(now&&!now.classList.contains('now'))now.classList.add('now');
+  function setGuess(words){
+    part.textContent='';
+    if(!words.length)return;
+    rowsOf(words,false).forEach(function(r){var d=document.createElement('div');d.className='ln';d.textContent=r.join(' ');part.appendChild(d)});
   }
-  function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});markFocus();if(stick)toBottom(false)}
+  // Words that two previews in a row agree on, in order: the only words we call confirmed.
+  function agreed(a,b){var k=0;while(k<a.length&&k<b.length&&wnorm(a[k])===wnorm(b[k]))k++;return k}
+  function getProv(id){return provs[id]||(provs[id]={id:id,p:null,prev:null,conf:0,anim:0})}
+  function dropProv(id){var q=provs[id];if(q&&q.p&&q.p.parentNode)q.p.parentNode.removeChild(q.p);delete provs[id]}
+  function dropAllProv(){Object.keys(provs).forEach(dropProv)}
+  // the current row (newest confirmed) carries the bar, which never moves
+  function markFocus(){
+    var c=curRow(),o=log.querySelector('.ln.cur');
+    if(o&&o!==c)o.classList.remove('cur');
+    if(c&&!c.classList.contains('cur'))c.classList.add('cur');
+    layoutSlot();
+    bar.style.height=c?c.offsetHeight+'px':'0';
+    syncFree();
+  }
+  function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});markFocus();if(stick)toSlot(false)}
   function langBtn(){
     var b=$('lang');
     b.style.display=canTr?'':'none';
@@ -1059,7 +1078,7 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
   $('lang').onclick=function(){
     lang=lang==='es'?'en':'es';
     try{localStorage.setItem('lang',lang)}catch(e){}
-    part.textContent='';dropProv();langBtn();paintAll();
+    part.textContent='';dropAllProv();langBtn();paintAll();
   };
 
   function refreshIdle(){idle.style.display=(log.children.length||live)?'none':'block'}
@@ -1075,46 +1094,49 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
-      if(canTr&&lang==='es'){part.textContent=ev.text?'…':'';return}
+      if(canTr&&lang==='es'){part.textContent=ev.text?'\u2026':'';return}
       if(ev.id!=null&&ev.id<=lastFinalId)return;               // a late preview of a line already posted
       var words=(ev.text||'').split(/\s+/).filter(Boolean);
       if(!words.length)return;
-      if(!prov||prov.id!==ev.id){dropProv();
-        var pp=document.createElement('p');pp.className='prov';
-        prov={id:ev.id,p:pp,prev:words,shown:0,added:false};
-        return}                                                 // the first preview only seeds the comparison
-      var k=agreed(prov.prev,words);prov.prev=words;
-      if(k>prov.shown){                                         // only grow; a correction waits for the final
-        prov.shown=k;
-        setLines(prov.p,words.slice(0,k).join(' '));
-        if(!prov.added){log.appendChild(prov.p);prov.added=true;refreshIdle()}
-        markFocus();
+      if(ev.id!=null&&ev.id<guessId)return;
+      guessId=ev.id||0;
+      var pv=getProv(ev.id),k=pv.prev?agreed(pv.prev,words):0;pv.prev=words;
+      if(k>pv.conf){                                            // only grow; a correction waits for the final
+        pv.conf=k;
+        if(!pv.p){pv.p=document.createElement('p');log.appendChild(pv.p);refreshIdle()}
+        renderRows(pv.p,words.slice(0,k),pv.anim);pv.anim=k;
       }
+      setGuess(words.slice(pv.conf,pv.conf+GUESSW));            // the rest is still a guess: purple, no bar
     }else if(ev.type==='translation'){
       (ev.keys||[ev.seq]).forEach(function(k,i){
-        var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;paint(tr);
+        var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;if(tr.es)tr.animFrom=0;paint(tr);
       });
     }else if(ev.type==='final'){
       part.textContent='';
-      var adopt=null;
-      if(ev.id!=null){lastFinalId=Math.max(lastFinalId,ev.id);
-        if(prov&&prov.id===ev.id&&prov.added&&ev.text&&ev.seq>lastSeq){adopt=prov.p;prov=null}
-        else if(prov&&prov.id<=ev.id)dropProv()}               // nothing left to say: the preview goes
+      var pv2=null;
+      if(ev.id!=null){
+        lastFinalId=Math.max(lastFinalId,ev.id);
+        pv2=provs[ev.id]||null;
+        Object.keys(provs).forEach(function(i){if(+i!==ev.id&&+i<ev.id)dropProv(i)});   // earlier previews that never posted
+      }
       if(ev.text&&ev.seq>lastSeq){
         lastSeq=ev.seq;
-        var p=adopt||document.createElement('p');if(!adopt)log.appendChild(p);else p.classList.remove('prov');
-        var r=row(ev.seq);r.p=p;r.fresh=!adopt;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;paint(r);
+        var p=(pv2&&pv2.p)||document.createElement('p');
+        if(!(pv2&&pv2.p))log.appendChild(p);
+        var r=row(ev.seq);r.p=p;r.animFrom=(pv2&&pv2.p)?pv2.anim:0;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;
+        if(pv2)delete provs[ev.id];
+        paint(r);
         if(r.cont&&!r.done)setTimeout(function(){   // Spanish never came: show the English
-          if(!r.done){r.late=true;paint(r)}
+          if(!r.done){r.late=true;paint(r);markFocus()}
         },3500);
         while(log.children.length>400){delete rows[log.firstChild.dataset.seq];log.removeChild(log.firstChild)}
         refreshIdle();
-      }
+      }else if(pv2)dropProv(ev.id);                            // nothing left to say: the preview goes
     }else if(ev.type==='clear'){
-      log.textContent='';part.textContent='';rows={};prov=null;refreshIdle();
+      log.textContent='';part.textContent='';rows={};provs={};refreshIdle();
     }
     markFocus();
-    if(stick)toBottom(true);
+    if(stick)toSlot(true);
   }
   function connect(){
     var es=new EventSource('events');
