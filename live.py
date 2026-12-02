@@ -20,6 +20,12 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.6.0  A quiet ending is trimmed off each line before Whisper sees it (it
+         invents "Thank you." when audio ends in near-silence). --no-trim-tail
+         turns this off.
+  1.5.0  Lines that come from a forced cut are marked "cont": the speaker had not
+         finished the sentence. (With context on, Whisper no longer starts such
+         lines in lower case, so the text can't tell us.)
   1.4.0  The end of the previous line is given to Whisper as context
          (--context-words, default 30; 0 turns it off).
   1.3.0  A forced cut (longest-sentence limit) now happens at the quietest
@@ -32,7 +38,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.4.0"
+__version__ = "1.6.0"
 import argparse
 import json
 import re
@@ -160,11 +166,11 @@ class Transcriber(threading.Thread):
         self.closed = False
         self.start()
 
-    def submit_final(self, uid, audio):
+    def submit_final(self, uid, audio, cont=False):
         with self.cv:
             if self.partial and self.partial[0] == uid:
                 self.partial = None
-            self.finals.append((uid, audio, time.time()))
+            self.finals.append((uid, audio, time.time(), cont))
             self.cv.notify_all()
 
     def submit_partial(self, uid, audio):
@@ -193,10 +199,11 @@ class Transcriber(threading.Thread):
                     return  # closed and nothing left to do
                 if self.finals:
                     kind = "final"
-                    uid, audio, t0 = self.finals.popleft()
+                    uid, audio, t0, cont = self.finals.popleft()
                 else:
                     kind = "partial"
                     uid, audio, t0 = self.partial
+                    cont = False
                     self.partial = None
                 self.busy = True
             self.kind = kind  # lets the filter know whether this is a preview or a final
@@ -208,8 +215,11 @@ class Transcriber(threading.Thread):
             if kind == "final" and text and hasattr(self.fn, "remember"):
                 self.fn.remember(text)  # context for the next line
             if kind == "final" or text:
-                self.emit({"type": kind, "id": uid, "text": text,
-                           "t": time.time(), "lag": time.time() - t0})
+                ev = {"type": kind, "id": uid, "text": text,
+                      "t": time.time(), "lag": time.time() - t0}
+                if cont:
+                    ev["cont"] = True  # continues the sentence of the line before
+                self.emit(ev)
             with self.cv:
                 self.busy = False
                 self.cv.notify_all()
@@ -218,7 +228,7 @@ class Transcriber(threading.Thread):
 class NullTranscriber:
     """Stand-in used for meter-only monitoring (no model loaded)."""
 
-    def submit_final(self, uid, audio):
+    def submit_final(self, uid, audio, cont=False):
         pass
 
     def submit_partial(self, uid, audio):
@@ -389,6 +399,30 @@ class NeuralVad:
 # --------------------------------------------------------------------------
 # Voice activity detection + utterance segmentation
 # --------------------------------------------------------------------------
+TAIL_KEEP = 0.2  # seconds of quiet kept at the end of a line
+
+
+def trim_quiet_tail(audio, threshold_db, rel_db=25.0, keep=TAIL_KEEP):
+    """
+    Cut a near-silent ending off a line. Whisper was trained on subtitled video,
+    where "Thank you." ends many clips, and writes it when the audio fades out.
+    "Quiet" means below the silence threshold or more than rel_db under the line's
+    own loud parts, so a soft last word is kept. `keep` seconds of quiet remain.
+    """
+    n = SR // 10
+    k = len(audio) // n
+    if k < 4:
+        return audio
+    levels = np.array([dbfs(audio[i * n:(i + 1) * n]) for i in range(k)])
+    limit = max(threshold_db, float(np.percentile(levels, 90)) - rel_db)
+    last = k - 1
+    while last >= 0 and levels[last] < limit:
+        last -= 1
+    if last < 0:
+        return audio
+    return audio[:min(len(audio), (last + 1) * n + int(keep * SR))]
+
+
 def quietest_split(chunks, search):
     """
     Index j such that chunks[:j] should end one sentence and chunks[j:] begin the
@@ -426,14 +460,17 @@ def run(source, args, tx, on_level=None, detector=None):
     buf, n_buf = [], 0
     in_speech, silence, speech_run = False, 0.0, 0.0
     uid, last_partial = 0, 0.0
+    cont = False  # the current utterance continues a sentence cut by the length limit
 
     def finish(trim_silence):
         nonlocal buf, n_buf, in_speech, silence
         audio = np.concatenate(buf)
         cut = int(max(0.0, trim_silence - 0.3) * SR)  # keep 0.3 s of tail
         audio = audio[: len(audio) - cut] if cut < len(audio) else audio
+        if getattr(args, "trim_tail", True):
+            audio = trim_quiet_tail(audio, args.threshold_db)
         if len(audio) >= 0.5 * SR:  # ignore blips
-            tx.submit_final(uid, audio)
+            tx.submit_final(uid, audio, cont)
         buf, n_buf, in_speech, silence = [], 0, False, 0.0
 
     for chunk in source:
@@ -466,6 +503,7 @@ def run(source, args, tx, on_level=None, detector=None):
             speech_run = speech_run + dur if loud else 0.0
             if speech_run >= args.min_speech:
                 in_speech, uid, speech_run = True, uid + 1, 0.0
+                cont = False
                 buf, n_buf = list(preroll), preroll_n
                 preroll.clear()
                 preroll_n, silence = 0, 0.0
@@ -484,9 +522,12 @@ def run(source, args, tx, on_level=None, detector=None):
                 else:
                     head, tail = buf[:j], buf[j:]
                     audio = np.concatenate(head)
+                    if getattr(args, "trim_tail", True):
+                        audio = trim_quiet_tail(audio, args.threshold_db)
                     if len(audio) >= 0.5 * SR:
-                        tx.submit_final(uid, audio)
-                    uid += 1  # the rest is the start of the next sentence
+                        tx.submit_final(uid, audio, cont)
+                    uid += 1  # the rest carries on the same sentence
+                    cont = True
                     buf, n_buf = tail, sum(len(c) for c in tail)
                     silence = 0.0
                     last_partial = time.time()
@@ -551,6 +592,8 @@ def main():
     ap.add_argument("--cut-search", type=float, default=2.5,
                     help="a forced cut looks this many seconds back for the quietest moment")
     ap.add_argument("--partial-every", type=float, default=1.5)
+    ap.add_argument("--no-trim-tail", dest="trim_tail", action="store_false",
+                    help="keep the quiet ending of each line (default: trim it)")
     ap.add_argument("--context-words", type=int, default=30,
                     help="words of the previous line given to Whisper as context (0 = off)")
     ap.add_argument("--voice-detect", action="store_true",

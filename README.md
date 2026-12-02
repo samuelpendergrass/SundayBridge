@@ -85,12 +85,14 @@ see "…" while the preview is running.
   the operator panel. When a long stretch has no pause, the cut now happens at the
   quietest moment in the last *Forced cut looks back* seconds (default 2.5), not
   at the exact limit, and the audio after the cut starts the next line.
-- **Continuing lines:** Whisper starts a line in lower case when it continues the
-  one above (a cut in the middle of a sentence). The Spanish then follows the whole
-  sentence: the continuing line is hidden in Spanish mode and the Spanish above it
-  is retranslated from the full sentence. English lines stay short. A sentence is
-  joined from at most 3 lines and 45 words. Turn this off with *Retranslate the
-  whole sentence when a line continues*.
+- **Continuing lines:** a line that comes from a forced cut is marked as continuing
+  the one above (`"cont": true` in `transcript.jsonl`); a line that starts in lower
+  case or with "..." counts too. The Spanish then follows the whole sentence: the
+  continuing line is hidden in Spanish mode and the Spanish above it is
+  retranslated from the full sentence (the seam is cleaned up: Whisper's full stop
+  or "..." is dropped and a joining word like "Of" loses its capital). English
+  lines stay short. A sentence is joined from at most 3 lines and 60 words. Turn
+  this off with *Retranslate the whole sentence when a line continues*.
 - `python bench_translate.py --from-log --group` shows what the translators produce
   for whole sentences.
 
@@ -101,6 +103,12 @@ corrections) after the vocabulary hint, so it knows how a sentence began and whi
 names are in play. Change it in the operator panel (*Words of the previous line
 given to Whisper*, 0 = off); it applies from the next line. The context is dropped
 after a 30 s gap and when you restart.
+
+Whisper sometimes invents "Thank you." when a line's audio ends in near-silence
+(it learned that from subtitled video). Each line's quiet ending is therefore
+trimmed before transcription (all but 0.2 s of it; a soft last word is kept).
+It is on by default; untick *Trim the quiet ending of each line* in the operator
+panel, or use `--no-trim-tail` with `live.py`, to turn it off.
 
 To measure whether it helps on your own recording:
 
