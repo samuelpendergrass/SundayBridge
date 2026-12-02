@@ -4,7 +4,7 @@ import server
 
 def run_js(body):
     h = server.VIEWER_HTML
-    js = h[h.index("var MAXW="):h.index("// Rows are only rebuilt")] + body
+    js = h[h.index("var MAXW="):h.index("// A batch is a set of rows")] + body
     return subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.strip()
 
 def main():
