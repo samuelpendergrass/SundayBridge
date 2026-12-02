@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.10.0 Setting "Wait past the limit for a real pause" (cut_grace).
   1.9.0  The quiet-ending trim is gone (it clipped soft last words); setting
          "Drop short text that has no sound under it" replaces it.
   1.8.0  (removed) setting "Trim the quiet ending of each line".
@@ -39,8 +40,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.9.0"
-MIN_LIVE = (1, 7, 0)  # oldest live.py this server can work with
+__version__ = "1.10.0"
+MIN_LIVE = (1, 8, 0)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -93,7 +94,7 @@ DEFAULTS = {
     "file": "", "file_start": 0.0, "file_speed": 1.0,
     # speech detection (change live)
     "threshold_db": -45.0, "hangover": 0.7, "preroll": 0.3,
-    "min_speech": 0.2, "max_utt": 15.0, "partial_every": 1.5, "cut_search": 2.5,
+    "min_speech": 0.2, "max_utt": 15.0, "partial_every": 1.5, "cut_search": 2.5, "cut_grace": 2.0,
     "silent_text": True,
     # voice detection: "energy" = loudness only, "neural" = loudness + Silero voice check
     "vad_mode": "energy", "vad_threshold": 0.5,
@@ -127,7 +128,7 @@ SPEC = {
     "threshold_db": ("num", -90, 0), "hangover": ("num", 0.2, 3),
     "preroll": ("num", 0, 1.5), "min_speech": ("num", 0.1, 1),
     "max_utt": ("num", 3, 30), "partial_every": ("num", 0.5, 10),
-    "cut_search": ("num", 0, 8), "silent_text": ("bool",),
+    "cut_search": ("num", 0, 8), "cut_grace": ("num", 0, 6), "silent_text": ("bool",),
     "vad_mode": ("choice", ["energy", "neural"]), "vad_threshold": ("num", 0.05, 0.99),
     "max_no_speech": ("num", 0, 1), "min_logprob": ("num", -5, 0),
     "max_compression": ("num", 1, 10), "drop_annotations": ("bool",),
@@ -1152,7 +1153,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>Minimum speech to trigger (s)</label><input type="number" data-k="min_speech" min="0.1" max="1" step="0.05">
       <label>Longest sentence before a forced cut (s)</label><input type="number" data-k="max_utt" min="3" max="30" step="1">
       <label>Live preview refresh (s)</label><input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
-      <label>Forced cut looks back for a quiet moment (s) <span class="note">(0 = cut exactly at the limit)</span></label><input type="number" data-k="cut_search" min="0" max="8" step="0.5">
+      <label>Forced cut looks back for a pause (s)</label><input type="number" data-k="cut_search" min="0" max="8" step="0.5">
+      <label>Wait up to this long past the limit for a real pause (s) <span class="note">(lines can run this much longer than the limit; 0 = cut at once)</span></label><input type="number" data-k="cut_grace" min="0" max="6" step="0.5">
     </div>
 
     <div class="card">

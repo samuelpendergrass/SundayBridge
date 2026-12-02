@@ -82,9 +82,13 @@ see "…" while the preview is running.
 ### Shorter lines and smoother Spanish
 
 - **Line length:** lower *Longest sentence before a forced cut* (try 7 to 8 s) in
-  the operator panel. When a long stretch has no pause, the cut now happens at the
-  quietest moment in the last *Forced cut looks back* seconds (default 2.5), not
-  at the exact limit, and the audio after the cut starts the next line.
+  the operator panel. At the limit the cut waits for a real pause, meaning two quiet
+  0.1 s chunks in a row within the last *Forced cut looks back* seconds (default
+  2.5). If there is none yet it keeps listening for up to *Wait up to this long past
+  the limit* (default 2 s, so lines can run that much longer than the limit) and only
+  then cuts at the single quietest chunk. One quiet chunk alone is not a pause: the
+  closure of a consonant ("Testa|ment") looks the same, and a cut there clips the
+  word. The audio after the cut starts the next line.
 - **Continuing lines:** a line that comes from a forced cut is marked as continuing
   the one above (`"cont": true` in `transcript.jsonl`); a line that starts in lower
   case or with "..." counts too. The Spanish then follows the whole sentence: the

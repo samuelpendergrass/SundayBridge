@@ -65,6 +65,54 @@ def main():
     assert all(d <= 7.3 for _, d, _ in finals), finals
     # every piece after a forced cut is marked as carrying on the same sentence
     assert [f[2] for f in finals] == [False] + [True] * (len(finals) - 1), finals
+    # a real pause is two quiet chunks in a row; one quiet chunk (a consonant) is not
+    one = [loud() for _ in range(70)]
+    one[56] = quiet()
+    assert live.pause_split(one, 2.5, -45.0) is None
+    two = list(one)
+    two[60], two[61] = quiet(), quiet()
+    j = live.pause_split(two, 2.5, -45.0)
+    assert j == 61, j                       # head ends with the first quiet chunk, tail begins with the second
+    assert live.pause_split(two, 0, -45.0) is None
+    assert live.pause_split(two[:5], 2.5, -45.0) is None
+
+    def replay_lines(chunks, **kw):
+        out = []
+
+        class T:
+            def submit_final(self, uid, audio, cont=False):
+                out.append((round(len(audio) / SR, 1), cont))
+
+            def submit_partial(self, uid, audio):
+                pass
+
+            def wait_idle(self):
+                pass
+
+        a = types.SimpleNamespace(threshold_db=-45.0, hangover=0.7, preroll=0.3,
+                                  min_speech=0.2, max_utt=7.0, partial_every=999,
+                                  cut_search=2.5, **kw)
+        live.run(iter(chunks), a, T())
+        return out
+
+    # 14 s of speech: single-chunk dips (consonants) at 5.5 s and 6.5 s, a real pause at 8.0 s.
+    # The cut must wait for the real pause, not land on a dip.
+    sp = [loud() for _ in range(140)]
+    sp[55] = sp[65] = quiet()
+    sp[80] = sp[81] = quiet()
+    got = replay_lines(sp, cut_grace=2.0)
+    assert got[0][0] == 8.1, got            # first line ends at the pause (8.0 s + one quiet chunk)
+    assert got[0][1] is False and all(c for _, c in got[1:]), got
+    # with no grace it cuts at the limit, at the quietest dip it can find
+    got0 = replay_lines(sp, cut_grace=0.0)
+    assert got0[0][0] <= 7.1, got0
+    # no real pause within the grace period: falls back to the quietest chunk (at limit+grace)
+    flat = [loud() for _ in range(140)]
+    flat[70] = quiet()
+    gotf = replay_lines(flat, cut_grace=2.0)
+    assert gotf[0][0] == 7.1 and gotf[1][0] == 6.9, gotf     # the lone dip is the best it can do
+    assert abs(sum(d for d, _ in gotf) - 14.0) < 0.5, gotf   # nothing lost
+
     # text with no sound under it ("Thank you." written over a quiet ending)
     speech = np.concatenate([loud() for _ in range(30)])               # 3.0 s of speech
     audio = np.concatenate([speech] + [quiet() for _ in range(10)])    # + 1.0 s quiet
