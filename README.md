@@ -104,11 +104,11 @@ names are in play. Change it in the operator panel (*Words of the previous line
 given to Whisper*, 0 = off); it applies from the next line. The context is dropped
 after a 30 s gap and when you restart.
 
-Whisper sometimes invents "Thank you." when a line's audio ends in near-silence
-(it learned that from subtitled video). Each line's quiet ending is therefore
-trimmed before transcription (all but 0.2 s of it; a soft last word is kept).
-It is on by default; untick *Trim the quiet ending of each line* in the operator
-panel, or use `--no-trim-tail` with `live.py`, to turn it off.
+Whisper sometimes writes "Thank you." over a quiet ending (it learned that from
+subtitled video). A short piece of text (4 words or fewer) whose own stretch of
+audio is silent is dropped and listed under *Filtered out* as "no sound under this
+text"; no audio is cut, so soft last words are safe. Untick *Drop short text that
+has no sound under it* (or use `--keep-silent-text` with `live.py`) to turn it off.
 
 To measure whether it helps on your own recording:
 

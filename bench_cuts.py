@@ -37,7 +37,7 @@ import live
 
 KEYS = ["model", "language", "prompt", "threshold_db", "hangover", "preroll",
         "min_speech", "max_utt", "cut_search", "max_no_speech", "min_logprob",
-        "max_compression", "drop_annotations", "blocklist", "min_words", "trim_tail"]
+        "max_compression", "drop_annotations", "blocklist", "min_words", "silent_text"]
 
 
 def load_settings(path):
@@ -63,8 +63,7 @@ def replay(clip, start, duration, cfg, fn):
     args = types.SimpleNamespace(
         threshold_db=cfg["threshold_db"], hangover=cfg["hangover"],
         preroll=cfg["preroll"], min_speech=cfg["min_speech"], max_utt=cfg["max_utt"],
-        cut_search=cfg["cut_search"], trim_tail=cfg.get("trim_tail", True),
-        partial_every=1e9)  # no live previews here
+        cut_search=cfg["cut_search"], partial_every=1e9)  # no live previews here
     gen = live.file_source(clip, start, 1e6)           # as fast as possible
     src = itertools.islice(gen, int(duration * 10))    # 10 chunks per second
     try:
@@ -99,7 +98,8 @@ def main():
            "prompt": bench.INITIAL_PROMPT, "threshold_db": -45.0, "hangover": 0.7,
            "preroll": 0.3, "min_speech": 0.2, "max_utt": 15.0, "cut_search": 2.5,
            "max_no_speech": 0.6, "min_logprob": -1.0, "max_compression": 2.4,
-           "drop_annotations": True, "blocklist": "", "min_words": 1}
+           "drop_annotations": True, "blocklist": "", "min_words": 1,
+           "silent_text": True}
     cfg.update(load_settings(args.settings))
     for k in ("max_utt", "hangover", "cut_search", "model"):
         v = getattr(args, k)

@@ -65,41 +65,28 @@ def main():
     assert all(d <= 7.3 for _, d, _ in finals), finals
     # every piece after a forced cut is marked as carrying on the same sentence
     assert [f[2] for f in finals] == [False] + [True] * (len(finals) - 1), finals
-    # trimming a quiet ending (Whisper invents "Thank you." on fading audio)
-    base = np.concatenate([loud() for _ in range(30)])
-    faded = np.concatenate([base] + [quiet() for _ in range(15)])
-    t = live.trim_quiet_tail(faded, -45.0)
-    assert 3.0 <= len(t) / SR <= 3.3, len(t) / SR                      # keeps 0.2 s
-    assert len(live.trim_quiet_tail(base, -45.0)) == len(base)           # nothing to trim
-    soft = np.concatenate([base, (rng.standard_normal(SR // 5) * 0.03).astype(np.float32)])
-    assert len(live.trim_quiet_tail(soft, -45.0)) == len(soft)           # a soft last word stays
-    dip = np.concatenate([base, quiet(), quiet(), base])
-    assert len(live.trim_quiet_tail(dip, -45.0)) == len(dip)             # inner pauses stay
-    allq = np.concatenate([quiet() for _ in range(20)])
-    assert len(live.trim_quiet_tail(allq, -45.0)) == len(allq)           # nothing loud: untouched
-    assert len(live.trim_quiet_tail(faded[:SR // 4], -45.0)) == SR // 4  # too short
-
-    # run() trims by default and not with trim_tail off
-    seen_len = {}
-    for flag in (True, False):
-        out_fin = []
-
-        class Tx2:
-            def submit_final(self, uid, audio, cont=False):
-                out_fin.append(len(audio) / SR)
-
-            def submit_partial(self, uid, audio):
-                pass
-
-            def wait_idle(self):
-                pass
-
-        a2 = types.SimpleNamespace(threshold_db=-45.0, hangover=2.0, preroll=0.3,
-                                   min_speech=0.2, max_utt=30.0, partial_every=999,
-                                   cut_search=2.5, trim_tail=flag)
-        live.run(iter([loud() for _ in range(30)] + [quiet() for _ in range(20)]), a2, Tx2())
-        seen_len[flag] = out_fin[0]
-    assert seen_len[True] < seen_len[False], seen_len  # natural pauses already keep only 0.3 s
+    # text with no sound under it ("Thank you." written over a quiet ending)
+    speech = np.concatenate([loud() for _ in range(30)])               # 3.0 s of speech
+    audio = np.concatenate([speech] + [quiet() for _ in range(10)])    # + 1.0 s quiet
+    segs = [{"text": "Hello there my dear friend.", "start": 0.0, "end": 3.0},
+            {"text": "Thank you.", "start": 3.1, "end": 3.9}]
+    dropped = []
+    kept = live.drop_silent_segments(audio, segs, -45.0, lambda t, r: dropped.append((t, r)))
+    assert [k["text"] for k in kept] == ["Hello there my dear friend."], kept
+    assert dropped and dropped[0][0] == "Thank you." and "no sound" in dropped[0][1], dropped
+    # a soft real last word is kept (speech is there), and so is a short segment in loud audio
+    soft = np.concatenate([speech, (rng.standard_normal(SR // 2) * 0.03).astype(np.float32)])
+    segs2 = [{"text": "Hello there my dear friend", "start": 0.0, "end": 3.0},
+             {"text": "you.", "start": 3.0, "end": 3.5}]
+    assert len(live.drop_silent_segments(soft, segs2, -45.0)) == 2
+    assert len(live.drop_silent_segments(audio, [{"text": "Short.", "start": 0.5, "end": 2.5}], -45.0)) == 1
+    # a longer segment is never judged, even over silence
+    segs3 = [{"text": "one two three four five six", "start": 3.1, "end": 3.9}]
+    assert len(live.drop_silent_segments(audio, segs3, -45.0)) == 1
+    # segments without times, or too short to judge, are kept
+    assert len(live.drop_silent_segments(audio, [{"text": "Thank you."}], -45.0)) == 1
+    assert len(live.drop_silent_segments(audio, [{"text": "Hm.", "start": 3.1, "end": 3.2}], -45.0)) == 1
+    assert live.drop_silent_segments(audio[:SR // 4], segs, -45.0) == segs   # too little audio
 
     # previous line as context for Whisper
     assert live.build_prompt("Hint.", "one two three four five", 1.0, 3) == "Hint. three four five"
