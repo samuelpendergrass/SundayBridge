@@ -4,7 +4,7 @@ import server
 
 def run_js(body):
     h = server.VIEWER_HTML
-    js = h[h.index("var MAXW=14"):h.index("function setLines")] + body
+    js = h[h.index("var MAXW="):h.index("function setLines")] + body
     return subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.strip()
 
 def main():
@@ -17,7 +17,7 @@ def main():
     import json
     lines = json.loads(out)
     assert len(lines) >= 4, lines
-    assert all(len(x.split()) <= 18 for x in lines), lines
+    assert all(len(x.split()) <= 12 for x in lines), lines
     assert " ".join(lines) == t, "splitting must not change the words"
     assert run_js("console.log(splitLines('Jesus people are a testifying people.').length)") == "1"
     assert run_js("console.log(splitLines('').length)") == "0"

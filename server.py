@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.12.1 Smoother flow: display lines of about 8 words that unroll one at a time, a 9-word preview,
+         and the newest text sits lower on the screen.
   1.12.0 Dark theme (near-black, violet and orange) for the viewer and operator pages.
          The old default blue accent is shown as orange; pick any color under Branding.
   1.11.2 Music filter measures against the line's own level (band_gap_db, band_min_level_db). Needs live.py 1.9.4.
@@ -48,7 +50,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.12.0"
+__version__ = "1.12.1"
 MIN_LIVE = (1, 9, 4)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -846,7 +848,7 @@ header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px
 .dot.on{background:var(--ok);color:var(--ok)}
 button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:6px 14px;min-width:44px;min-height:38px;cursor:pointer;transition:background .15s,border-color .15s}
 button:hover,button:focus-visible{border-color:var(--accent);outline:none}
-main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
+main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
 #log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
@@ -860,6 +862,8 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
 #partial::before{background:var(--violet);box-shadow:0 0 10px rgba(124,58,237,.5)}
 #partial:not(:empty)::before{opacity:.9}
 #log p .ln{display:block}
+#log p .ln.rv{animation:lnin .35s ease-out both}
+@keyframes lnin{from{opacity:0;transform:translateY(8px)}}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @keyframes in{from{opacity:0;transform:translateY(12px)}}
 @media (prefers-reduced-motion:reduce){#log p{animation:none}}
@@ -979,13 +983,13 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     var es=canTr&&lang==='es';
     // a line that continues the one above is folded into it while the Spanish is shown
     r.p.style.display=(es&&(r.hide||(r.cont&&!r.late)))?'none':'';
-    var was=r.p.classList.contains('now');
-    if(es&&r.es){setLines(r.p,r.es);r.p.className=''}
-    else{setLines(r.p,r.en);r.p.className=es?'wait':''}  // English, dimmed, until the Spanish arrives
+    var was=r.p.classList.contains('now'),rv=r.fresh;r.fresh=false;
+    if(es&&r.es){setLines(r.p,r.es,rv);r.p.className=''}
+    else{setLines(r.p,r.en,rv);r.p.className=es?'wait':''}  // English, dimmed, until the Spanish arrives
     if(was)r.p.classList.add('now');
   }
   // Short display lines. Only the display is split; the audio and the transcript stay whole.
-  var MAXW=14,MINW=4;
+  var MAXW=8,MINW=3,PREVW=9,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
   function splitLines(t){
     var out=[];
     t.split(/(?<=[.?!\u2026])\s+/).forEach(function(sent){
@@ -997,6 +1001,13 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
           if(/[,;:\u2014]$/.test(w[i])&&(best<0||Math.abs(i+1-mid)<Math.abs(best+1-mid)))best=i;
         }
         var cut=best>=0&&best+1<=MAXW+2?best+1:Math.ceil(w.length/Math.ceil(w.length/MAXW));
+        if(!(best>=0&&best+1<=MAXW+2)){   // no comma: prefer a break just before a joining word
+          var offs=[0,-1,1,-2,2];
+          for(var j=0;j<offs.length;j++){
+            var c=cut+offs[j];
+            if(c>=4&&w.length-c>=4&&c<=MAXW+1&&JOIN.test(w[c].toLowerCase().replace(/[^a-z']/g,''))){cut=c;break}
+          }
+        }
         out.push(w.slice(0,cut).join(' '));w=w.slice(cut);
       }
       if(w.length)out.push(w.join(' '));
@@ -1010,11 +1021,15 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     });
     return res;
   }
-  function setLines(p,t){
+  function setLines(p,t,reveal){
     p.textContent='';
     var ls=splitLines(t||'');
     if(ls.length<2){p.textContent=t||'';return}
-    ls.forEach(function(l){var d=document.createElement('span');d.className='ln';d.textContent=l;p.appendChild(d)});
+    ls.forEach(function(l,i){
+      var d=document.createElement('span');d.className='ln';d.textContent=l;
+      if(reveal&&!reduce){d.className='ln rv';d.style.animationDelay=(i*0.3)+'s'}   // unrolls line by line
+      p.appendChild(d);
+    });
   }
   function tailWords(t,n){var w=t.split(/\s+/);return w.length>n?'\u2026 '+w.slice(-n).join(' '):t}
   // the newest line that is showing gets the colored bar (a hidden continuation row does not count)
@@ -1051,7 +1066,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
-      part.textContent=(canTr&&lang==='es')?(ev.text?'…':''):tailWords(ev.text||'',MAXW);
+      part.textContent=(canTr&&lang==='es')?(ev.text?'…':''):tailWords(ev.text||'',PREVW);
     }else if(ev.type==='translation'){
       (ev.keys||[ev.seq]).forEach(function(k,i){
         var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;paint(tr);
@@ -1061,7 +1076,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
       if(ev.text&&ev.seq>lastSeq){
         lastSeq=ev.seq;
         var p=document.createElement('p');log.appendChild(p);
-        var r=row(ev.seq);r.p=p;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;paint(r);
+        var r=row(ev.seq);r.p=p;r.fresh=true;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;paint(r);
         if(r.cont&&!r.done)setTimeout(function(){   // Spanish never came: show the English
           if(!r.done){r.late=true;paint(r)}
         },3500);
