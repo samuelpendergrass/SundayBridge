@@ -850,10 +850,15 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
 #log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
-#log p{margin:0 0 .8em;animation:in .4s ease-out;opacity:.62;transition:opacity .5s}
-#log p:last-child{opacity:1}
+#log p{position:relative;margin:0 0 .8em;animation:in .4s ease-out;opacity:.62;transition:opacity .5s}
+#log p.now{opacity:1}
 #log p.wait{opacity:.5}
-#partial{color:#c4b5fd;opacity:.8;min-height:1.5em}
+#log p::before,#partial::before{content:"";position:absolute;left:-15px;top:.25em;bottom:.25em;width:3px;border-radius:3px;opacity:0;transition:opacity .4s}
+#log p::before{background:linear-gradient(180deg,var(--accent),var(--violet));box-shadow:0 0 12px rgba(255,154,31,.45)}
+#log p.now::before{opacity:1}
+#partial{position:relative;color:#c4b5fd;opacity:.8;min-height:1.5em}
+#partial::before{background:var(--violet);box-shadow:0 0 10px rgba(124,58,237,.5)}
+#partial:not(:empty)::before{opacity:.9}
 #log p .ln{display:block}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @keyframes in{from{opacity:0;transform:translateY(12px)}}
@@ -974,8 +979,10 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     var es=canTr&&lang==='es';
     // a line that continues the one above is folded into it while the Spanish is shown
     r.p.style.display=(es&&(r.hide||(r.cont&&!r.late)))?'none':'';
+    var was=r.p.classList.contains('now');
     if(es&&r.es){setLines(r.p,r.es);r.p.className=''}
     else{setLines(r.p,r.en);r.p.className=es?'wait':''}  // English, dimmed, until the Spanish arrives
+    if(was)r.p.classList.add('now');
   }
   // Short display lines. Only the display is split; the audio and the transcript stay whole.
   var MAXW=14,MINW=4;
@@ -1010,7 +1017,15 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     ls.forEach(function(l){var d=document.createElement('span');d.className='ln';d.textContent=l;p.appendChild(d)});
   }
   function tailWords(t,n){var w=t.split(/\s+/);return w.length>n?'\u2026 '+w.slice(-n).join(' '):t}
-  function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});if(stick)toBottom(false)}
+  // the newest line that is showing gets the colored bar (a hidden continuation row does not count)
+  function markFocus(){
+    var now=null;
+    for(var e=log.lastElementChild;e;e=e.previousElementSibling){if(e.style.display!=='none'){now=e;break}}
+    var old=log.querySelector('p.now');
+    if(old&&old!==now)old.classList.remove('now');
+    if(now&&!now.classList.contains('now'))now.classList.add('now');
+  }
+  function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});markFocus();if(stick)toBottom(false)}
   function langBtn(){
     var b=$('lang');
     b.style.display=canTr?'':'none';
@@ -1056,6 +1071,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     }else if(ev.type==='clear'){
       log.textContent='';part.textContent='';rows={};refreshIdle();
     }
+    markFocus();
     if(stick)toBottom(true);
   }
   function connect(){
