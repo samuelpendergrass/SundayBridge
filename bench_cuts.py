@@ -38,7 +38,8 @@ import live
 
 KEYS = ["model", "language", "prompt", "threshold_db", "hangover", "preroll",
         "min_speech", "max_utt", "cut_search", "cut_grace", "max_no_speech", "min_logprob",
-        "max_compression", "drop_annotations", "blocklist", "min_words", "silent_text"]
+        "max_compression", "drop_annotations", "blocklist", "min_words", "silent_text",
+        "band_max_utt", "band_gap_db", "band_min_level_db"]
 
 
 def load_settings(path):
@@ -73,7 +74,9 @@ def replay(clip, start, duration, cfg, fn, times=None):
     args = types.SimpleNamespace(
         threshold_db=cfg["threshold_db"], hangover=cfg["hangover"],
         preroll=cfg["preroll"], min_speech=cfg["min_speech"], max_utt=cfg["max_utt"],
-        cut_search=cfg["cut_search"], cut_grace=cfg.get("cut_grace", 2.0), partial_every=1e9)  # no live previews here
+        cut_search=cfg["cut_search"], cut_grace=cfg.get("cut_grace", 2.0), partial_every=1e9,
+        band_max_utt=cfg.get("band_max_utt", 4.0), band_gap_db=cfg.get("band_gap_db", 6.0),
+        band_min_level_db=cfg.get("band_min_level_db", -32.0))  # no live previews here
     gen = live.file_source(clip, start, 1e6)           # as fast as possible
     sliced = itertools.islice(gen, int(duration * 10))  # 10 chunks per second
 
