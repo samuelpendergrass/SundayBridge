@@ -19,6 +19,9 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.15.0 The newest line sits lower (68% down). A row joins the log only once it is complete and then rises in
+         as one block (no left-to-right build); until then its words show as the purple guess. Older lines never
+         animate, even when their final text arrives late.
   1.14.0 New text slides up as one piece (no word-by-word ripple).
   1.14.0 Operator page: live music meter with Auto detection and a sensitivity slider, Advanced sections, plain descriptions. Needs live.py 1.9.6.
   1.13.2 Language control shows the current language; tapping it opens a menu to pick another.
@@ -59,7 +62,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.14.0"
+__version__ = "1.15.0"
 MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -860,7 +863,7 @@ VIEWER_HTML = r"""<!doctype html>
 <title>Live Captions</title>
 <link rel="icon" href="data:," id="fav">
 <style>
-:root{color-scheme:dark;--slot:56vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
+:root{color-scheme:dark;--slot:68vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{min-height:100vh;color:var(--fg);font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;
@@ -884,22 +887,21 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
 #log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
-#log p{margin:0 0 .8em;animation:in .4s ease-out}
+#log p{margin:0 0 .8em}
 #log p.wait{color:var(--dim)}
 /* every line is a row; the newest confirmed row is "current" and sits at the fixed slot */
 .ln{display:block}
 #log .ln{opacity:.55;transition:opacity .45s}
 #log .ln.cur{opacity:1}
 body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
-.w.e{display:inline-block;animation:up .6s cubic-bezier(.2,.8,.2,1) both}
+.ln.e{animation:up .6s cubic-bezier(.2,.8,.2,1) both}   /* a new row rises in as one block */
 @keyframes up{from{opacity:0;transform:translateY(1.3em);color:#c4b5fd}}
 #partial{color:#c4b5fd;opacity:.85;min-height:1.5em}
 #bar{position:fixed;left:6px;top:0;width:3px;height:0;border-radius:3px;opacity:0;pointer-events:none;z-index:1;
   background:linear-gradient(180deg,var(--accent),var(--violet));box-shadow:0 0 12px rgba(255,154,31,.45);
   transition:height .35s cubic-bezier(.2,.8,.2,1),opacity .3s}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
-@keyframes in{from{opacity:0;transform:translateY(12px)}}
-@media (prefers-reduced-motion:reduce){#log p{animation:none}.w.e{animation:none}}
+@media (prefers-reduced-motion:reduce){.ln.e{animation:none}}
 #jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(255,154,31,.35),0 2px 12px rgba(0,0,0,.5)}
 </style>
 </head>
@@ -929,7 +931,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
   var log=$('log'),part=$('partial'),idle=$('idle'),banner=$('banner'),jump=$('jump'),
       music=$('music'),bar=$('bar'),spacer=$('spacer'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24;
-  var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,anim}
+  var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,rows,shown}
   var lang='en',canTr=false,rows={};
   try{lang=localStorage.getItem('lang')==='es'?'es':'en'}catch(e){}
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -937,7 +939,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
 
   // ---- scrolling: a continuous glide toward the newest text -----------------
   var lastSetY=-1,raf=0,lastTs=0;
-  var SLOT=0.56;                       // the current row sits this far down the screen, always
+  var SLOT=0.68;                       // the current row sits this far down the screen, always
   function slotPx(){return window.innerHeight*SLOT}
   function curRow(){
     for(var e=log.lastElementChild;e;e=e.previousElementSibling){
@@ -1061,20 +1063,27 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
     if(done&&n>1&&rows[n-1].length<MINW&&rows[n-2].length+rows[n-1].length<=MAXW+3){rows[n-2]=rows[n-2].concat(rows.pop())}
     return rows;
   }
-  // words at index >= animFrom slide up from the guess area into place
+  // Rows are only rebuilt where their text differs. Rows from index animFrom on rise in together as one block.
   function renderRows(p,words,animFrom){
-    p.textContent='';
-    var i=0;
-    rowsOf(words,true).forEach(function(r){
-      var d=document.createElement('div');d.className='ln';
-      r.forEach(function(w,j){
-        var s=document.createElement('span');s.className='w';s.textContent=w;
-        if(i>=animFrom&&!reduce)s.className='w e';   // no stagger: every new word rises together
-        if(j)d.appendChild(document.createTextNode(' '));
-        d.appendChild(s);i++;
-      });
-      p.appendChild(d);
+    var rs=rowsOf(words,true);
+    rs.forEach(function(r,i){
+      var t=r.join(' '),old=p.children[i];
+      if(old&&old.textContent===t)return;
+      var d=document.createElement('div');d.className=(i>=animFrom&&!reduce)?'ln e':'ln';d.textContent=t;
+      if(old)p.replaceChild(d,old);else p.appendChild(d);
     });
+    while(p.children.length>rs.length)p.removeChild(p.lastChild);
+  }
+  // only the newest line may animate: an older line that gets its final text late just updates quietly
+  function animFor(p,from){return p.nextElementSibling?1e9:from}
+  // rows that can no longer grow: every row except a last one that is still open
+  function doneRows(words){
+    var rs=rowsOf(words,false),n=rs.length;
+    if(n){
+      var l=rs[n-1],w=l[l.length-1];
+      if(!(l.length>=MAXW||(/[.?!\u2026]$/.test(w)&&l.length>=MINW)||(/[,;:\u2014]$/.test(w)&&l.length>=4)))rs.pop();
+    }
+    return rs;
   }
   function setGuess(words){
     part.textContent='';
@@ -1083,7 +1092,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
   }
   // Words that two previews in a row agree on, in order: the only words we call confirmed.
   function agreed(a,b){var k=0;while(k<a.length&&k<b.length&&wnorm(a[k])===wnorm(b[k]))k++;return k}
-  function getProv(id){return provs[id]||(provs[id]={id:id,p:null,prev:null,conf:0,anim:0})}
+  function getProv(id){return provs[id]||(provs[id]={id:id,p:null,prev:null,conf:0,rows:0,shown:0})}
   function dropProv(id){var q=provs[id];if(q&&q.p&&q.p.parentNode)q.p.parentNode.removeChild(q.p);delete provs[id]}
   function dropAllProv(){Object.keys(provs).forEach(dropProv)}
   // the current row (newest confirmed) carries the bar, which never moves
@@ -1137,10 +1146,15 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
       var pv=getProv(ev.id),k=pv.prev?agreed(pv.prev,words):0;pv.prev=words;
       if(k>pv.conf){                                            // only grow; a correction waits for the final
         pv.conf=k;
-        if(!pv.p){pv.p=document.createElement('p');log.appendChild(pv.p);refreshIdle()}
-        renderRows(pv.p,words.slice(0,k),pv.anim);pv.anim=k;
+        var dr=doneRows(words.slice(0,k));
+        if(dr.length>pv.rows){                                  // a row is complete: it rises into the log as one block
+          var n=0;dr.forEach(function(r){n+=r.length});
+          if(!pv.p){pv.p=document.createElement('p');log.appendChild(pv.p);refreshIdle()}
+          renderRows(pv.p,words.slice(0,n),animFor(pv.p,pv.rows));
+          pv.rows=dr.length;pv.shown=n;
+        }
       }
-      setGuess(words.slice(pv.conf,pv.conf+GUESSW));            // the rest is still a guess: purple, no bar
+      setGuess(words.slice(pv.shown,pv.shown+GUESSW));          // the rest is still a guess: purple, no bar
     }else if(ev.type==='translation'){
       (ev.keys||[ev.seq]).forEach(function(k,i){
         var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;if(tr.es)tr.animFrom=0;paint(tr);
@@ -1157,7 +1171,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
         lastSeq=ev.seq;
         var p=(pv2&&pv2.p)||document.createElement('p');
         if(!(pv2&&pv2.p))log.appendChild(p);
-        var r=row(ev.seq);r.p=p;r.animFrom=(pv2&&pv2.p)?pv2.anim:0;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;
+        var r=row(ev.seq);r.p=p;r.animFrom=(pv2&&pv2.p)?animFor(p,pv2.rows):0;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;
         if(pv2)delete provs[ev.id];
         paint(r);
         if(r.cont&&!r.done)setTimeout(function(){   // Spanish never came: show the English

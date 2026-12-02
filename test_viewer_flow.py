@@ -29,7 +29,7 @@ send({type:'partial',id:30,text:'still guessing here'});
 setTimeout(function(){
   var cur=document.querySelector('#log .ln.cur'),bar=document.getElementById('bar');
   var c=cur.getBoundingClientRect(),b=bar.getBoundingClientRect();
-  out.push({cur_top:c.top,slot:window.innerHeight*0.56,bar_top:b.top,bar_h:b.height,cur_h:c.height,
+  out.push({cur_top:c.top,slot:window.innerHeight*0.68,bar_top:b.top,bar_h:b.height,cur_h:c.height,
     bar_opacity:getComputedStyle(bar).opacity,cur_text:cur.textContent,
     guess_top:document.getElementById('partial').getBoundingClientRect().top,
     guess_has_bar:!!document.querySelector('#partial .cur')});
@@ -41,6 +41,29 @@ setTimeout(function(){
 STUB = ("<script>window.EventSource=function(){window.__es=this;var s=this;setTimeout(function(){if(s.onopen)s.onopen()},0)};"
         "var _mm=window.matchMedia;window.matchMedia=function(q){return /reduce/.test(q)?{matches:true,addListener:function(){}}:_mm.call(window,q)};</script>"
         "<style>*{transition:none!important}</style>")
+
+
+STUB_ANIM = ("<script>window.EventSource=function(){window.__es=this;var s=this;setTimeout(function(){if(s.onopen)s.onopen()},0)};</script>"
+             "<style>*{transition:none!important}</style>")
+ANIM_DRIVE = """<script>
+setTimeout(function(){
+var out=[];
+function send(o){window.__es.onmessage({data:JSON.stringify(o)})}
+function info(p){return {rows:p.querySelectorAll('.ln').length,anim:p.querySelectorAll('.ln.e').length,words:p.querySelectorAll('.w').length}}
+var ps=function(){return document.querySelectorAll('#log p')};
+send({type:'status',live:true});
+var t1='one two three four five six seven eight';
+send({type:'partial',id:1,text:t1});send({type:'partial',id:1,text:t1+' nine ten'});
+out.push(info(ps()[0]));
+var t2='next line starts here now going on for a good time';
+send({type:'partial',id:2,text:t2});send({type:'partial',id:2,text:t2});
+out.push(info(ps()[0]));
+send({type:'final',id:1,seq:1,text:t1+' nine ten eleven twelve.'});
+send({type:'final',id:2,seq:2,text:t2+' longer.'});
+out.push({first:info(ps()[0]),second:info(ps()[1])});
+var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify(out);document.body.appendChild(pre);
+},50);
+</script>"""
 
 
 ES_DRIVE = """<script>
@@ -72,12 +95,12 @@ def main():
     assert m, "the page did not run: " + dom[-300:]
     s = json.loads(html.unescape(m.group(1)))
     assert s[0] == {"log": [], "guess": "so in just"}, s[0]                 # a first preview is only a guess
-    assert s[1] == {"log": ["so in just"], "guess": "a few moments"}, s[1]  # two agree: confirmed, the rest guessed
-    assert s[2] == {"log": ["so in just a few moments"], "guess": "I am going"}, s[2]
+    assert s[1] == {"log": [], "guess": "so in just a few moments"}, s[1]   # two agree, but the row is still open: all guess
+    assert s[2] == {"log": [], "guess": "so in just a few moments I am / going"}, s[2]
     assert s[3]["log"] == s[2]["log"], s[3]                                # a disagreement never shrinks it
     assert s[4]["log"] == ["So in just a few moments, / I'm going to invite you."] and s[4]["guess"] == "", s[4]
     assert s[5]["log"] == s[4]["log"], s[5]                                # a late preview of a posted line is ignored
-    assert s[6]["log"][1] == "and then" and s[6]["guess"] == "we will", s[6]
+    assert len(s[6]["log"]) == 1 and s[6]["guess"] == "and then we will", s[6]
     assert s[7]["log"] == s[4]["log"] and s[7]["guess"] == "", s[7]        # an empty final removes only its preview
     assert len(s[8]["log"]) == 2 and s[8]["log"][1].startswith("No preview"), s[8]
     g = s[9]
@@ -99,6 +122,21 @@ def main():
     assert e[0]["guess"] == "\u2026" and e[0]["log"] == [], e[0]
     assert e[1]["log"][0].startswith("wait|Hello there everyone today.") and e[1]["guess"] == "", e[1]
     assert e[2]["log"][0].startswith("|Hola a todos hoy."), e[2]
+    # Animation (reduced motion off): a new row rises in as one block, and an older line never animates
+    h3 = server.VIEWER_HTML.replace("<script>", STUB_ANIM + "<script>", 1).replace("</body>", ANIM_DRIVE + "</body>", 1)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "anim.html")
+        open(path, "w", encoding="utf-8").write(h3)
+        dom = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=430,880",
+                              "--virtual-time-budget=4000", "--dump-dom", "file://" + path],
+                             capture_output=True, text=True, timeout=90).stdout
+    m = re.search(r'<pre id="res">(.*?)</pre>', dom, re.S)
+    assert m, "the animation page did not run: " + dom[-300:]
+    a = json.loads(html.unescape(m.group(1)))
+    assert a[0] == {"rows": 1, "anim": 1, "words": 0}, a[0]                # a finished row rises in whole, with no per-word spans
+    assert a[1] == {"rows": 1, "anim": 1, "words": 0}, a[1]                # a later line starts; the first one is left alone
+    assert a[2]["first"] == {"rows": 2, "anim": 1, "words": 0}, a[2]       # its final text arrives late: the new row appears, no animation
+    assert a[2]["second"] == {"rows": 2, "anim": 2, "words": 0}, a[2]      # the newest line still rises in, row by row together
     print("viewer flow ok"); return 0
 
 
