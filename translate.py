@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""
+English -> Spanish translation for the live captions (Phase 4).
+
+Two local backends so they can be compared on your own sermons:
+
+  marian   Helsinki-NLP/opus-mt-en-es. Small (~300 MB), very fast, literal.
+           pip install transformers sentencepiece torch
+  llm      A small instruction-tuned LLM run with Apple's MLX. Slower and
+           bigger, usually reads more naturally and can follow a glossary.
+           pip install mlx-lm
+
+Use:
+  from translate import make_translator
+  tr = make_translator("llm")            # or "marian"; model=... to override
+  tr.load()                              # slow the first time (downloads)
+  es = tr.translate("Turn with me to Romans chapter eight.", context=[...])
+
+`context` is an optional list of (english, spanish) pairs for the previous
+sentences. The LLM backend uses it to keep names and terms consistent; Marian
+ignores it.
+
+`glossary` is text with one rule per line:  English term => Spanish term
+The LLM backend is told to use these. Marian cannot be steered, so for it the
+glossary is applied to the output afterwards (whole-word, case-insensitive),
+which only helps for words Marian leaves in English (names, places).
+
+Version history (newest first; bump __version__ on every change):
+  1.0.0  First version: marian and llm backends.
+"""
+__version__ = "1.0.0"
+
+import re
+import sys
+import threading
+import time
+from collections import deque
+
+BACKENDS = ("marian", "llm")
+
+DEFAULT_MODELS = {
+    "marian": "Helsinki-NLP/opus-mt-en-es",
+    # ~4.5 GB in memory. On an 8 GB Mac use a 3B model instead, e.g.
+    # mlx-community/Qwen2.5-3B-Instruct-4bit. Check the exact repo names on
+    # huggingface.co/mlx-community if a download fails.
+    "llm": "mlx-community/Qwen2.5-7B-Instruct-4bit",
+}
+
+SYSTEM_PROMPT = (
+    "You are a live interpreter at a Christian church service. Translate the "
+    "speaker's English into natural, clear Latin American Spanish for a "
+    "congregation. Use the vocabulary people actually hear in Spanish-language "
+    "churches (Dios, Señor, Espíritu Santo, gracia, arrepentimiento, and the "
+    "Spanish names of Bible books, e.g. Romans = Romanos). Keep scripture "
+    "quotations natural and faithful. The text is a speech transcript, so the "
+    "sentence may be a fragment; translate it as it is without completing it. "
+    "Reply with ONLY the Spanish translation: no notes, no quotation marks, "
+    "no English."
+)
+
+
+def parse_glossary(text):
+    """'Romans => Romanos' lines -> [(english, spanish), ...]."""
+    rules = []
+    for line in (text or "").splitlines():
+        if "=>" in line:
+            a, b = line.split("=>", 1)
+            a, b = a.strip(), b.strip()
+            if a and b:
+                rules.append((a, b))
+    return rules
+
+
+def apply_glossary(text, rules):
+    for a, b in rules:
+        text = re.sub(r"\b" + re.escape(a) + r"\b", lambda m, b=b: b, text,
+                      flags=re.I)
+    return text
+
+
+def clean_output(text):
+    """Strip things a chatty model adds around the translation."""
+    t = text.strip()
+    t = re.sub(r"^(spanish|español|traducci[oó]n)\s*:\s*", "", t, flags=re.I)
+    if len(t) > 1 and t[0] in "\"“«" and t[-1] in "\"”»":
+        t = t[1:-1].strip()
+    return t.splitlines()[0].strip() if "\n" in t else t
+
+
+class Translator:
+    name = "base"
+
+    def __init__(self, model=None):
+        self.model = model or DEFAULT_MODELS.get(self.name, "")
+        self.lock = threading.Lock()  # one translation at a time per model
+
+    def load(self):
+        pass
+
+    def translate(self, text, context=(), glossary=""):
+        raise NotImplementedError
+
+
+class MarianTranslator(Translator):
+    name = "marian"
+
+    def __init__(self, model=None):
+        super().__init__(model)
+        self.tok = self.mdl = None
+        self.device = "cpu"
+
+    def load(self):
+        if self.mdl is not None:
+            return
+        try:
+            import torch
+            from transformers import MarianMTModel, MarianTokenizer
+        except ImportError as e:
+            raise RuntimeError(
+                "Marian needs: pip install transformers sentencepiece torch") from e
+        self.tok = MarianTokenizer.from_pretrained(self.model)
+        self.mdl = MarianMTModel.from_pretrained(self.model).eval()
+        # MPS is often not faster than CPU for a model this small; CPU is the
+        # safe default. Set RT_MARIAN_DEVICE=mps to try it.
+        import os
+        dev = os.environ.get("RT_MARIAN_DEVICE", "cpu")
+        if dev == "mps" and torch.backends.mps.is_available():
+            self.device = "mps"
+            self.mdl.to("mps")
+        self._torch = torch
+        self.translate("Good morning.")  # warm-up
+
+    def translate(self, text, context=(), glossary=""):
+        text = text.strip()
+        if not text:
+            return ""
+        self.load()
+        with self.lock, self._torch.inference_mode():
+            batch = self.tok([text], return_tensors="pt", truncation=True,
+                             max_length=256).to(self.device)
+            out = self.mdl.generate(**batch, num_beams=2, max_new_tokens=256)
+            es = self.tok.batch_decode(out, skip_special_tokens=True)[0].strip()
+        return apply_glossary(es, parse_glossary(glossary))
+
+
+class MlxLlmTranslator(Translator):
+    name = "llm"
+
+    def __init__(self, model=None):
+        super().__init__(model)
+        self.mdl = self.tok = None
+
+    def load(self):
+        if self.mdl is not None:
+            return
+        try:
+            from mlx_lm import load
+        except ImportError as e:
+            raise RuntimeError("The llm backend needs: pip install mlx-lm") from e
+        self.mdl, self.tok = load(self.model)
+        self.translate("Good morning.")  # warm-up
+
+    def _messages(self, text, context, glossary):
+        system = SYSTEM_PROMPT
+        rules = parse_glossary(glossary)
+        if rules:
+            system += "\nAlways use these translations:\n" + "\n".join(
+                f"- {a} = {b}" for a, b in rules)
+        msgs = [{"role": "system", "content": system}]
+        for en, es in list(context)[-3:]:  # recent sentences, as examples
+            msgs.append({"role": "user", "content": en})
+            msgs.append({"role": "assistant", "content": es})
+        msgs.append({"role": "user", "content": text})
+        return msgs
+
+    def translate(self, text, context=(), glossary=""):
+        text = text.strip()
+        if not text:
+            return ""
+        self.load()
+        from mlx_lm import generate
+        prompt = self.tok.apply_chat_template(
+            self._messages(text, context, glossary),
+            add_generation_prompt=True, tokenize=False)
+        # Spanish is ~1.3x the tokens of English; leave generous headroom but
+        # cap it so a runaway generation cannot stall the captions.
+        limit = max(48, int(len(text.split()) * 4))
+        with self.lock:
+            out = generate(self.mdl, self.tok, prompt=prompt,
+                           max_tokens=limit, verbose=False)
+        return clean_output(out)
+
+
+def make_translator(backend, model=None):
+    if backend == "marian":
+        return MarianTranslator(model or None)
+    if backend == "llm":
+        return MlxLlmTranslator(model or None)
+    raise ValueError(f"unknown translation backend: {backend!r} (use {BACKENDS})")
+
+
+class TranslationWorker(threading.Thread):
+    """
+    Translates finished sentences one at a time on its own thread, so a slow
+    translation never delays the English captions.
+
+    submit(key, text) queues a sentence. When it is done, on_result(key, text,
+    spanish, seconds) is called. If translation falls behind, the oldest waiting
+    sentences are skipped (viewers keep the English for those) rather than
+    letting the Spanish drift further and further behind the speaker.
+    """
+
+    MAX_WAITING = 6
+
+    def __init__(self, translator, get_glossary, on_result):
+        super().__init__(daemon=True)
+        self.tr, self.get_glossary, self.on_result = translator, get_glossary, on_result
+        self.cv = threading.Condition()
+        self.waiting = deque()
+        self.context = deque(maxlen=3)
+        self.closed = False
+        self.skipped = 0
+        self.start()
+
+    def submit(self, key, text):
+        with self.cv:
+            self.waiting.append((key, text))
+            while len(self.waiting) > self.MAX_WAITING:
+                self.waiting.popleft()
+                self.skipped += 1
+            self.cv.notify_all()
+
+    def close(self):
+        with self.cv:
+            self.closed = True
+            self.waiting.clear()
+            self.cv.notify_all()
+
+    def run(self):
+        while True:
+            with self.cv:
+                while not self.waiting and not self.closed:
+                    self.cv.wait()
+                if self.closed:
+                    return
+                key, text = self.waiting.popleft()
+            t0 = time.time()
+            try:
+                es = self.tr.translate(text, context=list(self.context),
+                                       glossary=self.get_glossary())
+            except Exception as e:  # noqa: BLE001
+                print(f"\n[translate error] {type(e).__name__}: {e}", file=sys.stderr)
+                continue
+            if es:
+                self.context.append((text, es))
+                self.on_result(key, text, es, time.time() - t0)
