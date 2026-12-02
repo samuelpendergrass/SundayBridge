@@ -20,6 +20,7 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.6  steadiness() helper shared with the operator page's music meter.
   1.9.5  Shorter lines (band_max_utt) while a band plays under the speaker: no pause ever comes, so they ran long.
   1.9.4  Music filter compares a line's floor with its own level (band_gap_db), not a fixed dB.
   1.9.3  Over a steady band, segments below band_min_logprob are dropped: guessed lyrics.
@@ -50,7 +51,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.5"
+__version__ = "1.9.6"
 import argparse
 import json
 import re
@@ -591,6 +592,14 @@ def drop_unsure_over_band(audio, segments, gap_db, min_level_db, min_logprob, on
     return kept
 
 
+def steadiness(levels_db):
+    """(level, gap) of a run of chunk levels: the overall level in dB and how far the quietest tenth is below it.
+    A small gap means nothing ever goes quiet, which is what a band under the speaker looks like."""
+    lv = np.asarray(levels_db, dtype=float)
+    level = 10 * np.log10(np.mean(10 ** (lv / 10)) + 1e-12)
+    return float(level), float(level - np.percentile(lv, 10))
+
+
 def band_playing(chunks, gap_db, min_level_db, n=30):
     """
     True while a steady band seems to be playing under the last n chunks (3 s): the
@@ -600,9 +609,8 @@ def band_playing(chunks, gap_db, min_level_db, n=30):
     """
     if len(chunks) < n:
         return False
-    lv = np.array([dbfs(c) for c in chunks[-n:]])
-    level = 10 * np.log10(np.mean(10 ** (lv / 10)) + 1e-12)
-    return bool(level > min_level_db and level - np.percentile(lv, 10) < gap_db)
+    level, gap = steadiness([dbfs(c) for c in chunks[-n:]])
+    return bool(level > min_level_db and gap < gap_db)
 
 
 def pause_split(chunks, search, threshold_db, rel_db=15.0):

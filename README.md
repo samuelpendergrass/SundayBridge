@@ -195,3 +195,9 @@ so a finished row never changes while a line grows. Tests: `test_viewer_flow.py`
 A band never goes quiet, so there are no pauses to cut on and lines ran to the full length limit (7 s plus a wait for a pause). `live.py` now checks the last 3 s with the same rule as the music filter. While a band is detected, lines are cut at `band_max_utt` (default 4 s, with at most 1 s of waiting for a quiet spot). Speech without a band is unaffected. Set it to 0 to turn it off. It is also on the operator page, under the line-length settings.
 
 The viewer's language control shows the current language (English or Español); tapping it opens a small menu to choose the other.
+
+## Operator page: music meter and Advanced sections
+
+- **Music detection** has its own live meter under the speech threshold. It shows how steady the last 3 s are; when the bar passes the red line, music is detected (shown as a tag). **Auto detection** (on by default) uses the built-in tuned values. Moving **Music sensitivity** (or changing the minimum music level) turns Auto off and uses your value; turning Auto back on restores the built-in values.
+- Settings you rarely change are folded into **Advanced** sections, and every setting has a short description.
+- The slide-up of newly confirmed text on the viewer now moves as one piece instead of word by word.
