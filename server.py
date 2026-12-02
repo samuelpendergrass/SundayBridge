@@ -19,7 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
-  1.13.2 Language control is an English | Español toggle with the current one highlighted.
+  1.13.2 Language control shows the current language; tapping it opens a menu to pick another.
   1.13.1 Shorter lines while music plays under the speaker (band_max_utt). Needs live.py 1.9.5.
   1.13.0 Fixed reading position: the newest confirmed row sits at a fixed spot (56% down) marked by a bar
          that never moves; text scrolls through it. Guessed words (purple) are below, with no bar, and
@@ -856,9 +856,11 @@ header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px
 .dot.on{background:var(--ok);color:var(--ok)}
 button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:6px 14px;min-width:44px;min-height:38px;cursor:pointer;transition:background .15s,border-color .15s}
 button:hover,button:focus-visible{border-color:var(--accent);outline:none}
-.seg{flex:none;display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--chip)}
-.seg button{border:0;border-radius:0;background:transparent;min-width:0;padding:6px 9px;font-size:13px;color:var(--fg);opacity:.7}
-.seg button.on{background:var(--accent);color:#111;opacity:1;font-weight:600}
+.dd{position:relative;flex:none}
+.dd #lMenu{position:absolute;top:calc(100% + 6px);left:0;min-width:100%;display:flex;flex-direction:column;gap:2px;padding:4px;background:#17121f;border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.dd #lMenu[hidden]{display:none}
+.dd #lMenu button{border:0;border-radius:10px;background:transparent;text-align:left;white-space:nowrap}
+.dd #lMenu button.on{background:var(--accent);color:#111;font-weight:600}
 main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
@@ -887,7 +889,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
   <img id="logo" alt="">
   <div id="title">Live Captions</div>
   <span class="sp"></span>
-  <div id="lang" class="seg" style="display:none" role="group" aria-label="Language"><button id="lEn" class="on" data-l="en">English</button><button id="lEs" data-l="es">Espa&ntilde;ol</button></div>
+  <div id="lang" class="dd" style="display:none"><button id="lCur" aria-haspopup="listbox" aria-expanded="false"><span id="lName">English</span> &#9662;</button><div id="lMenu" role="listbox" hidden><button role="option" data-l="en">English</button><button role="option" data-l="es">Espa&ntilde;ol</button></div></div>
   <span id="dot" class="dot" title="Connection"></span>
   <button id="smaller" aria-label="Smaller text">A&minus;</button>
   <button id="bigger" aria-label="Larger text">A+</button>
@@ -1077,12 +1079,17 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
   function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});markFocus();if(stick)toSlot(false)}
   function langBtn(){
     var b=$('lang');
-    b.style.display=canTr?'inline-flex':'none';
-    $('lEn').className=lang==='es'?'':'on';$('lEs').className=lang==='es'?'on':'';
+    b.style.display=canTr?'':'none';
+    $('lName').textContent=lang==='es'?'Espa\u00f1ol':'English';
+    Array.prototype.forEach.call($('lMenu').children,function(o){o.className=o.getAttribute('data-l')===lang?'on':''});
     root.lang=(canTr&&lang==='es')?'es':'en';
   }
-  $('lang').onclick=function(e){
+  function lMenu(open){$('lMenu').hidden=!open;$('lCur').setAttribute('aria-expanded',open?'true':'false')}
+  $('lCur').onclick=function(e){e.stopPropagation();lMenu($('lMenu').hidden)};
+  document.addEventListener('click',function(){lMenu(false)});
+  $('lMenu').onclick=function(e){
     var t=e.target&&e.target.getAttribute&&e.target.getAttribute('data-l');
+    lMenu(false);
     if(!t||t===lang)return;
     lang=t;
     try{localStorage.setItem('lang',lang)}catch(e){}

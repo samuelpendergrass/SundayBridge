@@ -194,4 +194,4 @@ so a finished row never changes while a line grows. Tests: `test_viewer_flow.py`
 
 A band never goes quiet, so there are no pauses to cut on and lines ran to the full length limit (7 s plus a wait for a pause). `live.py` now checks the last 3 s with the same rule as the music filter. While a band is detected, lines are cut at `band_max_utt` (default 4 s, with at most 1 s of waiting for a quiet spot). Speech without a band is unaffected. Set it to 0 to turn it off. It is also on the operator page, under the line-length settings.
 
-The viewer's language control is an English | Español toggle; the current language is highlighted.
+The viewer's language control shows the current language (English or Español); tapping it opens a small menu to choose the other.
