@@ -27,9 +27,10 @@ send({type:'final',id:3,seq:2,text:'No preview was shown for this one at all tod
 for(var i=0;i<14;i++)send({type:'final',id:10+i,seq:10+i,text:'Line number '+i+' of the long history that fills the screen well past the slot.'});
 send({type:'partial',id:30,text:'still guessing here'});
 setTimeout(function(){
-  var cur=document.querySelector('#log .ln.cur'),bar=document.getElementById('bar');
+  var curs=document.querySelectorAll('#log .ln.cur'),cur=curs[curs.length-1],bar=document.getElementById('bar');
   var c=cur.getBoundingClientRect(),b=bar.getBoundingClientRect();
-  out.push({cur_top:c.top,slot:window.innerHeight*0.68,bar_top:b.top,bar_h:b.height,cur_h:c.height,
+  var ck=cur.parentNode,kids=ck.querySelectorAll('.ln'),k0=kids[0].getBoundingClientRect();
+  out.push({cur_top:c.top,slot:window.innerHeight*0.75,bar_top:b.top,bar_h:b.height,bar_bottom:b.bottom,cur_h:c.height,cur_bottom:c.bottom,chunk_rows:kids.length,chunk_cur:ck.querySelectorAll('.ln.cur').length,chunk_top:k0.top,cur_total:document.querySelectorAll('#log .ln.cur').length,
     bar_opacity:getComputedStyle(bar).opacity,cur_text:cur.textContent,
     guess_top:document.getElementById('partial').getBoundingClientRect().top,
     guess_has_bar:!!document.querySelector('#partial .cur')});
@@ -105,7 +106,8 @@ def main():
     assert len(s[8]["log"]) == 2 and s[8]["log"][1].startswith("No preview"), s[8]
     g = s[9]
     assert abs(g["cur_top"] - g["slot"]) <= 2, g                           # the current row settles at the slot
-    assert abs(g["bar_top"] - g["slot"]) <= 2 and abs(g["bar_h"] - g["cur_h"]) <= 2, g   # the bar is on it
+    assert g["chunk_rows"] >= 2 and g["chunk_cur"] == g["chunk_rows"] and g["cur_total"] == g["chunk_rows"], g   # the whole newest line is white, nothing else
+    assert abs(g["bar_top"] - g["chunk_top"]) <= 2 and abs(g["bar_bottom"] - g["cur_bottom"]) <= 2, g   # the bar spans every row of it
     assert g["bar_opacity"] == "1" and g["cur_text"].startswith("that fills"), g
     assert g["guess_top"] > g["slot"] and not g["guess_has_bar"], g        # guesses sit below, never with a bar
     # Spanish: dots while speaking, English dimmed until the Spanish arrives, then the Spanish
