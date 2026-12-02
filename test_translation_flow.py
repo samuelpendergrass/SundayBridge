@@ -119,6 +119,44 @@ def main():
         "Hello Dr. Smith is here.", "Amen amen amen."]
     assert translate.split_sentences("no end punctuation here") == ["no end punctuation here"]
     assert translate.split_sentences("") == [""]
+    # Marian helpers: protected names, clean-up, and the fallback path
+    rules = translate.parse_glossary("High Desert Church => High Desert Church\nPaul => Pablo")
+    prot, marks = translate.protect("Welcome to high desert church, said Paul.", rules)
+    assert "Zq" in prot and "church" not in prot.lower() and len(marks) == 2, prot
+    assert translate.restore(prot, marks) == "Welcome to High Desert Church, said Pablo."
+    assert translate.tidy("¿ Por qué sigues? ¡ Sí !", "Why?") == "¿Por qué sigues? ¡Sí!"
+    assert translate.tidy("Esa puerta para mí.", "that door for me.") == "esa puerta para mí."
+    assert translate.tidy("Gente. Han sido.", "people. They were.") == "gente. Han sido."
+    assert translate.tidy("Esa puerta.", "That door.") == "Esa puerta."
+    assert translate.tidy("Pablo dijo.", "paul said.", {"Pablo"}) == "Pablo dijo."
+
+    class FakeMarian(translate.MarianTranslator):
+        calls = []
+
+        def load(self):
+            self.mdl = True
+
+        def _run(self, pieces):
+            self.calls.append(pieces)
+            joined = " ".join(pieces)
+            return joined.replace("Welcome", "Bienvenidos").replace("to", "a")
+
+    fm = FakeMarian()
+    out = fm.translate("Welcome to High Desert Church. Paul spoke.",
+                       glossary="High Desert Church => High Desert Church\nPaul => Pablo")
+    assert "High Desert Church" in out and "Pablo" in out and "Zq" not in out, out
+    assert len(fm.calls) == 1 and all("Desert" not in p for p in fm.calls[0]), fm.calls
+
+    class Mangler(FakeMarian):
+        calls = []
+
+        def _run(self, pieces):
+            self.calls.append(pieces)
+            return " ".join(pieces).replace("Zqax", "")  # loses the placeholder
+
+    mg = Mangler()
+    out = mg.translate("Welcome to High Desert Church.", glossary="High Desert Church => HDC")
+    assert len(mg.calls) == 2 and "Desert" in mg.calls[1][0], mg.calls   # retried unprotected
     print("ok")
 
 

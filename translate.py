@@ -21,16 +21,20 @@ sentences. The LLM backend uses it to keep names and terms consistent; Marian
 ignores it.
 
 `glossary` is text with one rule per line:  English term => Spanish term
-The LLM backend is told to use these. Marian cannot be steered, so for it the
-glossary is applied to the output afterwards (whole-word, case-insensitive),
-which only helps for words Marian leaves in English (names, places).
+The LLM backend is told to use these. Marian cannot be steered, so each term is
+swapped for a placeholder before translating and the Spanish term is put back
+afterwards. Terms that Marian leaves in English are also fixed afterwards.
+Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.2.0  Marian: glossary terms are protected from translation (names, church
+         name), stray space after ¿ removed, a sentence that starts lowercase
+         (a continuation) stays lowercase in Spanish.
   1.1.0  Marian: translate one sentence at a time (it silently dropped whole
          sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 import re
 import sys
@@ -105,6 +109,37 @@ def split_sentences(text, min_words=3):
     return out or [text.strip()]
 
 
+def protect(text, rules):
+    """Swap glossary terms for placeholders. Returns (text, {placeholder: spanish})."""
+    marks = {}
+    for i, (a, b) in enumerate(rules):
+        ph = "Zq" + chr(97 + i % 26) + "x" + ("" if i < 26 else str(i // 26))
+        new = re.sub(r"\b" + re.escape(a) + r"\b", ph, text, flags=re.I)
+        if new != text:
+            marks[ph] = b
+            text = new
+    return text, marks
+
+
+def restore(text, marks):
+    for ph, b in marks.items():
+        text = re.sub(re.escape(ph), lambda m, b=b: b, text, flags=re.I)
+    return text
+
+
+def tidy(es, src, keep_first=()):
+    """Small clean-ups of Marian's output."""
+    es = re.sub(r"([¿¡])\s+", r"\1", es)
+    es = re.sub(r"\s+([,.;:!?])", r"\1", es)
+    # Whisper often cuts a sentence mid-thought. If the English starts in lower
+    # case it continues the last line, so the Spanish should not start in capitals.
+    if src[:1].islower():
+        m = re.match(r"^([¿¡\"“«]*)(\w+)", es)
+        if m and m.group(2) not in keep_first and m.group(2)[0].isupper():
+            es = m.group(1) + m.group(2)[0].lower() + es[m.end(1) + 1:]
+    return es
+
+
 def clean_output(text):
     """Strip things a chatty model adds around the translation."""
     t = text.strip()
@@ -162,17 +197,24 @@ class MarianTranslator(Translator):
         if not text:
             return ""
         self.load()
-        # Marian was trained on single sentences and silently drops whole
-        # sentences when given several at once, so translate them one by one
-        # (as one batch, which costs about the same time).
-        pieces = split_sentences(text)
+        rules = parse_glossary(glossary)
+        protected, marks = protect(text, rules)
+        es = self._run(split_sentences(protected))
+        if any(not re.search(re.escape(ph), es, re.I) for ph in marks):
+            # Marian mangled a placeholder: translate again without protection
+            es, marks = self._run(split_sentences(text)), {}
+        es = apply_glossary(restore(es, marks), rules)
+        return tidy(es, text, {b.split()[0] for _, b in rules if b.split()})
+
+    def _run(self, pieces):
+        """Translate sentences one by one (as one batch). Marian was trained on
+        single sentences and silently drops whole sentences when given several."""
         with self.lock, self._torch.inference_mode():
             batch = self.tok(pieces, return_tensors="pt", padding=True,
                              truncation=True, max_length=256).to(self.device)
             out = self.mdl.generate(**batch, num_beams=2, max_length=256)
-            es = " ".join(t.strip() for t in
-                          self.tok.batch_decode(out, skip_special_tokens=True))
-        return apply_glossary(es, parse_glossary(glossary))
+            return " ".join(t.strip() for t in
+                            self.tok.batch_decode(out, skip_special_tokens=True))
 
 
 class MlxLlmTranslator(Translator):
