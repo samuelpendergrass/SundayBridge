@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.12.2 The line being spoken is shown in the log (purple) once two previews agree on the words, grows
+         only, and is confirmed in place by the final text; nothing disappears or jumps.
   1.12.1 Smoother flow: display lines of about 8 words that unroll one at a time, a 9-word preview,
          and the newest text sits lower on the screen.
   1.12.0 Dark theme (near-black, violet and orange) for the viewer and operator pages.
@@ -50,7 +52,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.12.1"
+__version__ = "1.12.2"
 MIN_LIVE = (1, 9, 4)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -576,7 +578,7 @@ class Engine:
         worker, groups = self.trans, self.groups
         pev, grp = None, None
         if publish:
-            pev = {"type": ev["type"], "text": text}
+            pev = {"type": ev["type"], "text": text, "id": ev.get("id")}
         if ev["type"] == "final" and text and worker and groups:
             grp, cont = groups.add(text, ev.get("cont", False))
             if pev is not None and cont:
@@ -852,9 +854,11 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
 #log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
-#log p{position:relative;margin:0 0 .8em;animation:in .4s ease-out;opacity:.62;transition:opacity .5s}
+#log p{position:relative;margin:0 0 .8em;animation:in .4s ease-out;opacity:.62}
 #log p.now{opacity:1}
 #log p.wait{opacity:.5}
+#log p.prov{color:#c4b5fd}
+#log p{transition:opacity .5s,color .5s}
 #log p::before,#partial::before{content:"";position:absolute;left:-15px;top:.25em;bottom:.25em;width:3px;border-radius:3px;opacity:0;transition:opacity .4s}
 #log p::before{background:linear-gradient(180deg,var(--accent),var(--violet));box-shadow:0 0 12px rgba(255,154,31,.45)}
 #log p.now::before{opacity:1}
@@ -894,6 +898,7 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
   var log=$('log'),part=$('partial'),idle=$('idle'),banner=$('banner'),jump=$('jump'),
       music=$('music'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24;
+  var prov=null,lastFinalId=0;   // the line being spoken now: {id,p,prev,shown}
   var lang='en',canTr=false,rows={};
   try{lang=localStorage.getItem('lang')==='es'?'es':'en'}catch(e){}
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -1031,6 +1036,10 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
       p.appendChild(d);
     });
   }
+  // Words that two previews in a row agree on, in order: the only words we dare show early.
+  function wnorm(w){return w.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f']/g,'')}
+  function agreed(a,b){var k=0;while(k<a.length&&k<b.length&&wnorm(a[k])===wnorm(b[k]))k++;return k}
+  function dropProv(){if(prov){if(prov.p.parentNode)prov.p.parentNode.removeChild(prov.p);prov=null}}
   function tailWords(t,n){var w=t.split(/\s+/);return w.length>n?'\u2026 '+w.slice(-n).join(' '):t}
   // the newest line that is showing gets the colored bar (a hidden continuation row does not count)
   function markFocus(){
@@ -1050,7 +1059,7 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
   $('lang').onclick=function(){
     lang=lang==='es'?'en':'es';
     try{localStorage.setItem('lang',lang)}catch(e){}
-    part.textContent='';langBtn();paintAll();
+    part.textContent='';dropProv();langBtn();paintAll();
   };
 
   function refreshIdle(){idle.style.display=(log.children.length||live)?'none':'block'}
@@ -1066,17 +1075,35 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
-      part.textContent=(canTr&&lang==='es')?(ev.text?'…':''):tailWords(ev.text||'',PREVW);
+      if(canTr&&lang==='es'){part.textContent=ev.text?'…':'';return}
+      if(ev.id!=null&&ev.id<=lastFinalId)return;               // a late preview of a line already posted
+      var words=(ev.text||'').split(/\s+/).filter(Boolean);
+      if(!words.length)return;
+      if(!prov||prov.id!==ev.id){dropProv();
+        var pp=document.createElement('p');pp.className='prov';
+        prov={id:ev.id,p:pp,prev:words,shown:0,added:false};
+        return}                                                 // the first preview only seeds the comparison
+      var k=agreed(prov.prev,words);prov.prev=words;
+      if(k>prov.shown){                                         // only grow; a correction waits for the final
+        prov.shown=k;
+        setLines(prov.p,words.slice(0,k).join(' '));
+        if(!prov.added){log.appendChild(prov.p);prov.added=true;refreshIdle()}
+        markFocus();
+      }
     }else if(ev.type==='translation'){
       (ev.keys||[ev.seq]).forEach(function(k,i){
         var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;paint(tr);
       });
     }else if(ev.type==='final'){
       part.textContent='';
+      var adopt=null;
+      if(ev.id!=null){lastFinalId=Math.max(lastFinalId,ev.id);
+        if(prov&&prov.id===ev.id&&prov.added&&ev.text&&ev.seq>lastSeq){adopt=prov.p;prov=null}
+        else if(prov&&prov.id<=ev.id)dropProv()}               // nothing left to say: the preview goes
       if(ev.text&&ev.seq>lastSeq){
         lastSeq=ev.seq;
-        var p=document.createElement('p');log.appendChild(p);
-        var r=row(ev.seq);r.p=p;r.fresh=true;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;paint(r);
+        var p=adopt||document.createElement('p');if(!adopt)log.appendChild(p);else p.classList.remove('prov');
+        var r=row(ev.seq);r.p=p;r.fresh=!adopt;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;paint(r);
         if(r.cont&&!r.done)setTimeout(function(){   // Spanish never came: show the English
           if(!r.done){r.late=true;paint(r)}
         },3500);
@@ -1084,7 +1111,7 @@ main{padding:20px 20px 14vh;max-width:44rem;margin:0 auto}
         refreshIdle();
       }
     }else if(ev.type==='clear'){
-      log.textContent='';part.textContent='';rows={};refreshIdle();
+      log.textContent='';part.textContent='';rows={};prov=null;refreshIdle();
     }
     markFocus();
     if(stick)toBottom(true);
