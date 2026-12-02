@@ -36,7 +36,7 @@ import bench
 import live
 
 KEYS = ["model", "language", "prompt", "threshold_db", "hangover", "preroll",
-        "min_speech", "max_utt", "cut_search", "max_no_speech", "min_logprob",
+        "min_speech", "max_utt", "cut_search", "cut_grace", "max_no_speech", "min_logprob",
         "max_compression", "drop_annotations", "blocklist", "min_words", "silent_text"]
 
 
@@ -63,7 +63,7 @@ def replay(clip, start, duration, cfg, fn):
     args = types.SimpleNamespace(
         threshold_db=cfg["threshold_db"], hangover=cfg["hangover"],
         preroll=cfg["preroll"], min_speech=cfg["min_speech"], max_utt=cfg["max_utt"],
-        cut_search=cfg["cut_search"], partial_every=1e9)  # no live previews here
+        cut_search=cfg["cut_search"], cut_grace=cfg.get("cut_grace", 2.0), partial_every=1e9)  # no live previews here
     gen = live.file_source(clip, start, 1e6)           # as fast as possible
     src = itertools.islice(gen, int(duration * 10))    # 10 chunks per second
     try:
@@ -85,6 +85,7 @@ def main():
     ap.add_argument("--max-utt", type=float)
     ap.add_argument("--hangover", type=float)
     ap.add_argument("--cut-search", type=float)
+    ap.add_argument("--cut-grace", type=float)
     ap.add_argument("--model")
     args = ap.parse_args()
 
@@ -96,12 +97,12 @@ def main():
 
     cfg = {"model": "mlx-community/whisper-large-v3-turbo", "language": "en",
            "prompt": bench.INITIAL_PROMPT, "threshold_db": -45.0, "hangover": 0.7,
-           "preroll": 0.3, "min_speech": 0.2, "max_utt": 15.0, "cut_search": 2.5,
+           "preroll": 0.3, "min_speech": 0.2, "max_utt": 15.0, "cut_search": 2.5, "cut_grace": 2.0,
            "max_no_speech": 0.6, "min_logprob": -1.0, "max_compression": 2.4,
            "drop_annotations": True, "blocklist": "", "min_words": 1,
            "silent_text": True}
     cfg.update(load_settings(args.settings))
-    for k in ("max_utt", "hangover", "cut_search", "model"):
+    for k in ("max_utt", "hangover", "cut_search", "cut_grace", "model"):
         v = getattr(args, k)
         if v is not None:
             cfg[k] = v
@@ -109,7 +110,8 @@ def main():
 
     print(f"Clip: {args.duration:.0f}s from {args.audio} at {args.start:.0f}s")
     print(f"Model {cfg['model']}, forced cut at {cfg['max_utt']}s "
-          f"(looks back {cfg['cut_search']}s), pause {cfg['hangover']}s\n")
+          f"(looks back {cfg['cut_search']}s, waits up to {cfg['cut_grace']}s more "
+          f"for a pause), pause {cfg['hangover']}s\n")
 
     if args.reference:
         with open(args.reference, encoding="utf-8") as f:

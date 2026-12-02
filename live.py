@@ -20,6 +20,10 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.8.0  A forced cut waits for a real pause (two quiet 0.1 s chunks in a row)
+         for up to --cut-grace seconds past the limit, so it does not land inside
+         a word ("Testa|ment"). The single quietest chunk is often a consonant.
+         Only without a pause does it fall back to the quietest chunk.
   1.7.0  Removed the quiet-ending trim of 1.6.0: it clipped soft last words
          ("people", "you"). Instead a short piece of text with no sound under it
          ("Thank you." written over a quiet ending) is dropped; no audio is cut.
@@ -39,7 +43,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 import argparse
 import json
 import re
@@ -434,6 +438,35 @@ def drop_silent_segments(audio, segments, threshold_db, on_drop=None,
     return kept
 
 
+def pause_split(chunks, search, threshold_db, rel_db=15.0):
+    """
+    Index j such that chunks[:j] end one line and chunks[j:] begin the next, at a
+    real pause: two quiet chunks (0.2 s) in a row within the last `search` seconds,
+    the first one ending the line and the second one starting the next, so both
+    keep a little silence. "Quiet" is below the silence threshold or rel_db under
+    the audio's own loud parts. One quiet chunk is not enough: the closure of a
+    consonant inside a word (the "t" in "Testament") looks the same, and cutting
+    there clips the word. Returns None when there is no such pause.
+    """
+    n = len(chunks)
+    total = sum(len(c) for c in chunks) / SR
+    win = min(float(search), 0.4 * total)
+    if n < 6 or win <= 0:
+        return None
+    k, acc = 0, 0.0
+    while k < n and acc < win:
+        k += 1
+        acc += len(chunks[n - k]) / SR
+    lv = [dbfs(c) for c in chunks]
+    limit = max(threshold_db, float(np.percentile(lv, 90)) - rel_db)
+    best, best_v = None, None
+    for i in range(max(n - k, 1), n - 1):
+        v = max(lv[i], lv[i + 1])
+        if v < limit and (best_v is None or v <= best_v):  # ties go to the later pause
+            best, best_v = i, v
+    return None if best is None else best + 1
+
+
 def quietest_split(chunks, search):
     """
     Index j such that chunks[:j] should end one sentence and chunks[j:] begin the
@@ -482,6 +515,34 @@ def run(source, args, tx, on_level=None, detector=None):
             tx.submit_final(uid, audio, cont)
         buf, n_buf, in_speech, silence = [], 0, False, 0.0
 
+    def forced_cut():
+        """
+        The line is at its length limit and the speaker has not paused long enough
+        to end it. Cut at a real pause in the last cut_search seconds. If there is
+        none yet, keep listening for up to cut_grace more seconds; after that cut
+        at the quietest chunk. Returns False while still waiting.
+        """
+        nonlocal buf, n_buf, uid, cont, silence, last_partial
+        search = getattr(args, "cut_search", 2.5)
+        j = pause_split(buf, search, args.threshold_db)
+        if j is None:
+            if n_buf / SR < args.max_utt + getattr(args, "cut_grace", 2.0):
+                return False
+            j = quietest_split(buf, search)
+            if j is None:
+                finish(0.0)
+                return True
+        head, tail = buf[:j], buf[j:]
+        audio = np.concatenate(head)
+        if len(audio) >= 0.5 * SR:
+            tx.submit_final(uid, audio, cont)
+        uid += 1  # the rest carries on the same sentence
+        cont = True
+        buf, n_buf = tail, sum(len(c) for c in tail)
+        silence = 0.0
+        last_partial = time.time()
+        return True
+
     for chunk in source:
         dur = len(chunk) / SR
         level = dbfs(chunk)
@@ -523,21 +584,8 @@ def run(source, args, tx, on_level=None, detector=None):
             silence = 0.0 if loud else silence + dur
             if silence >= args.hangover:
                 finish(silence)
-            elif n_buf / SR >= args.max_utt:
-                # long run-on: force a cut, at the quietest moment near the end
-                j = quietest_split(buf, getattr(args, "cut_search", 2.5))
-                if j is None:
-                    finish(0.0)
-                else:
-                    head, tail = buf[:j], buf[j:]
-                    audio = np.concatenate(head)
-                    if len(audio) >= 0.5 * SR:
-                        tx.submit_final(uid, audio, cont)
-                    uid += 1  # the rest carries on the same sentence
-                    cont = True
-                    buf, n_buf = tail, sum(len(c) for c in tail)
-                    silence = 0.0
-                    last_partial = time.time()
+            elif n_buf / SR >= args.max_utt and forced_cut():
+                pass  # a long run-on was cut (see forced_cut)
             elif time.time() - last_partial >= args.partial_every:
                 tx.submit_partial(uid, np.concatenate(buf))
                 last_partial = time.time()
@@ -596,6 +644,8 @@ def main():
     ap.add_argument("--preroll", type=float, default=0.3)
     ap.add_argument("--min-speech", type=float, default=0.2)
     ap.add_argument("--max-utt", type=float, default=15.0)
+    ap.add_argument("--cut-grace", type=float, default=2.0,
+                    help="a forced cut may wait this many seconds past --max-utt for a real pause")
     ap.add_argument("--cut-search", type=float, default=2.5,
                     help="a forced cut looks this many seconds back for the quietest moment")
     ap.add_argument("--partial-every", type=float, default=1.5)
