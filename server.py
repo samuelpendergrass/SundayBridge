@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.12.0 Dark theme (near-black, violet and orange) for the viewer and operator pages.
+         The old default blue accent is shown as orange; pick any color under Branding.
   1.11.2 Music filter measures against the line's own level (band_gap_db, band_min_level_db). Needs live.py 1.9.4.
   1.11.1 Operator: music filter (band_filter, band_min_logprob).
   1.11.0 Viewer shows long lines as short display lines (about 14 words, split at
@@ -46,7 +48,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.11.2"
+__version__ = "1.12.0"
 MIN_LIVE = (1, 9, 4)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -121,7 +123,7 @@ DEFAULTS = {
     # viewers
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
-    "accent": "#2458c9", "show_title": True, "logo_size": 36, "logo_plate": False,
+    "accent": "#ff9a1f", "show_title": True, "logo_size": 36, "logo_plate": False,
     # set by the logo upload itself (not editable through the settings API)
     "logo_type": "", "logo_ver": 0,
     # private (not editable through the API)
@@ -363,7 +365,7 @@ class Engine:
             "type": "status", "boot": self.pub_hub.boot,
             "live": self.state == "running" and bool(d["publish"]),
             "title": d["title"], "banner": d["banner"],
-            "accent": d["accent"], "show_title": bool(d["show_title"]),
+            "accent": "#ff9a1f" if str(d["accent"]).lower() == "#2458c9" else d["accent"], "show_title": bool(d["show_title"]),
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
             "paused": bool(d["paused"]), "pause_label": d["pause_label"],
@@ -824,35 +826,44 @@ VIEWER_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#2458c9" id="theme">
+<meta name="theme-color" content="#08060d" id="theme">
+<meta name="color-scheme" content="dark">
 <title>Live Captions</title>
 <link rel="icon" href="data:," id="fav">
 <style>
-:root{--bg:#fff;--fg:#17171a;--dim:#6b6b73;--line:#e6e6ea;--chip:#f2f2f5;--ok:#1a9e55;--warn:#d98a00;--fs:24px;--accent:#2458c9;--on-accent:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#101012;--fg:#f0f0f3;--dim:#9b9ba5;--line:#26262b;--chip:#1b1b1f}}
+:root{color-scheme:dark;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
 *{box-sizing:border-box}
 html,body{margin:0}
-body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg);border-top:4px solid var(--accent);border-bottom:1px solid var(--line)}
+body{min-height:100vh;color:var(--fg);font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;
+  background:radial-gradient(90% 55% at 100% 0%,rgba(109,40,217,.34),transparent 62%),radial-gradient(70% 50% at 0% 100%,rgba(124,58,237,.26),transparent 60%),var(--bg);background-attachment:fixed}
+header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:10px 16px;background:rgba(8,6,13,.72);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
+header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:linear-gradient(90deg,var(--violet),var(--accent) 70%,transparent)}
 #logo{display:none;width:auto;max-width:55vw;object-fit:contain;flex:none}
 #logo.plate{box-sizing:content-box;background:#fff;padding:3px 8px;border-radius:8px}
-#title{font-weight:600;font-size:17px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#title{font-weight:700;font-size:17px;letter-spacing:.01em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp{flex:1}
-.dot{width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none}
-.dot.on{background:var(--ok)}
-button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-width:44px;min-height:38px;cursor:pointer}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none;box-shadow:0 0 10px currentColor;color:var(--warn)}
+.dot.on{background:var(--ok);color:var(--ok)}
+button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:6px 14px;min-width:44px;min-height:38px;cursor:pointer;transition:background .15s,border-color .15s}
+button:hover,button:focus-visible{border-color:var(--accent);outline:none}
 main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
-#banner{display:none;margin:0 0 18px;padding:12px 14px;border-radius:12px;background:var(--chip);border-left:4px solid var(--accent);font-size:17px}
+#banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
 #log p,#partial{font-size:var(--fs);line-height:1.5;font-weight:500;letter-spacing:-.005em;text-wrap:pretty}
-#log p{margin:0 0 .75em;animation:in .4s ease-out}
-#log p.wait{opacity:.55}
-#partial{opacity:.55;min-height:1.5em}
+#log p{position:relative;margin:0 0 .8em;animation:in .4s ease-out;opacity:.62;transition:opacity .5s}
+#log p.now{opacity:1}
+#log p.wait{opacity:.5}
+#log p::before,#partial::before{content:"";position:absolute;left:-15px;top:.25em;bottom:.25em;width:3px;border-radius:3px;opacity:0;transition:opacity .4s}
+#log p::before{background:linear-gradient(180deg,var(--accent),var(--violet));box-shadow:0 0 12px rgba(255,154,31,.45)}
+#log p.now::before{opacity:1}
+#partial{position:relative;color:#c4b5fd;opacity:.8;min-height:1.5em}
+#partial::before{background:var(--violet);box-shadow:0 0 10px rgba(124,58,237,.5)}
+#partial:not(:empty)::before{opacity:.9}
 #log p .ln{display:block}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @keyframes in{from{opacity:0;transform:translateY(12px)}}
 @media (prefers-reduced-motion:reduce){#log p{animation:none}}
-#jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;box-shadow:0 2px 12px rgba(0,0,0,.3)}
+#jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(255,154,31,.35),0 2px 12px rgba(0,0,0,.5)}
 </style>
 </head>
 <body>
@@ -957,7 +968,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     if(ev.accent&&/^#[0-9a-f]{6}$/i.test(ev.accent)){
       root.style.setProperty('--accent',ev.accent);
       root.style.setProperty('--on-accent',onColor(ev.accent));
-      $('theme').setAttribute('content',ev.accent);
+      $('theme').setAttribute('content','#08060d');
     }
   }
 
@@ -968,8 +979,10 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     var es=canTr&&lang==='es';
     // a line that continues the one above is folded into it while the Spanish is shown
     r.p.style.display=(es&&(r.hide||(r.cont&&!r.late)))?'none':'';
+    var was=r.p.classList.contains('now');
     if(es&&r.es){setLines(r.p,r.es);r.p.className=''}
     else{setLines(r.p,r.en);r.p.className=es?'wait':''}  // English, dimmed, until the Spanish arrives
+    if(was)r.p.classList.add('now');
   }
   // Short display lines. Only the display is split; the audio and the transcript stay whole.
   var MAXW=14,MINW=4;
@@ -1004,7 +1017,15 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     ls.forEach(function(l){var d=document.createElement('span');d.className='ln';d.textContent=l;p.appendChild(d)});
   }
   function tailWords(t,n){var w=t.split(/\s+/);return w.length>n?'\u2026 '+w.slice(-n).join(' '):t}
-  function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});if(stick)toBottom(false)}
+  // the newest line that is showing gets the colored bar (a hidden continuation row does not count)
+  function markFocus(){
+    var now=null;
+    for(var e=log.lastElementChild;e;e=e.previousElementSibling){if(e.style.display!=='none'){now=e;break}}
+    var old=log.querySelector('p.now');
+    if(old&&old!==now)old.classList.remove('now');
+    if(now&&!now.classList.contains('now'))now.classList.add('now');
+  }
+  function paintAll(){Object.keys(rows).forEach(function(k){paint(rows[k])});markFocus();if(stick)toBottom(false)}
   function langBtn(){
     var b=$('lang');
     b.style.display=canTr?'':'none';
@@ -1050,6 +1071,7 @@ main{padding:20px 20px 28vh;max-width:44rem;margin:0 auto}
     }else if(ev.type==='clear'){
       log.textContent='';part.textContent='';rows={};refreshIdle();
     }
+    markFocus();
     if(stick)toBottom(true);
   }
   function connect(){
@@ -1072,8 +1094,7 @@ OPERATOR_HTML = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Captions Operator</title>
 <style>
-:root{--bg:#f5f5f7;--card:#fff;--fg:#17171a;--dim:#6b6b73;--line:#e1e1e6;--acc:#2458c9;--ok:#1a9e55;--bad:#c62828;--warn:#d98a00}
-@media (prefers-color-scheme:dark){:root{--bg:#0d0d0f;--card:#17171a;--fg:#f0f0f3;--dim:#9b9ba5;--line:#2a2a30;--acc:#7fb0ff}}
+:root{color-scheme:dark;--bg:#08060d;--card:#141019;--fg:#f5f1fc;--dim:#a79fc0;--line:#2a2338;--acc:#ff9a1f;--on-acc:#1a0f00;--ok:#4ade80;--bad:#ff6b6b;--warn:#ffb020}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 .wrap{max-width:70rem;margin:0 auto;padding:14px}
@@ -1088,11 +1109,11 @@ input[type=text],input[type=number],select,textarea{width:100%;font:inherit;colo
 textarea{min-height:84px;resize:vertical}
 input[type=range]{width:100%}
 button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:9px;padding:8px 14px;cursor:pointer}
-button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.primary{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
 button.danger{color:var(--bad);border-color:var(--bad)}
 button:disabled{opacity:.4;cursor:default}
 .pill{padding:4px 12px;border-radius:99px;background:var(--line);font-size:13px;font-weight:600}
-.pill.run{background:var(--ok);color:#fff}.pill.mon{background:var(--warn);color:#fff}
+.pill.run{background:var(--ok);color:var(--on-acc)}.pill.mon{background:var(--warn);color:var(--on-acc)}
 .meter{position:relative;height:26px;border-radius:7px;background:var(--bg);border:1px solid var(--line);overflow:hidden}
 #fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dim);transition:width .08s linear}
 #fill.sp{background:var(--ok)}
@@ -1100,7 +1121,7 @@ button:disabled{opacity:.4;cursor:default}
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .chans{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
 .chans button{min-width:44px;padding:6px 0}
-.chans button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.chans button.on{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
 .note{font-size:12px;color:var(--dim);margin-top:4px}
 #err{color:var(--bad);font-size:13px;margin:6px 0 0;white-space:pre-wrap}
 #msg{color:var(--bad);font-size:13px}
@@ -1117,7 +1138,7 @@ button:disabled{opacity:.4;cursor:default}
 #pfill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--acc);transition:width .08s linear}
 #pmark{position:absolute;top:0;bottom:0;width:2px;background:var(--bad)}
 #bPause{font-weight:600}
-#bPause.on{background:var(--warn);border-color:var(--warn);color:#fff}
+#bPause.on{background:var(--warn);border-color:var(--warn);color:var(--on-acc)}
 #warn{color:var(--warn);font-size:13px;margin:6px 0 0}
 #dropped{height:200px;overflow:auto;font-size:13px}
 #dropped div{padding:3px 0;border-bottom:1px solid var(--line)}
