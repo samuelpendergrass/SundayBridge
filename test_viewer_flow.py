@@ -30,7 +30,7 @@ setTimeout(function(){
   var curs=document.querySelectorAll('#log .ln.cur'),cur=curs[curs.length-1],bar=document.getElementById('bar');
   var c=cur.getBoundingClientRect(),b=bar.getBoundingClientRect();
   var ck=cur.parentNode,kids=ck.querySelectorAll('.ln'),k0=kids[0].getBoundingClientRect();
-  out.push({cur_top:c.top,slot:window.innerHeight*0.80,bar_top:b.top,bar_h:b.height,bar_bottom:b.bottom,cur_h:c.height,cur_bottom:c.bottom,chunk_rows:kids.length,chunk_cur:ck.querySelectorAll('.ln.cur').length,chunk_top:k0.top,cur_total:document.querySelectorAll('#log .ln.cur').length,
+  out.push({cur_top:c.top,slot:window.innerHeight*0.75,bar_top:b.top,bar_h:b.height,bar_bottom:b.bottom,cur_h:c.height,cur_bottom:c.bottom,chunk_rows:kids.length,chunk_cur:ck.querySelectorAll('.ln.cur').length,chunk_top:k0.top,cur_total:document.querySelectorAll('#log .ln.cur').length,
     bar_opacity:getComputedStyle(bar).opacity,cur_text:cur.textContent,
     guess_top:document.getElementById('partial').getBoundingClientRect().top,
     guess_has_bar:!!document.querySelector('#partial .cur')});

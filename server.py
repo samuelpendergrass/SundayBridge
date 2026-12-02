@@ -20,7 +20,7 @@ saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
   1.16.0 The whole newest line (every row of it) is white, and the bar spans all of its rows, growing and shrinking
-         with them. The newest row sits 80% down the screen.
+         with them. The newest row sits 75% down the screen.
   1.15.0 The newest line sits lower (68% down). A row joins the log only once it is complete and then rises in
          as one block (no left-to-right build); until then its words show as the purple guess. Older lines never
          animate, even when their final text arrives late.
@@ -865,7 +865,7 @@ VIEWER_HTML = r"""<!doctype html>
 <title>Live Captions</title>
 <link rel="icon" href="data:," id="fav">
 <style>
-:root{color-scheme:dark;--slot:80vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
+:root{color-scheme:dark;--slot:75vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{min-height:100vh;color:var(--fg);font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;
@@ -941,7 +941,7 @@ body.free #log .ln{opacity:1}          /* scrolled away: everything solid */
 
   // ---- scrolling: a continuous glide toward the newest text -----------------
   var lastSetY=-1,raf=0,lastTs=0;
-  var SLOT=0.80;                       // the newest row sits this far down the screen, always
+  var SLOT=0.75;                       // the newest row sits this far down the screen, always
   function slotPx(){return window.innerHeight*SLOT}
   function curRow(){
     for(var e=log.lastElementChild;e;e=e.previousElementSibling){
