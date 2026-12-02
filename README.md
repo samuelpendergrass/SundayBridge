@@ -171,3 +171,11 @@ Checked on both recordings in 7-second windows: 11/14 worship 116 of 120 flagged
 11/28 music 75 of 86 flagged, sermon 3 of 307. (A fixed -26 dB cutoff caught only 11 of 86 on 11/28.)
 Turn the filter off with the "Over music" switch on the operator page. A run of three or more
 identical segments (Whisper looping) is kept once.
+
+### Live line (server 1.12.2)
+
+The line being spoken now appears in the log, in purple, once two live previews in a row agree on its
+words, so only words the model repeated are shown. It grows but never shrinks or flickers; a
+correction waits for the final text, which replaces it in place and turns it white. If the final text is
+empty (the music filter or another filter removed it) the preview is removed. The preview rate is
+"Live preview refresh" on the operator page: a shorter time shows words sooner and uses more of the Mac.
