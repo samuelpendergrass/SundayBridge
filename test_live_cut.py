@@ -169,6 +169,10 @@ def main():
     assert len(live.drop_silent_segments(audio, [{"text": "Hm.", "start": 3.1, "end": 3.2}], -45.0)) == 1
     assert live.drop_silent_segments(audio[:SR // 4], segs, -45.0) == segs   # too little audio
 
+    # a pause right at the length limit: the cut leaves only silence, which is not transcribed
+    one_line = replay_lines([loud() for _ in range(65)] + [quiet() for _ in range(25)])
+    assert len(one_line) == 1, one_line
+
     # previous line as context for Whisper
     assert live.build_prompt("Hint.", "one two three four five", 1.0, 3) == "Hint. three four five"
     assert live.build_prompt("Hint.", "one two", 1.0, 30) == "Hint. one two"

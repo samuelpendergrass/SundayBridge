@@ -201,3 +201,11 @@ The viewer's language control shows the current language (English or Español); 
 - **Music detection** has its own live meter under the speech threshold. It shows how steady the last 3 s are; when the bar passes the red line, music is detected (shown as a tag). **Auto detection** (on by default) uses the built-in tuned values. Moving **Music sensitivity** (or changing the minimum music level) turns Auto off and uses your value; turning Auto back on restores the built-in values.
 - Settings you rarely change are folded into **Advanced** sections, and every setting has a short description.
 - The slide-up of newly confirmed text on the viewer now moves as one piece instead of word by word.
+
+## Long pauses and guessed words (server 1.20.0, live 1.9.7)
+
+- Phones no longer show the purple guessed words. Turn them back on with *Show guessed words (purple) on phones*
+  (operator page). White words still appear early, once two previews agree on a full row.
+- A forced cut that landed in a long pause left a silent scrap that was sent to Whisper. It is now skipped.
+- A preview could turn words white that the cut then moved to the next line, which wrote them again. The phone
+  page now skips them.

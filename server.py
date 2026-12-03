@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.20.0 The purple guess is hidden unless "Show guessed words" is on (show_guess, off by default). Words that
+         turned white early but belong to the next line (the cut fell before them) are not written twice.
   1.19.1 The bar glides between sizes and positions instead of snapping.
   1.19.0 The bar covers every white row of the line at the anchor (rows turn white one at a time), growing as
          rows are added and starting over with the next line.
@@ -71,7 +73,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.19.1"
+__version__ = "1.20.0"
 MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -145,6 +147,7 @@ DEFAULTS = {
     "translate": "off", "translate_model": "", "translate_glossary": "",
     "translate_group": True,
     # viewers
+    "show_guess": False,
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
     "accent": "#ff9a1f", "show_title": True, "logo_size": 36, "logo_plate": False,
@@ -175,6 +178,7 @@ SPEC = {
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_glossary": ("str",),
     "translate_group": ("bool",),
+    "show_guess": ("bool",),
     "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
@@ -402,7 +406,7 @@ class Engine:
             "accent": "#ff9a1f" if str(d["accent"]).lower() == "#2458c9" else d["accent"], "show_title": bool(d["show_title"]),
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
-            "paused": bool(d["paused"]), "pause_label": d["pause_label"],
+            "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "pause_label": d["pause_label"],
             "translate": d["translate"] != "off" and not self.trans_failed})
 
     def _set_state(self, state, error=""):
@@ -938,6 +942,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
       music=$('music'),bar=$('bar'),spacer=$('spacer'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24,curBatch=0,batchNo=0;
   var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,cw}
+  var showGuess=true,carry=null;          // carry: words already white that belong to the next line
   var lang='en',canTr=false,rows={};
   try{lang=localStorage.getItem('lang')==='es'?'es':'en'}catch(e){}
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -955,7 +960,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     if(p&&p.style.display!=='none')Array.prototype.forEach.call(p.children,function(d){if(d.offsetParent)out.push(d)});
     if(out.length)return out;
     for(var e=log.lastElementChild;e;e=e.previousElementSibling){
-      if(e.style.display!=='none')return Array.prototype.slice.call(e.children);
+      if(e.style.display!=='none'&&e.children.length)return Array.prototype.slice.call(e.children);
     }
     return [];
   }
@@ -1134,11 +1139,27 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   }
   function setGuess(words){
     part.textContent='';
-    if(!words.length)return;
+    if(!showGuess||!words.length)return;
     rowsOf(words,false).forEach(function(r){var d=document.createElement('div');d.className='ln';d.textContent=r.join(' ');part.appendChild(d)});
   }
   // Words that two previews in a row agree on, in order: the only words we call confirmed.
   function agreed(a,b){var k=0;while(k<a.length&&k<b.length&&wnorm(a[k])===wnorm(b[k]))k++;return k}
+  // A preview can run past the point where the line is then cut. Those words are already white at the end of
+  // this line, and the next line starts with them: remember them so they are not written a second time.
+  function overflow(cw,fw){
+    var k=Math.min(3,fw.length);
+    if(k<2)return [];
+    var tail=fw.slice(-k).map(wnorm);
+    for(var j=cw.length-1;j>=k;j--){
+      if(agreed(cw.slice(j-k,j),tail)===k)return cw.slice(j);
+    }
+    return [];
+  }
+  function unshown(id,words){
+    if(!carry||id!==carry.id)return words;
+    var k=agreed(carry.words,words);
+    return (k>=2||k===carry.words.length)?words.slice(k):words;
+  }
   function getProv(id){return provs[id]||(provs[id]={id:id,p:null,prev:null,conf:0,cw:[]})}
   function dropProv(id){var q=provs[id];if(q&&q.p&&q.p.parentNode)q.p.parentNode.removeChild(q.p);delete provs[id]}
   function dropAllProv(){Object.keys(provs).forEach(dropProv)}
@@ -1179,7 +1200,9 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   function refreshIdle(){idle.style.display=(log.children.length||live)?'none':'block'}
   function handle(ev){
     if(ev.type==='status'){
-      if(ev.boot&&ev.boot!==boot){boot=ev.boot;lastSeq=0;rows={}}
+      if(ev.boot&&ev.boot!==boot){boot=ev.boot;lastSeq=0;rows={};carry=null}
+      showGuess=ev.show_guess!==false;
+      if(!showGuess&&!(canTr&&lang==='es'))part.textContent='';
       live=!!ev.live;
       canTr=!!ev.translate;langBtn();paintAll();
       brand(ev);
@@ -1191,7 +1214,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     }else if(ev.type==='partial'){
       if(canTr&&lang==='es'){part.textContent=ev.text?'\u2026':'';return}
       if(ev.id!=null&&ev.id<=lastFinalId)return;               // a late preview of a line already posted
-      var words=(ev.text||'').split(/\s+/).filter(Boolean);
+      var words=unshown(ev.id,(ev.text||'').split(/\s+/).filter(Boolean));
       if(!words.length)return;
       if(ev.id!=null&&ev.id<guessId)return;
       guessId=ev.id||0;
@@ -1225,11 +1248,14 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
         var p=(pv2&&pv2.p)||document.createElement('p');
         if(!(pv2&&pv2.p))log.appendChild(p);
         var r=row(ev.seq);r.p=p;r.animFrom=0;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;
-        if(pv2&&pv2.p&&!(canTr&&lang==='es')){                    // rows already white stay; only the rest is added
-          var rest=restAfter(pv2.cw,(ev.text||'').split(/\s+/).filter(Boolean));
+        var all=(ev.text||'').split(/\s+/).filter(Boolean),fw=unshown(ev.id,all),over=[];
+        if(((pv2&&pv2.p)||fw.length<all.length)&&!(canTr&&lang==='es')){   // rows already white stay; only the rest is added
+          var cw=pv2?pv2.cw:[],rest=restAfter(cw,fw);
           if(rest.length)commitRows(p,rest,true);
           r.key='en|'+ev.text;
+          over=overflow(cw,fw);
         }
+        carry=over.length?{id:ev.id+1,words:over}:null;
         if(pv2)delete provs[ev.id];
         paint(r);
         if(r.cont&&!r.done)setTimeout(function(){   // Spanish never came: show the English
@@ -1239,7 +1265,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
         refreshIdle();
       }else if(pv2)dropProv(ev.id);                            // nothing left to say: the preview goes
     }else if(ev.type==='clear'){
-      log.textContent='';part.textContent='';rows={};provs={};refreshIdle();
+      log.textContent='';part.textContent='';rows={};provs={};carry=null;refreshIdle();
     }
     markFocus();
     if(stick)toSlot(true);
@@ -1424,6 +1450,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <label>Minimum speech to trigger (s)</label>
         <div class="note">Sounds shorter than this (a cough, a door) do not start a line.</div>
         <input type="number" data-k="min_speech" min="0.1" max="1" step="0.05">
+        <label class="sw"><input type="checkbox" data-k="show_guess"> Show guessed words (purple) on phones</label>
+        <div class="note">Off: phones show only white text. On: unconfirmed words also appear in purple below it, and may change.</div>
         <label>Live preview refresh (s)</label>
         <div class="note">How often the grey/purple preview words update while someone is still talking. Lower = more live, more computer work.</div>
         <input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
