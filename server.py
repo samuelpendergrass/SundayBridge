@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.23.1 The weekly schedule has a Save button and says whether it saved; it used to save silently and
+         dropped unfinished rows without a word.
   1.23.0 Weekly schedule (schedule.py): captions start and stop at set times and start again after a
          failure. Needs live.py 1.9.11.
   1.22.3 "Remove words added over silence" is off by default and can only remove words. Needs live.py 1.9.10.
@@ -84,7 +86,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.23.0"
+__version__ = "1.23.1"
 MIN_LIVE = (1, 9, 11)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -1545,7 +1547,11 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label class="sw"><input type="checkbox" data-k="schedule_on"> Start and stop captions at these times</label>
       <div class="note">Uses this computer's clock. Start a few minutes early so the models can load. If captions fail during a scheduled time they are started again. Pressing Stop keeps them off until the next scheduled time. The computer must be on and awake with this program running.</div>
       <div id="schedRows"></div>
-      <button id="bSchedAdd" style="margin-top:10px">Add a time</button>
+      <div class="row" style="justify-content:flex-start;margin-top:10px">
+        <button id="bSchedAdd">Add a time</button>
+        <button id="bSchedSave" class="primary" disabled>Save schedule</button>
+        <span class="note" id="schedMsg" role="status"></span>
+      </div>
       <div class="note" id="schedState" style="margin-top:8px"></div>
     </div>
 
@@ -1751,10 +1757,12 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     if(st.schedule_status)$('schedState').textContent=st.schedule_status;
     fill();renderSchedule();renderState();
   }
-  var DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],schedSeen=null;
+  var DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],schedSeen=null,schedDirty=false;
+  function schedNote(text,bad){var n=$('schedMsg');n.textContent=text;n.style.color=bad?'var(--bad)':''}
+  function schedEdited(){schedDirty=true;$('bSchedSave').disabled=false;schedNote('Not saved yet.')}
   function renderSchedule(){
     var saved=JSON.stringify(S.schedule||[]);
-    if(saved===schedSeen)return;          // leave rows that are still being filled in
+    if(schedDirty||saved===schedSeen)return;      // never overwrite edits that are not saved
     schedSeen=saved;$('schedRows').textContent='';
     (S.schedule||[]).forEach(addScheduleRow);
   }
@@ -1763,35 +1771,37 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     DAYS.forEach(function(name,i){
       var l=document.createElement('label');l.className='sw';
       var c=document.createElement('input');c.type='checkbox';c.value=i;c.checked=entry.days.indexOf(i)>=0;
-      c.onchange=saveSchedule;l.appendChild(c);l.appendChild(document.createTextNode(name));row.appendChild(l);
+      c.onchange=schedEdited;l.appendChild(c);l.appendChild(document.createTextNode(name));row.appendChild(l);
     });
     ['start','stop'].forEach(function(k){
       var l=document.createElement('label');l.className='sw';l.appendChild(document.createTextNode(k));
       var t=document.createElement('input');t.type='time';t.className=k;t.value=entry[k]||'';
-      t.onchange=saveSchedule;l.appendChild(t);row.appendChild(l);
+      t.oninput=schedEdited;t.onchange=schedEdited;l.appendChild(t);row.appendChild(l);
     });
     var b=document.createElement('button');b.textContent='Remove';b.className='danger';
-    b.onclick=function(){row.remove();saveSchedule()};row.appendChild(b);
+    b.onclick=function(){row.remove();schedEdited()};row.appendChild(b);
     $('schedRows').appendChild(row);
   }
   function saveSchedule(){
-    var list=[];
-    Array.prototype.forEach.call($('schedRows').children,function(row){
+    var list=[],problem='';
+    Array.prototype.forEach.call($('schedRows').children,function(row,i){
       var e={days:Array.prototype.map.call(row.querySelectorAll('input[type=checkbox]:checked'),function(c){return +c.value}),
         start:row.querySelector('.start').value,stop:row.querySelector('.stop').value};
-      if(e.days.length&&e.start&&e.stop&&e.start!==e.stop)list.push(e);
+      var why=!e.days.length?'choose a day':(!e.start||!e.stop)?'fill in both times, including AM/PM':
+        e.start===e.stop?'start and stop must differ':'';
+      if(why&&!problem)problem='Not saved. Row '+(i+1)+': '+why+'.';
+      list.push(e);
     });
-    var complete=list.length===$('schedRows').children.length;
-    clearTimeout(timers.schedule);
-    // a time typed digit by digit passes through other times, so wait before saving
-    timers.schedule=setTimeout(function(){
-      if(complete)schedSeen=JSON.stringify(list);
-      api('/api/settings',{schedule:list}).then(function(s){
-        msg('');if(!complete)schedSeen=JSON.stringify(s.settings.schedule);applyState(s);
-      }).catch(function(e){msg('schedule: '+e.message)});
-    },1500);
+    if(problem){schedNote(problem,true);return}
+    $('bSchedSave').disabled=true;schedNote('Saving\u2026');
+    api('/api/settings',{schedule:list}).then(function(s){
+      schedDirty=false;schedSeen=null;applyState(s);
+      schedNote(s.settings.schedule_on?'Saved.':'Saved, but the schedule is off. Tick the box above to use it.');
+    }).catch(function(e){$('bSchedSave').disabled=false;schedNote('Not saved: '+e.message,true)});
   }
-  $('bSchedAdd').onclick=function(){addScheduleRow({days:[6],start:'',stop:''})};
+  $('bSchedSave').onclick=saveSchedule;
+  $('bSchedAdd').onclick=function(){addScheduleRow({days:[6],start:'',stop:''});schedEdited()};
+  window.addEventListener('beforeunload',function(e){if(schedDirty){e.preventDefault();e.returnValue=''}});
   function renderProfiles(names,active){
     var sel=$('profSel'),keep=sel.value;
     sel.innerHTML='';
@@ -1838,6 +1848,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       var v=val(el);
       if(typeof v==='number'&&isNaN(v))return;
       if(OUT[k])$(OUT[k]).textContent=v;
+      if(k==='schedule_on'&&!schedDirty)schedNote('');
       if(k==='threshold_db')moveMark(v);
       if(k==='vad_threshold')moveVMark(v);
       save(k,v,(el.tagName==='SELECT'||el.type==='checkbox')?0:400);

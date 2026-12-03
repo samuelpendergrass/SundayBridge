@@ -136,8 +136,8 @@ plumbing and the quiet-moment cut without any model.
 
 ## Weekly schedule (server 1.23.0)
 
-On the operator page, add days with start and stop times and tick *Start and stop captions at these
-times*. Times use the Mac's clock; start a few minutes early so the models can load. If captions stop
+On the operator page, add days with start and stop times, press *Save schedule*, and tick *Start and
+stop captions at these times*. Times use the Mac's clock; start a few minutes early so the models can load. If captions stop
 with an error during a scheduled time (including a live input that goes quiet for 10 s, meaning no
 data at all, not a quiet room), they are started again about 30 s later. Pressing Stop keeps them off
 until the next scheduled time.
