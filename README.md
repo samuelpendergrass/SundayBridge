@@ -134,6 +134,30 @@ Whisper repeat a line, which a number won't show.
 `python test_translation_flow.py` and `python test_live_cut.py` check the
 plumbing and the quiet-moment cut without any model.
 
+## Weekly schedule (server 1.23.0)
+
+On the operator page, add days with start and stop times and tick *Start and stop captions at these
+times*. Times use the Mac's clock; start a few minutes early so the models can load. If captions stop
+with an error during a scheduled time (including a live input that goes quiet for 10 s, meaning no
+data at all, not a quiet room), they are started again about 30 s later. Pressing Stop keeps them off
+until the next scheduled time.
+
+The schedule only works while the Mac is on and `server.py` is running. To keep it running:
+
+```bash
+python autostart_mac.py install    # inside the .venv; starts at login, restarts if it quits
+```
+
+Also set the Mac to log in automatically (not available with FileVault on) and to start up after a
+power failure (System Settings, Energy). Before relying on it:
+
+- Restart the Mac and check the operator page loads without opening Terminal.
+- Run one scheduled start and confirm the input level meter moves. macOS may refuse microphone
+  access to a program started this way, which looks like silence rather than an error.
+- Unplug or quit the audio source during a scheduled time and check captions come back.
+
+`python test_schedule.py` checks the schedule without a model.
+
 ## Next phases
 
 2. Live capture from Dante Virtual Soundcard + VAD + rolling transcription
