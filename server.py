@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.27.0 Up to five people per service time, picked from those scheduled in Planning Center, are added
+         to the transcription hint so their names are spelled right more often (needs live.py 1.9.12).
   1.26.0 Planning Center: sign in, link service types or folders (and one-off plans), and their service
          times are scheduled (pco.py, planning.py).
   1.25.0 Several campuses can share one relay server: each has its own link and token
@@ -92,8 +94,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.26.0"
-MIN_LIVE = (1, 9, 11)  # oldest live.py this server can work with
+__version__ = "1.27.0"
+MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -175,6 +177,8 @@ DEFAULTS = {
     # Planning Center (see planning.py); the sign-in itself is kept in the Keychain, not here
     "pco_client_id": "", "pco_before": 15.0, "pco_after": 15.0,
     "pco_links": [], "pco_plans": [], "pco_skip": [],  # edited only through /api/pco
+    "pco_slots": {}, "pco_added": {}, "pco_removed": {},  # whose names go in the prompt, per service
+    "prompt_names": "",  # worked out by planning.py; never saved
     # viewers
     "show_guess": False,
     "publish": True, "title": "Live Captions", "banner": "",
@@ -232,7 +236,7 @@ RECOMMENDED = {k: DEFAULTS[k] for k in PROFILE_KEYS}
 RECOMMENDED.update(band_filter=False)
 
 # Settings that are never written to settings.json.
-EPHEMERAL = {"paused"}
+EPHEMERAL = {"paused", "prompt_names"}
 
 # Changing these while running needs a restart of the audio/model.
 RESTART_KEYS = {"source", "device", "channels", "file", "file_start",
@@ -1642,6 +1646,11 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <button id="pcoOne">Add a one-off plan</button>
       </div>
       <div id="pcoPick"></div>
+      <label>Names for captions <span class="note" id="pcoNameCount"></span></label>
+      <div class="note" id="pcoNamePlan"></div>
+      <div id="pcoNames" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px"></div>
+      <div class="note" id="pcoNameErr" role="status"></div>
+      <div id="pcoPeople"></div>
       <label>Upcoming times from Planning Center</label>
       <div id="pcoEvents"></div>
     </div>
@@ -2030,6 +2039,100 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       if(e.skipped)s.style.opacity=.5;
     });
     if(!p.events.length)line(ev,'No upcoming service times.');
+    showNames(p.names);
+  }
+  // ---- names for the transcription prompt: pills, and the people scheduled -------
+  var NAMES=null,peopleOpen=false,asking=null;
+  function face(p){
+    var box=document.createElement('span');
+    box.style.cssText='flex:none;width:28px;height:28px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#5b2a9e;color:#fff;font-size:11px;font-weight:700';
+    var initials=p.name.split(' ').map(function(w){return w.charAt(0)}).slice(0,2).join('').toUpperCase();
+    if(p.photo){var img=document.createElement('img');img.alt='';img.referrerPolicy='no-referrer';img.src=p.photo;
+      img.style.cssText='width:100%;height:100%;object-fit:cover';img.onerror=function(){box.textContent=initials};box.appendChild(img)}
+    else box.textContent=initials;
+    return box;
+  }
+  function who(p,detail){
+    var s=document.createElement('span'),a=document.createElement('span'),b=document.createElement('span');
+    a.textContent=p.name;b.textContent=detail||p.position;b.className='note';a.style.display=b.style.display='block';
+    s.style.lineHeight='1.2';s.appendChild(a);s.appendChild(b);return s;
+  }
+  function timesOf(n,id){var c=n.chosen.filter(function(p){return p.id===id})[0];return c?c.times:[]}
+  function labels(n,keys){return n.times.filter(function(t){return keys.indexOf(t.key)>=0}).map(function(t){return t.label})}
+  function button(text,onclick){var b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=onclick;return b}
+  function showNames(n){
+    // a refresh must not reset the checkboxes someone is ticking
+    if(asking&&n&&NAMES&&n.plan===NAMES.plan&&$('pcoWhich'))return;
+    asking=null;NAMES=n;
+    var pills=$('pcoNames');pills.textContent='';
+    $('pcoNameErr').textContent=n&&n.error||'';
+    $('pcoNameCount').textContent=n?n.times.map(function(t){return (n.times.length>1?t.label+': ':'')+t.count+' of '+n.max+(n.times.length>1&&t.current?' (now or next)':'')}).join(' · '):'';
+    $('pcoNamePlan').textContent=n?'For '+n.title+'. Added to the transcription hint so they are spelled right more often.':'No upcoming plan.';
+    if(!n){$('pcoPeople').textContent='';peopleOpen=false;return}
+    n.chosen.forEach(function(p){
+      var pill=document.createElement('span');pill.className='pcoPill';
+      pill.style.cssText='display:flex;align-items:center;gap:8px;padding:4px 6px 4px 4px;border-radius:999px;border:1px solid #8884';
+      var detail=p.position;
+      if(n.times.length>1)detail+=' · '+(p.times.length===n.times.length?'all services':labels(n,p.times).join(', '));
+      pill.appendChild(face(p));pill.appendChild(who(p,detail));
+      if(n.times.length>1){var c=button('Services',function(){asking={row:p,at:'pill'};showPeople()});c.setAttribute('aria-label','Choose services for '+p.name);pill.appendChild(c)}
+      var x=button('×',function(){pcoDo({action:'name_remove',plan:n.plan,id:p.id})});x.setAttribute('aria-label','Remove '+p.name);
+      pill.appendChild(x);pills.appendChild(pill);
+    });
+    var add=button(peopleOpen?'Done':'Add person',function(){peopleOpen=!peopleOpen;showNames(NAMES)});
+    add.id='pcoAddPerson';
+    if(peopleOpen||n.times.some(function(t){return t.count<n.max}))pills.appendChild(add);
+    showPeople();
+  }
+  function saveName(n,row,times){
+    asking=null;
+    pcoDo({action:'name_set',plan:n.plan,id:row.id,team:row.team,position:row.position,times:times});
+  }
+  // "which services?" with every service ticked for a new person
+  function which(n,row){
+    var form=document.createElement('div');form.id='pcoWhich';
+    form.style.cssText='margin:6px 0;padding:10px;border:1px solid #8884;border-radius:8px';
+    var q=document.createElement('div');q.textContent='Which services is '+row.name+' on?';q.style.fontWeight='700';form.appendChild(q);
+    var now=timesOf(n,row.id),boxes=[];
+    n.times.forEach(function(t){
+      var l=document.createElement('label'),c=document.createElement('input');l.className='sw';c.type='checkbox';
+      c.value=t.key;c.checked=now.length?now.indexOf(t.key)>=0:t.count<n.max;
+      c.disabled=!c.checked&&t.count>=n.max&&now.indexOf(t.key)<0;
+      l.appendChild(c);l.appendChild(document.createTextNode(' '+t.label+(c.disabled?' (full)':'')));form.appendChild(l);boxes.push(c);
+    });
+    var bar=document.createElement('div');bar.className='row';bar.style.justifyContent='flex-start';
+    var ok=button('Save',function(){saveName(n,row,boxes.filter(function(c){return c.checked}).map(function(c){return c.value}))});ok.className='primary';ok.id='pcoWhichSave';
+    bar.appendChild(ok);bar.appendChild(button('Cancel',function(){asking=null;showPeople()}));form.appendChild(bar);
+    return form;
+  }
+  function showPeople(){
+    var box=$('pcoPeople');box.textContent='';
+    var n=NAMES;if(!n)return;
+    if(asking&&asking.at==='pill')box.appendChild(which(n,asking.row));
+    if(!peopleOpen)return;
+    var teams={},order=[];
+    n.scheduled.forEach(function(p){var t=p.team_name||'Other';if(!teams[t]){teams[t]=[];order.push(t)}teams[t].push(p)});
+    if(!order.length)line(box,'Nobody is scheduled on this plan yet.');
+    order.forEach(function(t){
+      line(box,t).style.fontWeight='700';
+      teams[t].forEach(function(p){
+        var row=document.createElement('div');row.className='row';row.style.cssText='margin-top:4px;justify-content:flex-start;gap:8px';
+        row.appendChild(face(p));var w=who(p);w.style.flex='1';row.appendChild(w);
+        var on=timesOf(n,p.id).length,all=on===n.times.length;
+        var b=button(all?'Added':(on?'Add to more':'Add'),function(){
+          if(n.times.length>1){asking={row:p,at:'list'};showPeople()}else saveName(n,p,[n.times[0].key]);
+        });
+        b.disabled=all||n.times.every(function(t){return t.count>=n.max});
+        row.appendChild(b);box.appendChild(row);
+        if(asking&&asking.at==='list'&&asking.row===p)box.appendChild(which(n,p));
+      });
+    });
+    if(n.positions.length){
+      line(box,'Positions filled in automatically').style.fontWeight='700';
+      n.positions.forEach(function(x){
+        line(box,(x.team_name?x.team_name+': ':'')+x.position,'Forget',function(){pcoDo({action:'name_forget',type:n.type,team:x.team,position:x.position})});
+      });
+    }
   }
   function pcoLoad(){api('/api/pco').then(showPco).catch(function(){})}
   function pcoDo(body){

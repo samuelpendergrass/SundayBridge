@@ -45,6 +45,13 @@ def plan(i, days):
     return {"id": i, "attributes": {"dates": f"in {days} days", "sort_date": iso(days, 17), "title": ""}}
 
 
+def member(i, name, position, team="900", status="C"):
+    return {"id": "pp" + i + position, "attributes": {"name": name, "team_position_name": position, "status": status,
+                                                    "photo_thumbnail": "https://example.test/p.jpg"},
+            "relationships": {"person": {"data": {"type": "Person", "id": i}},
+                              "team": {"data": {"type": "Team", "id": team}}}}
+
+
 def when(i, kind, days, a, b):
     return {"id": i, "attributes": {"time_type": kind, "starts_at": iso(days, a), "ends_at": iso(days, b)}}
 
@@ -61,6 +68,10 @@ class Fake:
             "/service_types": [folder("10", "Sunday", "1"), folder("11", "Youth", "2"),
                                folder("12", "Elsewhere")],
             "/service_types/10/plans": [plan("100", 3), plan("101", 90)],
+            "/service_types/10/teams": [{"id": "900", "attributes": {"name": "Platform"}}],
+            "/service_types/11/teams": [],
+            "/service_types/10/plans/100/team_members": [],
+            "/service_types/11/plans/110/team_members": [],
             "/service_types/11/plans": [plan("110", 6)],
             "/service_types/12/plans": [plan("120", 1)],
             "/service_types/10/plans/100/plan_times": [when("t1", "rehearsal", 3, 15, 16),
@@ -182,4 +193,105 @@ while todo:
         if (here / f"{name}.py").exists() and f"{name}.py" not in need:
             todo.append(f"{name}.py")
 assert need <= set(deploy_relay.FILES), need - set(deploy_relay.FILES)
+
+# ---- names for the transcription prompt --------------------------------------
+team = [member("1", "Alice Ames", "Vocals"), member("2", "Bob Brandt", "Vocals"),
+        member("3", "Cara Cole", "Teaching"), member("4", "Dan Dorsey", "Host"),
+        member("5", "Eve Eng", "Prayer"), member("6", "Finn Fox", "Keys"),
+        member("7", "Gail Gray", "Drums", status="D")]
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    app = server.build(tmp / "settings.json", logpath=tmp / "t.jsonl", logo_path=tmp / "logo")
+    fake, store, s = Fake(), Store(), app.s
+    store.tok = {"access_token": "a1", "refresh_token": "r1", "expires_at": 9e12}
+    two = lambda plan_id, days: [when(plan_id + "a", "service", days, 17, 18),
+                                 when(plan_id + "b", "service", days, 19, 20)]
+    fake.data.update({"/service_types/10/plans": [plan("100", 7), plan("102", 14)],
+                      "/service_types/10/plans/100/plan_times": two("p1", 7),
+                      "/service_types/10/plans/102/plan_times": two("p2", 14),
+                      "/service_types/10/plans/100/team_members": team,
+                      "/service_types/10/plans/102/team_members": team})
+    p = app.planning
+    p.session, p.now = pco.Session(store, fake), lambda: NOW
+    s.update({"pco_client_id": "c"})
+    p.action({"action": "link", "id": "st:10", "name": "Sunday"})
+    first, second = planning.time_key(p.events[0]), planning.time_key(p.events[1])
+    n = p.status()["names"]
+    assert n["plan"] == "100" and [t["key"] for t in n["times"]] == [first, second] and n["chosen"] == []
+    assert "Gail Gray" not in [r["name"] for r in n["scheduled"]]  # declined
+    assert n["scheduled"][0]["team_name"] == "Platform" and s.d["prompt_names"] == ""
+
+    def put(i, position, times, plan_id="100"):
+        p.action({"action": "name_set", "plan": plan_id, "id": i, "team": "900",
+                  "position": position, "times": times})
+
+    def names(when_key, plan_id="100"):
+        e = p._services(plan_id)[when_key]
+        return [x["name"] for x in p._chosen(e, when_key)]
+
+    put("3", "Teaching", [first, second])
+    put("1", "Vocals", [first])   # a different singer at each service
+    put("2", "Vocals", [second])
+    assert names(first) == ["Cara Cole", "Alice Ames"] and names(second) == ["Cara Cole", "Bob Brandt"]
+    assert s.d["prompt_names"] == "Names: Cara Cole, Alice Ames."
+    assert "Alice" not in (tmp / "settings.json").read_text()  # only ids are saved there
+
+    # the next week fills itself, each singer at their own service
+    assert names(first, "102") == ["Cara Cole", "Alice Ames"], names(first, "102")
+    assert names(second, "102") == ["Cara Cole", "Bob Brandt"], names(second, "102")
+
+    # unticking a service takes them off that one only, and nobody takes the place
+    put("3", "Teaching", [second])
+    assert names(first) == ["Alice Ames"] and names(second) == ["Cara Cole", "Bob Brandt"]
+    assert names(first, "102") == ["Cara Cole", "Alice Ames"]  # this plan only
+    put("3", "Teaching", [first, second])
+    assert sorted(names(first)) == ["Alice Ames", "Cara Cole"]
+
+    # a substitute takes a remembered position
+    fake.data["/service_types/10/plans/102/team_members"] = [member("8", "Hal Hart", "Teaching")] + team[:2]
+    assert p.sync() and names(first, "102") == ["Hal Hart", "Alice Ames"], names(first, "102")
+
+    # five at most per service, and a refusal changes nothing
+    for i, position in (("4", "Host"), ("5", "Prayer"), ("6", "Keys")):
+        put(i, position, [first])
+    assert len(names(first)) == 5
+    before = names(second)
+    try:
+        put("2", "Vocals", [first, second])
+        raise AssertionError("sixth name")
+    except ValueError as e:
+        assert "5 names" in str(e)
+    assert names(second) == before and len(names(first)) == 5
+    p.action({"action": "name_remove", "plan": "100", "id": "5"})
+    assert len(names(first)) == 4
+    p.action({"action": "name_forget", "type": "10", "team": "900", "position": "Keys"})
+    assert "Finn Fox" not in names(first, "102")
+
+    # the prompt follows the service that is on
+    start = planning.parse_time(p.events[0]["start"])
+    p.now = lambda: start
+    p.apply_names()
+    assert "Alice Ames" in s.d["prompt_names"] and "Bob" not in s.d["prompt_names"]
+    p.now = lambda: start + timedelta(hours=1, minutes=30)  # first is over, second not yet begun
+    p.apply_names()
+    assert "Bob Brandt" in s.d["prompt_names"] and "Alice" not in s.d["prompt_names"]
+
+    # team lists failing keeps the saved ones and the times; a restart keeps the names
+    p.now = lambda: NOW
+    saved = fake.data.pop("/service_types/10/plans/100/team_members")
+    real = p.session.opener
+
+    def forbidding(req):
+        if "team_members" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 403, "no", {}, io.BytesIO(b"{}"))
+        return real(req)
+
+    p.session.opener = forbidding
+    assert p.sync() and "403" in p.names_error and len(names(first)) == 4 and len(p.events) == 4
+    s.d["prompt_names"] = ""
+    again = planning.Planning(s, tmp / "pco_times.json", p.session, p.now)
+    assert "Alice Ames" in s.d["prompt_names"]
+    p.action({"action": "disconnect"})
+    assert s.d["prompt_names"] == ""
+
 print("planning ok")
