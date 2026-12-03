@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.22.3 "Remove words added over silence" is off by default and can only remove words. Needs live.py 1.9.10.
   1.22.2 "Recommended" shortens lines over music again (band_max_utt 4); only its music filter stays off.
          Needs live.py 1.9.9.
   1.22.1 Phone page: smoother movement. The page is placed once per new line and the text then slides there,
@@ -81,8 +82,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.22.2"
-MIN_LIVE = (1, 9, 9)  # oldest live.py this server can work with
+__version__ = "1.22.3"
+MIN_LIVE = (1, 9, 10)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -138,7 +139,7 @@ DEFAULTS = {
     "min_speech": 0.2, "max_utt": 7.0, "partial_every": 1.5, "cut_search": 2.5, "cut_grace": 2.0,
     "band_max_utt": 4.0,
     "silent_text": True,
-    "added_words": True,
+    "added_words": False,
     # over a steady band, keep only text Whisper is fairly sure of (guessed lyrics are dropped)
     "band_filter": True, "band_auto": True, "band_gap_db": 6.0, "band_min_level_db": -32.0, "band_min_logprob": -0.30,
     # voice detection: "energy" = loudness only, "neural" = loudness + Silero voice check
@@ -1616,7 +1617,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label class="sw"><input type="checkbox" data-k="silent_text"> Drop short text that has no sound under it</label>
       <div class="note">Whisper sometimes invents &ldquo;Thank you.&rdquo; over a quiet ending. This removes short text when there is almost no sound in the audio behind it.</div>
       <label class="sw"><input type="checkbox" data-k="added_words"> Remove words added over silence</label>
-      <div class="note">Whisper can finish a sentence for the speaker during a pause. This removes ending words it is very unsure of that have no sound under them. Adds a little processing time.</div>
+      <div class="note">Whisper can finish a sentence for the speaker during a pause. A second check removes ending words it is very unsure of that have no sound under them. It never adds words. Transcribes most lines twice, so captions take longer.</div>
       <label class="sw"><input type="checkbox" data-k="band_filter"> Over music, keep only text the model is sure of</label>
       <div class="note">While music is detected, drops guessed lyrics and other low-confidence text. Speech over a band that the model is confident about still passes.</div>
       <label class="sw"><input type="checkbox" data-k="drop_annotations"> Hide sound descriptions like [Music] and &#9834;</label>

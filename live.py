@@ -20,6 +20,9 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.10 The added-words check can now only remove. Captions come from the same transcription as with
+         the check off; word timings come from a second pass whose text is never shown (with them on,
+         Whisper wrote nonsense over silence that 1.9.9 did not fully catch). Off by default.
   1.9.9  With word timestamps on (1.9.8) Whisper decodes the audio after the last word again, and wrote
          text over that silence. Those later segments are dropped when there is no sound there.
   1.9.8  Words Whisper adds at the end of a line over silence ("to change the lives of Jesus") are
@@ -57,7 +60,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.9"
+__version__ = "1.9.10"
 import argparse
 import json
 import re
@@ -443,8 +446,6 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
         def collect(text, reason):
             drops.append((text, reason))
 
-        check = bool(cfg.get("added_words", True))
-
         def whisper(p, **kw):
             return mlx_whisper.transcribe(
                 audio.astype(np.float32),
@@ -456,12 +457,12 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
                 **kw,
             )
 
-        segs = whisper(prompt, word_timestamps=check).get("segments", [])
-        if check:
-            segs = drop_silent_redecodes(audio, segs, float(cfg.get("threshold_db", -45.0)), collect)
-            plain = (lambda: whisper(None).get("text", "")) if prompt else None
-            segs = trim_added_words(audio, segs, float(cfg.get("threshold_db", -45.0)),
-                                    plain, collect)
+        segs = whisper(prompt).get("segments", [])
+        if cfg.get("added_words", False):
+            segs = remove_added_words(
+                audio, segs, float(cfg.get("threshold_db", -45.0)),
+                lambda: whisper(prompt, word_timestamps=True).get("segments", []),
+                (lambda: whisper(None).get("text", "")) if prompt else None, collect)
         if cfg.get("silent_text", True):
             segs = drop_silent_segments(audio, segs, float(cfg.get("threshold_db", -45.0)),
                                         collect)
@@ -619,32 +620,48 @@ def trim_added_words(audio, segments, threshold_db, plain_fn=None, on_drop=None)
     return out
 
 
-def drop_silent_redecodes(audio, segments, threshold_db, on_drop=None, min_sound=0.3):
+def remove_added_words(audio, segments, threshold_db, timed_fn, plain_fn=None, on_drop=None):
     """
-    With word timestamps on, Whisper moves on from the last word's end, not from the
-    end of the clip, and decodes whatever is left. Over a trailing silence it invents
-    text there ("and the rest of the day."). A segment from such a later pass (its
-    "seek", in 10 ms frames, is past the first one) is dropped when the audio from
-    that point on has less than min_sound seconds above the speech threshold.
+    Take words added over silence off the END of a normal transcription. Only removes.
+
+    timed_fn() -> segments of the same audio with word timestamps. With those on,
+    Whisper decodes leftover audio again and invents text, so this result is only
+    used to judge: its first pass is checked by trim_added_words, and what that
+    flags is removed from `segments` if they end with the same words.
+    The second pass is skipped when the clip has no quiet moment near its end.
     """
-    if not segments:
-        return segments
-    first = segments[0].get("seek", 0)
     n = SR // 10
-    kept = []
-    for s in segments:
-        seek = s.get("seek", first)
-        if seek > first:
-            rest = audio[int(seek * SR / 100):]
-            sound = sum(0.1 for i in range(0, len(rest) - n + 1, n)
-                        if dbfs(rest[i:i + n]) > threshold_db)
-            if sound < min_sound - 1e-9:
-                text = (s.get("text") or "").strip()
-                if on_drop and text:
-                    on_drop(text, "written after the speech ended")
-                continue
-        kept.append(s)
-    return kept
+    tail = audio[-5 * n:]
+    if not segments or all(dbfs(tail[i:i + n]) >= threshold_db
+                           for i in range(0, len(tail) - n + 1, n)):
+        return segments
+    timed = timed_fn()
+    if not timed:
+        return segments
+    first = timed[0].get("seek", 0)
+    flagged = []
+    trim_added_words(audio, [s for s in timed if s.get("seek", first) == first], threshold_db,
+                     plain_fn, lambda text, reason: flagged.append(text))
+    gone = normalize(" ".join(flagged)).split()
+    if not gone:
+        return segments
+    out, popped, removed = [dict(s) for s in segments], [], []
+    while out and len(popped) < len(gone):
+        tokens = (out[-1].get("text") or "").split()
+        if not tokens:
+            out.pop()
+            continue
+        token = tokens.pop()
+        removed.insert(0, token)
+        popped[:0] = normalize(token).split()
+        out[-1]["text"] = " ".join(tokens)
+        if not tokens:
+            out.pop()
+    if popped != gone:
+        return segments  # the normal transcription does not end with those words
+    if on_drop:
+        on_drop(" ".join(removed), "added over silence")
+    return out
 
 
 def drop_unsure_over_band(audio, segments, gap_db, min_level_db, min_logprob, on_drop=None):
