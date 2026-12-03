@@ -224,7 +224,7 @@ The same server with a menu bar icon and its own window. In the project folder, 
 - "Start at login" is in the menu bar and takes effect at the next login.
 - Operator controls work on this Mac only. To use the operator page from another computer, run
   `server.py` instead.
-- The window has Dashboard, Schedule and Settings. "All settings" opens the older operator page.
+- The window has Dashboard, Schedule and Settings. "Advanced settings" opens the older operator page.
 - The viewer page phones see is unchanged and is still called Live Captions.
 
 `deploy_relay.py` now asks you to type the campus name before it reuses a campus that exists for

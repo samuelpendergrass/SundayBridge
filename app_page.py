@@ -140,7 +140,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       <div class="item"><span class="k">Names in captions</span><span class="v">Up to 5 scheduled people per service; pick them on Schedule</span></div>
     </div>
     <div class="box"><h2>Everything else</h2>
-      <div class="item"><span class="k">All settings</span><span class="v">Captions, translation, phone page, filters, models, log</span><a class="btn" href="/#app">Open</a></div>
+      <div class="item"><span class="k">Advanced settings</span><span class="v">Sound, schedule times, Planning Center, translation, phone page, filters and models</span><a class="btn" href="/#app">Open</a></div>
       <div class="item"><span class="k">Version</span><span class="v" id="versions"></span></div>
     </div>
   </section>
@@ -409,7 +409,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     $('campus').textContent=S.settings.campus_name||'';
     ['church','campus'].forEach(function(k){var i=$(k+'Name');if(document.activeElement!==i)i.value=S.settings[k+'_name']||''});
     var bad=[];
-    if(!S.settings.publish)bad.push('Captions are not being sent to phones. Turn on Publish to viewers under Settings, All settings.');
+    if(!S.settings.publish)bad.push('Captions are not being sent to phones. Turn on Publish to viewers under Settings, Advanced settings.');
     if(S.public_url&&relay.indexOf('not connected')===0)bad.push('The public link is offline.');
     if(P&&P.error)bad.push('Planning Center: '+P.error);
     else if(P&&!P.signed_in&&P.links.length)bad.push('Planning Center is signed out.');
