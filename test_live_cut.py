@@ -173,6 +173,37 @@ def main():
     one_line = replay_lines([loud() for _ in range(65)] + [quiet() for _ in range(25)])
     assert len(one_line) == 1, one_line
 
+    # words added over silence: the real case from a recording ("...the lives" + pause -> "of Jesus")
+    def word(t, a, b, p):
+        return {"word": " " + t, "start": a, "end": b, "probability": p}
+
+    audio = np.concatenate([loud() for _ in range(29)] + [quiet() for _ in range(5)])
+    heard = [word("to", 0, .14, .68), word("change", .14, .92, 1), word("the", .92, 1.76, 1),
+             word("lives", 1.76, 2.58, 1), word("of", 2.58, 2.88, .54), word("Jesus.", 2.9, 3.18, .05)]
+    seg = [{"text": "to change the lives of Jesus.", "start": 0, "end": 3.18, "words": heard}]
+    gone = []
+    out = live.trim_added_words(audio, seg, -45.0, lambda: " To change the lives.", lambda t, r: gone.append(t))
+    assert [o["text"] for o in out] == ["to change the lives"] and gone == ["of Jesus."], (out, gone)
+    # a second pass that differs elsewhere only costs the word over silence
+    out = live.trim_added_words(audio, seg, -45.0, lambda: "something else entirely")
+    assert out[0]["text"] == "to change the lives of", out
+    # an unsure word WITH sound under it is real: kept, and no second pass is made
+    def never():
+        raise AssertionError("second pass not needed")
+
+    real = [{"text": "around us.", "words": [word("around", 0, .6, .08), word("us.", .6, 1.1, 1)]}]
+    assert live.trim_added_words(audio, real, -45.0, never) == real
+    low_end = [{"text": "us.", "words": [word("us.", 1.0, 1.6, .08)]}]
+    assert live.trim_added_words(audio, low_end, -45.0, never) == low_end
+    # a sure word is kept even over silence; segments without word times are left alone
+    sure = [{"text": "Amen.", "words": [word("Amen.", 3.0, 3.3, .9)]}]
+    assert live.trim_added_words(audio, sure, -45.0, never) == sure
+    assert live.trim_added_words(audio, [{"text": "Hi."}], -45.0, never) == [{"text": "Hi."}]
+    # a segment made only of added words disappears
+    two = seg[:1] + [{"text": "Amen.", "words": [word("Amen.", 3.0, 3.3, .1)]}]
+    two = [{"text": "to change", "words": heard[:2]}, two[1]]
+    assert [o["text"] for o in live.trim_added_words(audio, two, -45.0)] == ["to change"]
+
     # previous line as context for Whisper
     assert live.build_prompt("Hint.", "one two three four five", 1.0, 3) == "Hint. three four five"
     assert live.build_prompt("Hint.", "one two", 1.0, 30) == "Hint. one two"
@@ -194,7 +225,7 @@ def main():
     calls, script = [], []
 
     def transcribe(audio, path_or_hf_repo, language, initial_prompt,
-                   condition_on_previous_text, temperature):
+                   condition_on_previous_text, temperature, **kw):
         calls.append(initial_prompt)
         return {"segments": [{"text": script.pop(0), "no_speech_prob": 0.0,
                               "avg_logprob": -0.2, "start": 0.0, "end": 1.0}]}

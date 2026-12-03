@@ -216,3 +216,10 @@ The operator page has a **Settings profile** card. **Recommended** is built in: 
 filter and music line shortening off because music detection also fires on fast speech. Type a name and press
 **Save current settings** to keep your own. A profile holds the detection, line-cutting, music and filter
 settings, not the input, models, word lists, translation or branding.
+
+## Words added over silence (live 1.9.8, server 1.22.0)
+
+With the vocabulary and previous line as context, Whisper turned "to change the lives" (then a pause) into
+"to change the lives of Jesus". An ending word with confidence under 0.3 over audio below the speech threshold
+now causes a second pass without a prompt, and the added words are removed. Switch: *Remove words added over
+silence*. It needs word timestamps on every transcription, which costs some time.
