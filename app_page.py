@@ -108,7 +108,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     <div class="box" id="onPhones" style="flex:1 1 160px">
       <h2 id="onPhonesTitle">On phones now</h2>
       <div id="captions"></div>
-      <div class="row" style="justify-content:flex-end"><button class="btn" id="bClear">Clear screen</button><button class="btn" id="bHide">Hide from phones</button></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn" id="bPause">Pause for music</button><button class="btn" id="bClear">Clear screen</button><button class="btn" id="bHide">Hide from phones</button></div>
     </div>
   </section>
 
@@ -222,7 +222,6 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   }
 
   function mainButton(k){
-    if(k==='live'){var p=!!S.settings.paused;return h('button',{class:'pill',id:'bPause',text:p?'Resume captions':'Pause for music',on:function(){setting('paused',!p)}})}
     if(k==='ready')return h('button',{class:'pill',id:'bStart',text:'Start now',on:function(){act('/api/start')}});
     if(k==='monitoring')return h('button',{class:'pill',text:'Start captions',on:function(){act('/api/stop').then(function(){act('/api/start')})}});
     if(k==='problem')return h('button',{class:'pill',id:'bRetry',text:'Retry now',on:function(){act('/api/start')}});
@@ -323,7 +322,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   $('veil').onclick=function(e){if(e.target===$('veil'))close()};
   document.addEventListener('keydown',function(e){
     if(e.key==='Escape')close();
-    if((e.key==='m'||e.key==='M')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.target.tagName!=='INPUT'&&$('bPause'))$('bPause').click();
+    if((e.key==='m'||e.key==='M')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.target.tagName!=='INPUT'&&S&&kind()==='live')$('bPause').click();
   });
   // "which services?" with every service ticked for a new person
   function askServices(n,row){
@@ -414,7 +413,10 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     $('pcoText').textContent=P?(P.signed_in?(P.error||'Connected · '+(P.links.map(function(x){return x.name}).join(', ')||'nothing linked yet')):'Not connected'):'';
     $('inputText').textContent=S.settings.source==='file'?'Replaying a recording':(S.settings.device||'Default input')+' · channel '+(S.settings.channels||[]).map(function(c){return c+1}).join(', ');
     $('versions').textContent='server '+S.versions.server+' · live '+S.versions.live;
-    var shown=!!S.settings.publish;
+    var shown=!!S.settings.publish,paused=!!S.settings.paused;
+    $('bPause').style.display=kind()==='live'?'':'none';
+    $('bPause').textContent=paused?'Resume captions':'Pause for music';
+    $('bPause').className=paused?'pill':'btn';  // stands out while paused, so it isn't forgotten
     $('bHide').textContent=shown?'Hide from phones':'Show on phones';
     $('onPhonesTitle').textContent=shown?'On phones now':'Hidden from phones · captions heard';
     $('onPhones').style.display=(kind()==='ready')?'none':'flex';
@@ -442,6 +444,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       if(navigator.clipboard)navigator.clipboard.writeText(link()).then(done,by);else by();
     };
   });
+  $('bPause').onclick=function(){setting('paused',!S.settings.paused)};
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
   $('bHide').onclick=function(){
     var hide=!!S.settings.publish;
