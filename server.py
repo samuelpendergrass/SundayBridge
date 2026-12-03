@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.21.0 Settings profiles on the operator page: a built-in "Recommended" profile, plus saving, applying and
+         deleting your own. A profile holds the tuning settings (PROFILE_KEYS).
   1.20.1 The "..." Whisper writes at the start or end of a split sentence is removed.
   1.20.0 The purple guess is hidden unless "Show guessed words" is on (show_guess, off by default). Words that
          turned white early but belong to the next line (the cut fell before them) are not written twice.
@@ -74,7 +76,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.20.1"
+__version__ = "1.21.0"
 MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -154,6 +156,8 @@ DEFAULTS = {
     "accent": "#ff9a1f", "show_title": True, "logo_size": 36, "logo_plate": False,
     # set by the logo upload itself (not editable through the settings API)
     "logo_type": "", "logo_ver": 0,
+    # saved settings profiles: name -> {key: value} (edited only through /api/profile)
+    "profiles": {},
     # private (not editable through the API)
     "operator_pin": "",
 }
@@ -184,6 +188,19 @@ SPEC = {
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }
+
+# What a profile holds: how audio is cut and filtered. Not the input device, models, word lists,
+# translation or viewer branding, so applying a profile never undoes those.
+PROFILE_KEYS = (
+    "threshold_db", "hangover", "preroll", "min_speech", "max_utt", "partial_every", "cut_search",
+    "cut_grace", "band_max_utt", "silent_text", "band_filter", "band_auto", "band_gap_db",
+    "band_min_level_db", "band_min_logprob", "vad_mode", "vad_threshold", "max_no_speech",
+    "min_logprob", "max_compression", "drop_annotations", "min_words", "context_words", "show_guess",
+)
+RECOMMENDED_NAME = "Recommended"
+RECOMMENDED = {k: DEFAULTS[k] for k in PROFILE_KEYS}
+# Music detection also fires on fast speech, so until that is fixed it must not drop text or shorten lines.
+RECOMMENDED.update(band_filter=False, band_max_utt=0.0)
 
 # Settings that are never written to settings.json.
 EPHEMERAL = {"paused"}
@@ -270,6 +287,45 @@ class Settings:
             if changed:
                 self.save()
         return changed
+
+    def profiles(self):
+        """Name -> values, the built-in one first. Keys a saved profile lacks come from it."""
+        out = {RECOMMENDED_NAME: dict(RECOMMENDED)}
+        saved = self.d.get("profiles")
+        for name, values in (saved.items() if isinstance(saved, dict) else ()):
+            out[name] = {**RECOMMENDED, **{k: v for k, v in values.items() if k in PROFILE_KEYS}}
+        return out
+
+    def active_profile(self):
+        """The profile the current settings match exactly, or ""."""
+        for name, values in self.profiles().items():
+            if all(self.d.get(k) == v for k, v in values.items()):
+                return name
+        return ""
+
+    def profile_action(self, action, name):
+        """apply, save or delete a profile. Returns the set of changed settings."""
+        name = str(name or "").strip()
+        if not name or len(name) > 40:
+            raise ValueError("give the profile a name of up to 40 characters")
+        if action == "apply":
+            values = self.profiles().get(name)
+            if values is None:
+                raise ValueError(f"no profile called {name}")
+            return self.update(values)
+        if action not in ("save", "delete"):
+            raise ValueError("unknown profile action")
+        if name.lower() == RECOMMENDED_NAME.lower():
+            raise ValueError(f"{RECOMMENDED_NAME} is built in; choose another name")
+        with self.lock:
+            saved = dict(self.d.get("profiles") or {})
+            if action == "save":
+                saved[name] = {k: self.d[k] for k in PROFILE_KEYS}
+            elif saved.pop(name, None) is None:
+                raise ValueError(f"no profile called {name}")
+            self.d["profiles"] = saved
+            self.save()
+        return set()
 
     def set_internal(self, **kw):
         """For values the app itself sets (not reachable through the API)."""
@@ -711,7 +767,8 @@ class App:
             devices, dev_err = [], f"{type(e).__name__}: {e}"
         return {"versions": {"server": __version__, "live": LIVE_VERSION},
                 "settings": self.s.public(), "engine": self.engine.snapshot(),
-                "devices": devices, "device_error": dev_err}
+                "devices": devices, "device_error": dev_err,
+                "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
 
 
 def sse_loop(h, hub):
@@ -853,6 +910,10 @@ def make_operator_handler(app):
                     if not isinstance(body, dict):
                         raise ValueError("expected an object")
                     eng.after_settings(app.s.update(body))
+                elif path == "/api/profile":
+                    if not isinstance(body, dict):
+                        raise ValueError("expected an object")
+                    eng.after_settings(app.s.profile_action(body.get("action"), body.get("name")))
                 elif path == "/api/start":
                     eng.start(True)
                 elif path == "/api/monitor":
@@ -1421,6 +1482,20 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       </details>
     </div>
 
+    <div class="card span">
+      <h2>Settings profile <span id="profState" class="tag"></span></h2>
+      <div class="note">Holds the detection, line-cutting, music and filter settings. Input, models, word lists, translation and branding are not part of a profile. Save your current settings before experimenting so you can come back to them.</div>
+      <div class="row">
+        <select id="profSel"></select>
+        <button id="bProfApply" class="primary">Apply</button>
+        <button id="bProfDel" class="danger">Delete</button>
+      </div>
+      <div class="row">
+        <input type="text" id="profName" maxlength="40" placeholder="Name, e.g. Slow speaker">
+        <button id="bProfSave">Save current settings</button>
+      </div>
+    </div>
+
     <div class="card">
       <h2>Input</h2>
       <label>Source</label>
@@ -1617,8 +1692,35 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     if(st.devices)DEV=st.devices;
     if(st.versions)$('ver').textContent='server v'+st.versions.server+' · live v'+st.versions.live;
     $('devErr').textContent=st.device_error||'';
+    if(st.profiles)renderProfiles(st.profiles,st.profile);
     fill();renderState();
   }
+  function renderProfiles(names,active){
+    var sel=$('profSel'),keep=sel.value;
+    sel.innerHTML='';
+    names.forEach(function(n){var o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o)});
+    sel.value=names.indexOf(keep)>=0?keep:(active||names[0]);
+    $('profState').textContent=active?'now: '+active:'now: unsaved changes';
+    $('bProfDel').disabled=sel.value==='Recommended';
+  }
+  $('profSel').onchange=function(){$('bProfDel').disabled=this.value==='Recommended'};
+  function profile(action,name){
+    msg('');
+    Object.keys(timers).forEach(function(k){clearTimeout(timers[k])});   // a pending edit must not land on top
+    api('/api/profile',{action:action,name:name}).then(applyState).catch(function(e){msg(e.message)});
+  }
+  $('bProfApply').onclick=function(){profile('apply',$('profSel').value)};
+  $('bProfDel').onclick=function(){
+    var n=$('profSel').value;
+    if(confirm('Delete the profile "'+n+'"?'))profile('delete',n);
+  };
+  $('bProfSave').onclick=function(){
+    var n=$('profName').value.trim();
+    if(!n){msg('Type a name for the profile first.');return}
+    var have=Array.prototype.some.call($('profSel').options,function(o){return o.value===n});
+    if(have&&!confirm('Replace the profile "'+n+'"?'))return;
+    profile('save',n);$('profName').value='';
+  };
   function save(k,v,delay){
     clearTimeout(timers[k]);
     timers[k]=setTimeout(function(){
@@ -1799,7 +1901,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   var es=new EventSource('events');
   es.onmessage=function(m){try{handle(JSON.parse(m.data))}catch(e){}};
   api('/api/state').then(applyState).catch(function(e){msg(e.message)});
-  setInterval(function(){api('/api/state').then(function(s){E=s.engine;renderState()}).catch(function(){})},5000);
+  setInterval(function(){api('/api/state').then(function(s){E=s.engine;if(s.profiles&&document.activeElement!==$('profSel'))renderProfiles(s.profiles,s.profile);renderState()}).catch(function(){})},5000);
 })();
 </script>
 </body>
