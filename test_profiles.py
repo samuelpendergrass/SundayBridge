@@ -27,7 +27,7 @@ def main():
         assert s.active_profile() == "Slow speaker"
         changed = s.profile_action("apply", "Recommended")
         assert s.active_profile() == "Recommended" and "hangover" in changed, changed
-        assert s.d["hangover"] == 0.7 and s.d["band_filter"] is False and s.d["band_max_utt"] == 0
+        assert s.d["hangover"] == 0.7 and s.d["band_filter"] is False and s.d["band_max_utt"] == 4
         assert s.d["title"] == "My church" and s.d["prompt"] == "Pastor Sam."   # not part of a profile
         s = server.Settings(path)                                              # survives a restart
         s.profile_action("apply", "Slow speaker")
