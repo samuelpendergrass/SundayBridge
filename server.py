@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.22.1 Phone page: smoother movement. The page is placed once per new line and the text then slides there,
+         instead of being scrolled a little on every frame; browser scroll anchoring is off.
   1.22.0 Switch "Remove words added over silence" (added_words). Needs live.py 1.9.8.
   1.21.0 Settings profiles on the operator page: a built-in "Recommended" profile, plus saving, applying and
          deleting your own. A profile holds the tuning settings (PROFILE_KEYS).
@@ -77,7 +79,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.22.0"
+__version__ = "1.22.1"
 MIN_LIVE = (1, 9, 8)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -955,6 +957,7 @@ VIEWER_HTML = r"""<!doctype html>
 :root{color-scheme:dark;--slot:75vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
 *{box-sizing:border-box}
 html,body{margin:0}
+html{overflow-anchor:none}   /* only our own code moves the page */
 body{min-height:100vh;color:var(--fg);font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;
   background:radial-gradient(90% 55% at 100% 0%,rgba(109,40,217,.34),transparent 62%),radial-gradient(70% 50% at 0% 100%,rgba(124,58,237,.26),transparent 60%),var(--bg);background-attachment:fixed}
 header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:10px 12px;background:rgba(8,6,13,.72);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
@@ -981,7 +984,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 /* every line is a row; the newest confirmed row is "current" and sits at the fixed slot */
 .ln{display:block}
 .ln.e{animation:up .6s cubic-bezier(.2,.8,.2,1) both}   /* a new row rises in as one block */
-@keyframes up{from{opacity:0;transform:translateY(1.3em);color:#c4b5fd}}
+@keyframes up{from{opacity:0;color:#c4b5fd}}   /* the movement is the page slide (toSlot) */
 #partial{color:#c4b5fd;opacity:.85;min-height:1.5em}
 #bar{position:absolute;left:6px;top:0;width:3px;height:0;border-radius:3px;opacity:0;pointer-events:none;z-index:1;
   background:linear-gradient(180deg,var(--accent),var(--violet));box-shadow:0 0 12px rgba(255,154,31,.45);
@@ -1024,8 +1027,9 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
   try{size=parseInt(localStorage.getItem('fs'),10)||24}catch(e){}
 
-  // ---- scrolling: a continuous glide toward the newest text -----------------
-  var lastSetY=-1,raf=0,lastTs=0;
+  // ---- scrolling: place the page once, then slide the text into place -----------
+  // Scrolling a little on every frame stuttered on phones: some lines jumped or overshot.
+  var lastSetY=-1,slides=[],SLIDE_MS=550,mainEl=document.querySelector('main');
   var SLOT=0.75;                       // the newest row sits this far down the screen, always
   function slotPx(){return window.innerHeight*SLOT}
   // Layout position in the page, ignoring the rise animation, so scrolling and the bar never chase a moving row.
@@ -1051,21 +1055,23 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   }
   function nearTarget(){return Math.abs(targetY()-window.scrollY)<=90}
   function snap(){lastSetY=targetY();window.scrollTo(0,lastSetY)}
-  function follow(ts){
-    raf=0;
-    if(!stick){lastTs=0;return}
-    var dt=lastTs?Math.min(50,ts-lastTs):16.7;lastTs=ts;
-    var d=targetY()-window.scrollY;
-    if(Math.abs(d)<=0.5){lastTs=0;if(d!==0)snap();return}
-    var step=d*(1-Math.pow(1-0.08,dt/16.7)); // same feel at 60 or 120 Hz
-    if(Math.abs(step)<1)step=d>0?Math.min(1,d):Math.max(-1,d);
-    lastSetY=window.scrollY+step;
-    window.scrollTo(0,lastSetY);
-    raf=requestAnimationFrame(follow);
+  function slideOffset(){            // how far the text still is from its place, if a slide is running
+    var m=getComputedStyle(mainEl).transform;
+    return m&&m!=='none'?parseFloat(m.slice(m.indexOf('(')+1).split(',')[5])||0:0;
   }
   function toSlot(smooth){
-    if(reduce||!smooth){snap();return}
-    if(!raf)raf=requestAnimationFrame(follow);
+    if(reduce||!smooth||!mainEl.animate){snap();return}
+    var y=targetY();
+    if(Math.abs(y-window.scrollY)<=0.5)return;           // already there: leave a running slide alone
+    var from=window.scrollY,left=slideOffset();
+    slides.forEach(function(a){a.cancel()});slides=[];
+    snap();
+    var d=window.scrollY-from+left;
+    if(!d||Math.abs(d)>window.innerHeight)return;         // too far to slide: just be there
+    slides=[mainEl,bar].map(function(el){
+      return el.animate([{transform:'translateY('+d+'px)'},{transform:'translateY(0)'}],
+                        {duration:SLIDE_MS,easing:'cubic-bezier(.25,.6,.3,1)'});
+    });
   }
   function syncFree(){
     document.body.classList.toggle('free',!stick);
