@@ -158,23 +158,31 @@ power failure (System Settings, Energy). Before relying on it:
 
 `python test_schedule.py` checks the schedule without a model.
 
-## Public relay on DigitalOcean (server 1.24.0)
+## Public relay on DigitalOcean (server 1.25.0)
 
-Phones connect to a droplet; the Mac sends it one caption feed over HTTPS. Nothing connects in to the
-Mac, so the church router needs no open ports, and the operator panel is never public.
+One droplet serves every campus. Each campus Mac sends its caption feed over HTTPS to its own
+address, and phones open `https://DOMAIN/CAMPUS/`. Nothing connects in to the Macs, so the routers
+need no open ports, and the operator panels are never public.
 
 1. Create an Ubuntu 24.04 droplet used only for this, with your SSH key.
 2. Point a domain name (for example `captions.yourchurch.org`) at its IP address with an A record.
-3. On the Mac, in this folder: `python deploy_relay.py root@DROPLET_IP captions.yourchurch.org`
+3. On a campus Mac, in this folder: `python deploy_relay.py root@DROPLET_IP DOMAIN CAMPUS`
+   (CAMPUS is lower-case, for example `north`).
 4. Restart `server.py`. The operator page (Viewer page card) should say *Public relay: connected*.
 
-Run step 3 again after updating the code, so the droplet gets the new version.
+**Another campus**, now or later, is step 3 again with a new name. Either run it on that campus's Mac
+(its SSH key must be allowed on the droplet), or run it on your own Mac with `--other-mac` and copy
+the `relay-CAMPUS.json` it writes to that Mac as `relay.json`. Never give two Macs the same file.
+`--remove` takes a campus off.
 
-**Alerts:** in DigitalOcean, create an Uptime check on `https://YOUR-DOMAIN/mac-health` with a
-downtime alert by email or Slack. It fails when the Mac has not been heard from for a minute, or when
-captions are scheduled but have not run for three minutes.
+Any run of the script updates and restarts the relays for all campuses, so `git pull` first and avoid
+service times. If the domain changes, run it again for every campus.
 
-`python test_relay.py` checks the Mac-to-relay path on one computer.
+**Alerts:** in DigitalOcean, create an Uptime check per campus on `https://DOMAIN/CAMPUS/mac-health`
+with a downtime alert by email or Slack. It fails when that Mac has not been heard from for a minute,
+or when captions are scheduled but have not run for three minutes.
+
+`python test_relay.py` checks the Mac-to-relay path and the campus setup on one computer.
 
 ## Next phases
 
