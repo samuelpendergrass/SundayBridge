@@ -209,3 +209,10 @@ The viewer's language control shows the current language (English or Español); 
 - A forced cut that landed in a long pause left a silent scrap that was sent to Whisper. It is now skipped.
 - A preview could turn words white that the cut then moved to the next line, which wrote them again. The phone
   page now skips them.
+
+## Settings profiles (server 1.21.0)
+
+The operator page has a **Settings profile** card. **Recommended** is built in: the standard values, with the music
+filter and music line shortening off because music detection also fires on fast speech. Type a name and press
+**Save current settings** to keep your own. A profile holds the detection, line-cutting, music and filter
+settings, not the input, models, word lists, translation or branding.
