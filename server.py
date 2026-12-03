@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.28.1 SundayBridge dashboard: the ring glows with the sound level, the watching count replaces the
+         waveform and cards, and a church name is shown before the campus.
   1.28.0 SundayBridge: a Mac app (sundaybridge.py) with a menu bar icon and a window (app_page.py).
          deploy_relay.py now warns before it could harm another campus.
   1.27.0 Up to five people per service time, picked from those scheduled in Planning Center, are added
@@ -96,7 +98,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.28.0"
+__version__ = "1.28.1"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -185,7 +187,7 @@ DEFAULTS = {
     "prompt_names": "",  # worked out by planning.py; never saved
     # viewers
     "show_guess": False,
-    "campus_name": "",  # shown in the app's window
+    "church_name": "", "campus_name": "",  # shown at the top of the app's window
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
     "accent": "#ff9a1f", "show_title": True, "logo_size": 36, "logo_plate": False,
@@ -221,7 +223,7 @@ SPEC = {
     "show_guess": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
-    "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
+    "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }

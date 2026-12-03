@@ -20,8 +20,8 @@ html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--ink);font:13px/1.35 -apple-system,BlinkMacSystemFont,Inter,sans-serif;display:flex;flex-direction:column;overflow:hidden}
 .ribbons{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;opacity:.32}
 header{display:flex;gap:10px;align-items:center;padding:10px 16px;background:rgba(30,22,46,.82);border-bottom:1px solid #0009}
-header>div{flex:1 1 90px}
-header strong{display:block;text-align:right}
+header>div{flex:1 1 90px;min-width:0}
+header strong{display:block;text-align:right;text-wrap:balance}
 nav{display:flex;gap:2px;padding:2px;border-radius:8px;background:#0006}
 .seg button{height:28px;padding:0 18px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
 .seg button[aria-pressed=true]{background:#ffffff2e;font-weight:600}
@@ -44,14 +44,15 @@ h2{margin:0;font-size:11px;font-weight:600;color:var(--dim)}
 .ring>div{width:132px;height:132px;border-radius:50%;background:#0b0715;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px}
 .ring b{font-size:27px;line-height:1.1}
 .heroText{flex:1 1 320px;display:flex;flex-direction:column;gap:12px}
-.wave{display:flex;align-items:center;gap:3px;height:36px}
-.wave i{flex:1;min-height:3px;height:3px;border-radius:3px}
+.watch{display:flex;align-items:baseline;gap:8px;font-size:15px;color:var(--dim)}
+.watch b{font-size:34px;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
 .slim{background:var(--panel);border-radius:14px;overflow:hidden;border-top:3px solid transparent;border-image:var(--grad) 1}
 .slim>div{display:flex;flex-wrap:wrap;gap:18px;align-items:center;padding:14px 18px}
-.slim .wave{flex:1 1 200px;height:28px}
+.slim .watch{flex:1 1 150px}
+.slim .watch b{font-size:22px}
+.ring,.dot{transition:box-shadow .12s linear}
 .dot{width:10px;height:10px;border-radius:50%;background:#c0489a;display:inline-block}
-.three{display:flex;flex-wrap:wrap;gap:12px}
-.three>.box{flex:1 1 200px}
+#warnings{color:#f2c14e;font-weight:600}
 #captions{flex:1 1 120px;min-height:80px;overflow:auto;display:flex;flex-direction:column}
 .line{display:flex;gap:14px;padding:6px 0;border-bottom:1px solid #ffffff12}
 .line time{width:62px;flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
@@ -101,11 +102,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   <section class="page on" id="dash">
     <div id="heroBox"></div>
     <div id="nextCard"></div>
-    <div class="three">
-      <div class="box"><h2>Phones watching</h2><div class="big" id="phones">–</div></div>
-      <div class="box"><h2>Public link</h2><div class="row between"><span class="big" id="linkState">–</span><button class="btn" data-act="copy">Copy link</button></div></div>
-      <div class="box"><h2>Planning Center</h2><div class="big" id="pcoShort">–</div></div>
-    </div>
+    <div id="warnings" role="status"></div>
     <div class="box" id="onPhones" style="flex:1 1 160px">
       <h2 id="onPhonesTitle">On phones now</h2>
       <div id="captions"></div>
@@ -125,7 +122,8 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     <h1>Settings</h1>
     <div class="box"><h2>Appearance</h2>
       <div class="item"><span class="k">Live view</span><span class="v">Full shows the ring; Slim is one row</span><span class="seg" role="group" aria-label="Live view" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006"><button id="vFull">Full</button><button id="vSlim">Slim</button></span></div>
-      <div class="item"><label class="k" for="campusName">Campus name</label><span class="v">Shown at the top of this window</span><input type="text" id="campusName" maxlength="40"></div>
+      <div class="item"><label class="k" for="churchName">Church name</label><span class="v">Shown at the top of this window</span><input type="text" id="churchName" maxlength="60"></div>
+      <div class="item"><label class="k" for="campusName">Campus name</label><span class="v">Shown after the church name</span><input type="text" id="campusName" maxlength="40"></div>
     </div>
     <div class="box"><h2>Public link and relay</h2>
       <div class="item"><span class="k">Public link</span><span class="v" id="linkText"></span><button class="btn" data-act="copy">Copy link</button></div>
@@ -146,7 +144,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
 
 <script>
 (function(){
-  var S=null,P=null,level={db:-80,speaking:false},bars=[],lines=[],view='full',heroKey='',cardKey='',failed=0;
+  var S=null,P=null,level={db:-80,speaking:false},glow=0,lines=[],view='full',heroKey='',cardKey='',failed=0;
   try{view=localStorage.getItem('captionsView')==='slim'?'slim':'full'}catch(e){}
   function $(id){return document.getElementById(id)}
   function h(tag,attrs){
@@ -192,19 +190,23 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     var s=[[123,47,240],[192,72,154],[242,160,67]],k=Math.min(Math.floor(t*2),1),f=t*2-k;
     return 'rgb('+s[k].map(function(a,i){return Math.round(a+(s[k+1][i]-a)*f)}).join(',')+')';
   }
-  function wave(){
-    var w=h('div',{class:'wave',role:'img','aria-label':'Sound level'});
-    for(var i=0;i<44;i++){var b=h('i');b.style.background=blend(i/43);w.appendChild(b)}
-    return w;
+  function watching(){return h('div',{class:'watch'},h('b',{id:'phones'}),h('span',{id:'phonesWord'}))}
+  function paintWatching(){
+    var n=S.engine.viewers||0;
+    if($('phones')){$('phones').textContent=n;$('phonesWord').textContent=(n===1?'phone':'phones')+' watching'}
   }
-  function paintWave(){
-    var pct=S&&S.engine.state!=='stopped'?Math.max(0,Math.min(1,(level.db+60)/54)):0;
-    bars.push(pct);while(bars.length>44)bars.shift();
-    Array.prototype.forEach.call(document.querySelectorAll('.wave'),function(w){
-      for(var i=0;i<w.children.length;i++){var v=bars[bars.length-w.children.length+i]||0;w.children[i].style.height=Math.max(3,Math.round(v*100))+'%'}
-    });
+  // the ring (the dot in the slim view) glows with the sound coming in
+  function paintLevel(){
+    var on=S&&S.engine.state!=='stopped';
+    var v=on?Math.max(0,Math.min(1,(level.db+60)/48)):0;
+    glow=v>glow?v:glow*0.75+v*0.25;  // quick to rise, slower to fall
+    var e=document.querySelector('.ring')||document.querySelector('.slim .dot');
+    if(e&&kind()!=='problem'){
+      var size=e.className==='ring'?1:0.4;
+      e.style.boxShadow=glow<0.03?'none':'0 0 '+Math.round((8+36*glow)*size)+'px '+Math.round((1+11*glow)*size)+'px rgba(160,72,216,'+(0.2+0.5*glow).toFixed(2)+')';
+    }
     var s=$('soundText');
-    if(s)s.textContent=S.engine.state==='stopped'?'':(level.speaking?'Hearing speech':(level.db>-55?'Sound, no speech':'Quiet'));
+    if(s)s.textContent=!on?'':(level.speaking?'Hearing speech':(level.db>-55?'Sound, no speech':'Quiet'));
   }
 
   function mainButton(k){
@@ -226,15 +228,14 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     if(k==='problem')sub=S.engine.error||'Captions should be running but are not. They will be tried again shortly.';
     if(k==='live')sub=S.engine.warning||'';
     var key=[view,k,word,small,sub,Math.round(frac*100),planTitle(),!!S.settings.paused].join('|');
-    paintWave();
-    if(key===heroKey)return;
+    if(key===heroKey){paintWatching();return}
     heroKey=key;
     var box=$('heroBox');box.textContent='';
     var hero;
     if(view==='slim'){
       var d=h('span',{class:'dot'});if(k==='problem'){d.style.cssText='background:var(--red);width:16px;height:16px';d.setAttribute('role','img');d.setAttribute('aria-label','Problem')}
       hero=h('section',{class:'slim'},h('div',{},h('span',{class:'row',style:'gap:10px'},d,h('h1',{style:'font-size:22px',text:word,id:'word'})),
-        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),wave(),h('span',{class:'dim',id:'soundText'}),mainButton(k)));
+        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),watching(),h('span',{class:'dim',id:'soundText'}),mainButton(k)));
     }else{
       var ring=h('div',{class:'ring'},h('div',{},h('b',{text:word,id:'word'}),h('span',{class:'dim',text:small})));
       var pct=Math.round(frac*100);
@@ -242,13 +243,13 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       if(k==='ready'||k==='loading'||k==='monitoring')ring.style.background='conic-gradient(#7b2ff0,#4a1a99,#7b2ff0)';
       if(k==='problem'){ring.style.background='conic-gradient(#e5484d,#8a1f3d,#e5484d)';ring.setAttribute('role','img');ring.setAttribute('aria-label','Problem')}
       var text=h('div',{class:'heroText'},h('h1',{style:'font-size:22px',text:planTitle()}),
-        (k==='live'||k==='monitoring'||k==='problem')?wave():null,
+        watching(),
         sub?h('div',{style:'font-size:14px',text:sub}):null,
         h('div',{class:'row between'},h('span',{class:'dim',id:'soundText'}),mainButton(k)));
       hero=h('section',{class:'hero'},ring,text);
     }
     box.appendChild(k==='problem'?h('div',{role:'alert'},hero):hero);
-    paintWave();
+    paintWatching();paintLevel();
   }
 
   // ---- the plan card, with names ---------------------------------------------
@@ -389,14 +390,14 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   function link(){return S.public_url||(S.viewer_url?S.viewer_url+'/':'')}
   function renderRest(){
     var e=S.engine,relay=S.relay_status;
-    $('campus').textContent=S.settings.campus_name||'';
-    if(document.activeElement!==$('campusName'))$('campusName').value=S.settings.campus_name||'';
-    $('phones').textContent=e.viewers||0;
-    var ok=relay==='connected';
-    $('linkState').textContent=S.public_url?(ok?'Online':'Offline'):'This network only';
-    $('linkState').style.color=S.public_url&&!ok?'var(--red)':'';
+    $('campus').textContent=[S.settings.church_name,S.settings.campus_name].filter(Boolean).join(' - ');
+    ['church','campus'].forEach(function(k){var i=$(k+'Name');if(document.activeElement!==i)i.value=S.settings[k+'_name']||''});
+    var bad=[];
+    if(S.public_url&&relay.indexOf('not connected')===0)bad.push('The public link is offline.');
+    if(P&&P.error)bad.push('Planning Center: '+P.error);
+    else if(P&&!P.signed_in&&P.links.length)bad.push('Planning Center is signed out.');
+    $('warnings').textContent=bad.join(' ');
     $('linkText').textContent=link()+(S.public_url?' · relay '+relay:' · no relay set up');
-    $('pcoShort').textContent=P?(P.signed_in?(P.error?'Problem':'Connected'):'Not connected'):'–';
     $('pcoText').textContent=P?(P.signed_in?(P.error||'Connected · '+(P.links.map(function(x){return x.name}).join(', ')||'nothing linked yet')):'Not connected'):'';
     $('inputText').textContent=S.settings.source==='file'?'Replaying a recording':(S.settings.device||'Default input')+' · channel '+(S.settings.channels||[]).map(function(c){return c+1}).join(', ');
     $('versions').textContent='server '+S.versions.server+' · live '+S.versions.live;
@@ -435,6 +436,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   };
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};
+  $('churchName').onchange=function(){setting('church_name',this.value.trim())};
   $('campusName').onchange=function(){setting('campus_name',this.value.trim())};
   function setView(v){view=v;try{localStorage.setItem('captionsView',v)}catch(e){}heroKey='';render()}
   $('vFull').onclick=function(){setView('full')};$('vSlim').onclick=function(){setView('slim')};
@@ -454,7 +456,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       while(lines.length>40)lines.shift();renderLines();
     }
   };
-  setInterval(function(){if(S)paintWave()},120);
+  setInterval(function(){if(S)paintLevel()},120);
   setInterval(load,4000);
   load();
 })();
