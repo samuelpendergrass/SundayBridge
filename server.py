@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.20.1 The "..." Whisper writes at the start or end of a split sentence is removed.
   1.20.0 The purple guess is hidden unless "Show guessed words" is on (show_guess, off by default). Words that
          turned white early but belong to the next line (the cut fell before them) are not written twice.
   1.19.1 The bar glides between sizes and positions instead of snapping.
@@ -73,7 +74,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.20.0"
+__version__ = "1.20.1"
 MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -366,6 +367,16 @@ def list_devices():
     return out
 
 
+_LEAD_DOTS = re.compile(r"^\s*(?:(?:\.{2,}|\u2026)\s*)+")
+_TAIL_DOTS = re.compile(r"(?:\s*(?:\.{2,}|\u2026))+(?=[\"'\u201d\u2019]?\s*$)")
+
+
+def strip_ellipses(text):
+    """(text without a leading or trailing "...", whether it had a leading one)."""
+    rest = _LEAD_DOTS.sub("", text)
+    return _TAIL_DOTS.sub("", rest).strip(), rest != text
+
+
 class Engine:
     def __init__(self, settings, op_hub, pub_hub, fn_factory=None,
                  source_factory=None, logpath=None, vad_factory=None):
@@ -605,8 +616,10 @@ class Engine:
                                   "text": es})
 
     def _emit(self, ev):
-        text = self._fix(ev["text"])
+        text, led = strip_ellipses(self._fix(ev["text"]))
         ev = {**ev, "text": text}
+        if led and ev["type"] == "final":
+            ev["cont"] = True  # keep the "carries on" mark the dots stood for (Spanish grouping)
         publish = bool(self.s.d["publish"])
         if ev["type"] == "final" and text and hasattr(self.fn, "remember"):
             self.fn.remember(text)  # context for Whisper: the corrected text
