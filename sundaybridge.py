@@ -50,8 +50,7 @@ def menu_model(state, title):
         header.append(f"{phones} phone" + ("" if phones == 1 else "s"))
     items = [(f"Open {NAME}", "open")]
     if k == "live":
-        items += [("Unmute captions" if paused else "Mute captions", "pause"),
-                  ("Stop captions…", "stop")]
+        items.append(("Unmute captions" if paused else "Mute captions", "pause"))
     elif k == "problem":
         items.append(("Retry now", "start"))
     elif k == "ready":
@@ -222,12 +221,6 @@ def run():
                     app.scheduler.operator("start")
                     engine.start(True)
                 in_background(start)
-            elif action == "stop":
-                if ask("Stop captions? Phones will stop receiving them.", "Stop captions"):
-                    def stop():
-                        app.scheduler.operator("stop")
-                        engine.stop()
-                    in_background(stop)
             elif action == "copy":
                 board = AppKit.NSPasteboard.generalPasteboard()
                 board.clearContents()

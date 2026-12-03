@@ -221,10 +221,14 @@ The same server with a menu bar icon and its own window. In the project folder, 
 
 - Menu bar icon: filled circle is live, ring is ready, triangle is a problem.
 - Closing the window keeps captions running. Quit from the menu bar; it asks first while live.
+- The dashboard shows Spanish beside the English when translation is on. Stop is there only for captions
+  started by hand; scheduled captions end on their own.
+- Finished captions, their Spanish and anything filtered out are kept in `transcript.jsonl` for
+  debugging. Song lyrics are not logged.
 - "Start at login" is in the menu bar and takes effect at the next login.
 - Operator controls work on this Mac only. To use the operator page from another computer, run
   `server.py` instead.
-- The window has Dashboard, Schedule and Settings. "All settings" opens the older operator page.
+- The window has Dashboard, Schedule and Settings. "Advanced settings" opens the older operator page.
 - The viewer page phones see is unchanged and is still called Live Captions.
 
 `deploy_relay.py` now asks you to type the campus name before it reuses a campus that exists for

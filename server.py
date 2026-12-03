@@ -19,6 +19,11 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.33.0 The app's dashboard shows Spanish beside the English (60/40). Stop appears there only for captions
+         started by hand, and nowhere else in the app or its menu. Filtered text is logged.
+  1.32.1 Schedule page: Add (gradient) and Refresh times sit under the plan card.
+  1.32.0 Opened from the app, the operator page is "Advanced settings" and leaves out what the app's own
+         screens already have. Every setting has a description.
   1.31.0 Captioning keeps going around lyrics: the sentence before a song and the first words after
          it are no longer lost. A song's first lyric waits for the sentence before it.
   1.30.0 Phones set to Spanish get lyrics from a Spanish lyrics track in Ableton, when there is one.
@@ -103,7 +108,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.31.0"
+__version__ = "1.33.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -516,6 +521,7 @@ class Engine:
         self.lyric_line = False # and a lyric line is up right now
         self._said_out = False  # the sentence before this song has been sent out
         self._song_t = 0.0
+        self._lyric_op = None  # the number this Mac's window knows the lyric line by
         self.lags = deque(maxlen=20)
         self._last_level_t = 0.0
         self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
@@ -691,8 +697,11 @@ class Engine:
         """
         if self.state != "running" or self.s.d["paused"] or not self.lyric_ready():
             return None
-        self.op_hub.publish({"type": "final", "text": line, "lag": 0.0, "lyric": True})
+        mine = {"type": "final", "text": line, "lag": 0.0, "lyric": True}
+        self.op_hub.publish(mine)
+        self._lyric_op = mine.get("seq")
         if not self.s.d["publish"]:
+            self.show_spanish(0, spanish or line)
             return 0
         ev = {"type": "final", "text": line}
         self.pub_hub.publish(ev)  # fills in ev["seq"]
@@ -700,7 +709,10 @@ class Engine:
         return ev["seq"]
 
     def show_spanish(self, seq, text):
-        """What phones reading Spanish see for lyric line `seq`."""
+        """The Spanish for lyric line `seq` (0: not sent to phones), here and on Spanish phones."""
+        if not self.s.d["paused"] and self.s.d["translate"] != "off" and self._lyric_op:
+            self.op_hub.publish({"type": "translation", "text": "", "es": text, "lag": 0.0,
+                                 "seq": self._lyric_op, "keys": [self._lyric_op]})
         if seq and self.s.d["publish"] and not self.s.d["paused"] and self.s.d["translate"] != "off":
             self.pub_hub.publish({"type": "translation", "seq": seq, "keys": [seq], "text": text})
 
@@ -745,8 +757,10 @@ class Engine:
         tx = self.tx
         if tx is not None and getattr(tx, "kind", "final") != "final":
             return  # report what happens to finished sentences, not to previews
-        self.op_hub.publish({"type": "dropped", "text": text[:200], "reason": reason,
-                             "t": time.time()})
+        ev = {"type": "dropped", "text": text[:200], "reason": reason, "t": time.time()}
+        self.logf.write(json.dumps(ev, ensure_ascii=False) + "\n")  # kept for debugging
+        self.logf.flush()
+        self.op_hub.publish(ev)
 
     def _fix(self, text):
         src = self.s.d["corrections"]
@@ -787,9 +801,10 @@ class Engine:
                                     "revised": revised, "lag": round(secs, 2),
                                     "t": time.time()}, ensure_ascii=False) + "\n")
         self.logf.flush()
-        self.op_hub.publish({"type": "translation", "text": en, "es": es,
+        ops = [o for _, o in keys]
+        self.op_hub.publish({"type": "translation", "text": en, "es": es, "seq": ops[0], "keys": ops,
                              "revised": revised, "lag": round(secs, 2)})
-        ks = [k for k in keys if k is not None]
+        ks = [k for k, _ in keys if k is not None]
         if ks and self.s.d["publish"]:
             self.pub_hub.publish({"type": "translation", "seq": ks[0], "keys": ks,
                                   "text": es})
@@ -809,7 +824,8 @@ class Engine:
             self.logf.write(json.dumps({**ev, "published": publish},
                                        ensure_ascii=False) + "\n")
             self.logf.flush()
-        self.op_hub.publish(dict(ev))
+        opev = dict(ev)
+        self.op_hub.publish(opev)  # fills in opev["seq"] for finals
         worker, groups = self.trans, self.groups
         pev, grp = None, None
         if publish:
@@ -821,7 +837,7 @@ class Engine:
         if pev is not None:
             self.pub_hub.publish(pev)  # fills in pev["seq"] for finals
         if grp is not None:
-            grp["keys"].append(pev.get("seq") if pev else None)
+            grp["keys"].append((pev.get("seq") if pev else None, opev.get("seq")))  # phones, this Mac
             worker.submit(grp["id"], grp["keys"],
                           translate.join_texts(grp["texts"], grp["conts"]))
 
@@ -1626,6 +1642,9 @@ summary{cursor:pointer;font-size:13px;color:var(--dim);padding:4px 0}
 .srow{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .srow .sw{gap:4px;font-size:13px}
 .srow input[type=time]{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+body.app .dup{display:none!important}
+.apponly{display:none}
+body.app .apponly{display:inline}
 #bPause{font-weight:600}
 #bPause.on{background:var(--warn);border-color:var(--warn);color:var(--on-acc)}
 #warn{color:var(--warn);font-size:13px;margin:6px 0 0}
@@ -1639,17 +1658,18 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 <div class="wrap">
   <a id="backApp" href="/app" style="display:none;padding:0 0 10px;font-weight:700">&#8592; Back to SundayBridge</a>
   <div class="top">
-    <h1>Captions operator</h1><span id="ver" class="note" title="server.py / live.py versions"></span>
+    <h1 id="pageName">Captions operator</h1><span id="ver" class="note dup" title="server.py / live.py versions"></span>
     <span id="pill" class="pill">Stopped</span>
-    <button id="bStart" class="primary">Start captions</button>
+    <button id="bStart" class="primary dup">Start captions</button>
     <button id="bMon">Monitor input only</button>
-    <button id="bStop" class="danger">Stop</button>
-    <button id="bPause" title="Keyboard shortcut: M">&#9208; Mute captions (M)</button>
+    <button id="bStop" class="danger dup">Stop</button>
+    <button id="bPause" class="dup" title="Keyboard shortcut: M">&#9208; Mute captions (M)</button>
     <button id="bRestart" style="display:none">Restart to apply changes</button>
     <span style="flex:1"></span>
     <label class="sw"><input type="checkbox" data-k="publish"> Publish to viewers</label>
-    <button id="bClear">Clear viewer screen</button>
+    <button id="bClear" class="dup">Clear viewer screen</button>
   </div>
+  <div class="note" style="margin:0 0 12px"><em>Monitor input only</em> shows the sound meters without making captions. <span class="dup"><em>Stop</em> ends captions or monitoring.</span><span class="apponly">Press it again to stop monitoring.</span> <em>Publish to viewers</em> sends captions to phones; untick it to rehearse without them seeing anything. Most changes save by themselves and apply right away.</div>
   <div id="err"></div><div id="warn"></div><div id="msg"></div>
 
   <div class="grid">
@@ -1677,7 +1697,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <input type="range" id="musSens" min="1" max="29" step="1">
 
       <details>
-        <summary>Advanced: voice detection (Silero)</summary>
+        <summary>More: voice detection (Silero)</summary>
         <label>Speech detector</label>
         <div class="note">Optional second opinion on whether a sound is a human voice, not just loud. Needs a one-time <code>pip install silero-vad-lite</code>.</div>
         <select data-k="vad_mode">
@@ -1697,7 +1717,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card span">
       <h2>Settings profile <span id="profState" class="tag"></span></h2>
-      <div class="note">Holds the detection, line-cutting, music and filter settings. Input, models, word lists, translation and branding are not part of a profile. Save your current settings before experimenting so you can come back to them.</div>
+      <div class="note">A saved set of the sound detection, line length, music and filter settings. <em>Apply</em> switches to the chosen set; <em>Recommended</em> is the tested starting point. Input, models, word lists, translation and branding are not included. Save your current settings before experimenting so you can come back to them.</div>
       <div class="row">
         <select id="profSel"></select>
         <button id="bProfApply" class="primary">Apply</button>
@@ -1711,40 +1731,43 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card span" id="schedCard">
       <h2>Weekly schedule</h2>
-      <label class="sw"><input type="checkbox" data-k="schedule_on"> Start and stop captions at these times</label>
-      <div class="note">Uses this computer's clock. Start a few minutes early so the models can load. If captions fail during a scheduled time they are started again. Pressing Stop keeps them off until the next scheduled time. The computer must be on and awake with this program running.</div>
+      <label class="sw dup"><input type="checkbox" data-k="schedule_on"> Start and stop captions at these times</label>
+      <div class="note apponly">These times are used while <em>Start and stop automatically</em> is ticked on the Schedule page.</div>
+      <div class="note">Uses this computer's clock. Start a few minutes early so the models can load. If captions fail during a scheduled time they are started again. <span class="dup">Pressing Stop keeps them off until the next scheduled time.</span> The computer must be on and awake with this program running.</div>
       <div id="schedRows"></div>
       <div class="row" style="justify-content:flex-start;margin-top:10px">
         <button id="bSchedAdd">Add a time</button>
         <button id="bSchedSave" class="primary" disabled>Save schedule</button>
         <span class="note" id="schedMsg" role="status"></span>
       </div>
-      <div class="note" id="schedState" style="margin-top:8px"></div>
+      <div class="note dup" id="schedState" style="margin-top:8px"></div>
     </div>
 
     <div class="card span">
       <h2>Planning Center <span id="pcoState" class="tag"></span></h2>
-      <div class="note">Schedules captions from the service times in your plans. Nothing is ever changed in Planning Center. The times are used while <em>Start and stop captions at these times</em> is ticked above.</div>
+      <div class="note">Schedules captions from the service times in your plans. Nothing is ever changed in Planning Center. The times are used while <span class="dup"><em>Start and stop captions at these times</em> is ticked above.</span><span class="apponly"><em>Start and stop automatically</em> is ticked on the Schedule page.</span></div>
       <label>Client ID</label>
       <input type="text" data-k="pco_client_id" autocomplete="off">
-      <div class="note">From the app registered in Planning Center, with the redirect address <code id="pcoRedirect"></code></div>
+      <div class="note">Identifies your church's app registration in Planning Center. Paste its Client ID here (there is no password or secret to enter), register the redirect address <code id="pcoRedirect"></code>, then press <em>Connect</em>.</div>
       <div class="row" style="justify-content:flex-start;margin-top:10px">
         <a id="pcoConnect" href="/pco/login"><button class="primary">Connect</button></a>
-        <button id="pcoSync">Refresh times</button>
+        <button id="pcoSync" class="dup">Refresh times</button>
         <button id="pcoOff" class="danger">Disconnect</button>
         <span id="pcoMsg" class="note" role="status"></span>
       </div>
       <div class="two">
-        <div><label>Start this many minutes before</label><input type="number" data-k="pco_before" min="0" max="180" step="5"></div>
-        <div><label>Stop this many minutes after</label><input type="number" data-k="pco_after" min="0" max="180" step="5"></div>
+        <div><label>Start this many minutes before</label><input type="number" data-k="pco_before" min="0" max="180" step="5"><div class="note">How early captions start before each service time.</div></div>
+        <div><label>Stop this many minutes after</label><input type="number" data-k="pco_after" min="0" max="180" step="5"><div class="note">How long captions keep running after a service time ends, in case it runs over.</div></div>
       </div>
       <label>Linked service types and folders, and one-off plans</label>
+      <div class="note">Which plans set the schedule. A service type or folder includes its future plans; a one-off plan adds just that one.</div>
       <div id="pcoLinks"></div>
       <div class="row" style="justify-content:flex-start;margin-top:8px">
         <button id="pcoAdd">Add service type or folder</button>
         <button id="pcoOne">Add a one-off plan</button>
       </div>
       <div id="pcoPick"></div>
+      <div class="dup">
       <label>Names for captions <span class="note" id="pcoNameCount"></span></label>
       <div class="note" id="pcoNamePlan"></div>
       <div id="pcoNames" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px"></div>
@@ -1752,22 +1775,28 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <div id="pcoPeople"></div>
       <label>Upcoming times from Planning Center</label>
       <div id="pcoEvents"></div>
+      </div>
     </div>
 
     <div class="card">
       <h2>Input</h2>
       <label>Source</label>
+      <div class="note">Use <em>Live audio device</em> for services. Replaying a recording is only for testing.</div>
       <select data-k="source"><option value="device">Live audio device</option><option value="file">Replay a recording (testing)</option></select>
       <div id="devBox">
         <label>Audio device</label>
+      <div class="note">Where the sound comes from. <em>Auto</em> picks Dante if it is there.</div>
         <select id="dev" data-k="device"></select>
-        <label>Channels <span class="note">(pick one, or several to mix them)</span></label>
+        <label>Channels</label>
+        <div class="note">Which channel of that device to listen to, usually the speaking mic or a speech mix. Pick several to mix them.</div>
         <div id="chans" class="chans"></div>
         <div class="note" id="devErr"></div>
       </div>
       <div id="fileBox" style="display:none">
         <label>Recording path</label>
+      <div class="note">Full path of a .wav file on this computer.</div>
         <input type="text" data-k="file" placeholder="/Users/you/service.wav">
+        <div class="note">Start at skips into the recording. Speed 1 plays it as it was recorded.</div>
         <div class="two">
           <div><label>Start at (seconds)</label><input type="number" data-k="file_start" min="0" step="1"></div>
           <div><label>Speed</label><input type="number" data-k="file_speed" min="0.5" max="8" step="0.5"></div>
@@ -1786,7 +1815,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <input type="number" data-k="band_max_utt" min="0" max="30" step="0.5">
 
       <details>
-        <summary>Advanced: pauses and timing</summary>
+        <summary>More: pauses and timing</summary>
         <label>Pause that ends a sentence (s)</label>
         <div class="note">How long it must be quiet before a sentence is finished and sent to the model. Lower = faster, but a breath can split a sentence.</div>
         <input type="number" data-k="hangover" min="0.2" max="3" step="0.1">
@@ -1799,7 +1828,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <label class="sw"><input type="checkbox" data-k="show_guess"> Show guessed words (purple) on phones</label>
         <div class="note">Off: phones show only white text. On: unconfirmed words also appear in purple below it, and may change.</div>
         <label>Live preview refresh (s)</label>
-        <div class="note">How often the grey/purple preview words update while someone is still talking. Lower = more live, more computer work.</div>
+        <div class="note">How often the preview of a sentence still being spoken is updated. Lower = more live, more computer work.</div>
         <input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
         <label>Forced cut looks back for a pause (s)</label>
         <div class="note">When a line must be cut, the program looks this far back for the quietest spot and cuts there, so words are not split.</div>
@@ -1819,42 +1848,52 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <option value="mlx-community/whisper-small-mlx">
         <option value="mlx-community/whisper-base-mlx">
       </datalist>
+      <div class="note">The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small and base are lighter but make more mistakes. A new one is downloaded the first time.</div>
       <label>Spoken language (code)</label>
       <input type="text" data-k="language" list="langs">
       <datalist id="langs"><option value="en"><option value="es"></datalist>
-      <label>Vocabulary hint (names, places, scripture books)</label>
+      <div class="note">The language being spoken, as a two-letter code: en for English. Spanish translation expects English.</div>
+      <label>Vocabulary hint</label>
+      <div class="note">Words the model should expect: names, places, books of the Bible. Helps it spell them right, without guaranteeing it. Scheduled people's names are added automatically.</div>
       <textarea data-k="prompt"></textarea>
-      <label>Words of the previous line given to Whisper as context <span class="note">(0 = off)</span></label>
+      <label>Context words from the previous line</label>
+      <div class="note">The model is given this many words just said, which helps sentences that carry across lines. 0 = off.</div>
       <input type="number" data-k="context_words" min="0" max="80" step="5">
-      <div class="note">Prompt and lists below apply to the next sentence.</div>
+      <div class="note">The hint, context and word lists apply from the next sentence. Model and language need a restart.</div>
     </div>
 
     <div class="card">
       <h2>Spanish translation</h2>
-      <label>Translator <span class="note">(change needs a restart)</span></label>
+      <label>Translator</label>
+      <div class="note">Turns the captions into Spanish on this computer. Marian is quick and literal. LLM reads more naturally but is slower and needs much more memory. A change needs a restart.</div>
       <select data-k="translate">
         <option value="off">Off (English only)</option>
         <option value="marian">Marian: small and fast</option>
         <option value="llm">LLM (MLX): more natural</option>
       </select>
-      <label>Model (blank = default for that translator)</label>
+      <label>Model</label>
+      <div class="note">Leave blank to use the translator's usual model.</div>
       <input type="text" data-k="translate_model" list="tmodels">
       <datalist id="tmodels">
         <option value="Helsinki-NLP/opus-mt-en-es">
         <option value="mlx-community/Qwen2.5-7B-Instruct-4bit">
         <option value="mlx-community/Qwen2.5-3B-Instruct-4bit">
       </datalist>
-      <label>Glossary (one per line: English =&gt; Spanish)</label>
+      <label>Glossary</label>
+      <div class="note">Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.</div>
       <textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos&#10;Pastor Jon =&gt; Pastor Jon"></textarea>
       <label class="sw"><input type="checkbox" data-k="translate_group"> Retranslate the whole sentence when a line continues (smoother Spanish)</label>
-      <div class="note">Viewers get an English / Español button. Spanish appears about a second after the English; until then they see the English dimmed.</div>
+      <div class="note">On: when a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish text may change.</div>
+      <div class="note">With a translator on, phones get an English / Español switch. Spanish follows the English by a moment; until then it shows dimmed.</div>
     </div>
 
     <div class="card">
       <h2>Text clean-up</h2>
-      <label>Always correct (one per line: wrong =&gt; right)</label>
+      <label>Always correct</label>
+      <div class="note">Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored.</div>
       <textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>
-      <label>Ignore these phrases when they are the whole output (one per line)</label>
+      <label>Ignore these phrases</label>
+      <div class="note">One per line. A line is thrown away only when the whole of it is one of these. Common false phrases are already ignored.</div>
       <textarea data-k="blocklist" placeholder="thanks for watching"></textarea>
     </div>
 
@@ -1865,12 +1904,12 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label class="sw"><input type="checkbox" data-k="added_words"> Remove words added over silence</label>
       <div class="note">Whisper can finish a sentence for the speaker during a pause. A second check removes ending words it is very unsure of that have no sound under them. It never adds words. Transcribes most lines twice, so captions take longer.</div>
       <label class="sw"><input type="checkbox" data-k="band_filter"> Over music, keep only text the model is sure of</label>
-      <div class="note">While music is detected, drops guessed lyrics and other low-confidence text. Speech over a band that the model is confident about still passes.</div>
+      <div class="note">While music is detected, drops guessed lyrics and other low-confidence text. Detection can also react to fast speech, so the <em>Recommended</em> profile leaves this off.</div>
       <label class="sw"><input type="checkbox" data-k="drop_annotations"> Hide sound descriptions like [Music] and &#9834;</label>
       <div class="note">Whisper labels non-speech sounds. Viewers do not need them.</div>
 
       <details>
-        <summary>Advanced: filter thresholds</summary>
+        <summary>More: filter thresholds</summary>
         <label>Music needs the line to be louder than (dB)</label>
         <div class="note">A quiet room can look &ldquo;steady&rdquo; too. Below this level nothing counts as music. Changing it turns Auto detection off.</div>
         <input type="number" data-k="band_min_level_db" min="-60" max="0" step="1">
@@ -1895,16 +1934,21 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card">
       <h2>Viewer page</h2>
-      <label>Title</label><input type="text" data-k="title">
-      <label>Announcement banner (blank = none)</label><input type="text" data-k="banner" placeholder="Welcome! Service starts at 10:00">
-      <label>Text shown to viewers while muted (blank = nothing)</label><input type="text" data-k="pause_label">
-      <div class="note" id="viewers"></div>
-      <div class="note" id="relayState"></div>
+      <label>Title</label>
+      <div class="note">The name at the top of the phone page and on its browser tab.</div>
+      <input type="text" data-k="title">
+      <label>Announcement banner</label>
+      <div class="note">A message shown above the captions on phones. Blank = none.</div><input type="text" data-k="banner" placeholder="Welcome! Service starts at 10:00">
+      <label>Message while muted</label>
+      <div class="note">What phones show while captions are muted. Blank = nothing.</div><input type="text" data-k="pause_label">
+      <div class="note dup" id="viewers"></div>
+      <div class="note dup" id="relayState"></div>
     </div>
 
     <div class="card">
       <h2>Branding</h2>
-      <label>Logo <span class="note">(PNG, JPEG, WebP, GIF or SVG, under 2 MB)</span></label>
+      <label>Logo</label>
+      <div class="note">Shown at the top of the phone page. PNG, JPEG, WebP, GIF or SVG, under 2 MB.</div>
       <div class="row" style="justify-content:flex-start;gap:12px">
         <div class="logobox"><img id="logoPrev" alt=""><span id="noLogo" class="note">No logo</span></div>
         <div>
@@ -1913,20 +1957,26 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         </div>
       </div>
       <label>Logo height <output id="lsv"></output> px</label>
+      <div class="note">How tall the logo is on phones.</div>
       <input type="range" data-k="logo_size" min="20" max="80" step="2">
-      <label class="sw" style="margin-top:10px"><input type="checkbox" data-k="logo_plate"> White background behind the logo (helps in dark mode)</label>
+      <label class="sw" style="margin-top:10px"><input type="checkbox" data-k="logo_plate"> White background behind the logo</label>
+      <div class="note">Helps a dark logo show up on the dark page.</div>
       <label class="sw" style="margin-top:8px"><input type="checkbox" data-k="show_title"> Show the title text next to the logo</label>
-      <label>Accent color <span class="note">(top bar, banner, "Jump to live" button)</span></label>
+      <div class="note">Untick if the logo already includes the name. The title always shows when there is no logo.</div>
+      <label>Accent color</label>
+      <div class="note">Highlight color on the phone page: top line, banner and "Jump to live" button.</div>
       <input type="color" data-k="accent" style="width:64px;height:36px;padding:2px">
     </div>
 
     <div class="card span">
       <div class="row"><h2>Filtered out (viewers never see these)</h2><button id="bDropClear">Clear</button></div>
+      <div class="note">Text the filters removed, with the reason. If real speech shows up here, loosen the filter named.</div>
       <div id="dropped"></div>
     </div>
 
-    <div class="card span">
-      <div class="row"><h2>What viewers are seeing</h2><span id="lagv" class="note"></span></div>
+    <div class="card span dup">
+      <div class="row"><h2>Captions with Spanish and delay</h2><span id="lagv" class="note"></span></div>
+      <div class="note">For checking quality: each line with its delay in seconds, and the Spanish when translation is on.</div>
       <div id="lines"></div>
       <div id="partial"></div>
     </div>
@@ -1936,6 +1986,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 (function(){
   var $=function(id){return document.getElementById(id)};
   var S={},E={},DEV=[],timers={};
+  var inApp=location.hash==='#app';   // opened from the app: hide what its own screens have
   var HDR={'X-Requested-With':'operator','Content-Type':'application/json'};
   var MAXG=30;
   var OUT={threshold_db:'thrv',logo_size:'lsv',vad_threshold:'vtv',max_no_speech:'nsv',min_logprob:'lpv',max_compression:'crv'};
@@ -1997,7 +2048,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     $('bSchedSave').disabled=true;schedNote('Saving\u2026');
     api('/api/settings',{schedule:list}).then(function(s){
       schedDirty=false;schedSeen=null;applyState(s);
-      schedNote(s.settings.schedule_on?'Saved.':'Saved, but the schedule is off. Tick the box above to use it.');
+      schedNote(s.settings.schedule_on?'Saved.':'Saved, but the schedule is off. '+(inApp?'Turn on Start and stop automatically on the Schedule page.':'Tick the box above to use it.'));
     }).catch(function(e){$('bSchedSave').disabled=false;schedNote('Not saved: '+e.message,true)});
   }
   $('bSchedSave').onclick=saveSchedule;
@@ -2115,7 +2166,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   function moveMark(v){$('mark').style.left=Math.max(0,Math.min(100,(v+80)/80*100))+'%'}
 
   // ---- Planning Center ----------------------------------------------------------
-  if(location.hash==='#app')$('backApp').style.display='block';
+  if(inApp){$('backApp').style.display='block';document.body.className='app';$('pageName').textContent='Advanced settings'}
   $('pcoRedirect').textContent='http://localhost:'+(location.port||80)+'/pco/callback';
   function pcoNote(t,bad){var n=$('pcoMsg');n.textContent=t||'';n.style.color=bad?'var(--bad)':''}
   function line(parent,text,button,onclick,depth){
@@ -2283,6 +2334,10 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     pill.className='pill'+(st==='running'?' run':st==='monitoring'||st==='loading'?' mon':'');
     var idle=st==='stopped';
     $('bStart').disabled=!idle;$('bMon').disabled=!idle;$('bStop').disabled=idle;
+    if(inApp){
+      var mon=st==='monitoring';
+      $('bMon').disabled=!(idle||mon);$('bMon').textContent=mon?'Stop monitoring':'Monitor input only';
+    }
     $('bRestart').style.display=(E.pending_restart&&!idle)?'inline-block':'none';
     $('err').textContent=E.error||'';
     $('warn').textContent=E.warning||'';
@@ -2293,7 +2348,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     if(idle){$('fill').style.width='0';$('fill').className='';$('db').textContent='— dBFS'}
   }
   function act(path){return function(){msg('');api(path,{}).then(applyState).catch(function(e){msg(e.message)})}}
-  $('bStart').onclick=act('/api/start');$('bMon').onclick=act('/api/monitor');
+  $('bStart').onclick=act('/api/start');
+  $('bMon').onclick=function(){act(inApp&&E.state==='monitoring'?'/api/stop':'/api/monitor')()};
   $('bStop').onclick=act('/api/stop');$('bRestart').onclick=act('/api/restart');
   $('bClear').onclick=function(){$('lines').textContent='';act('/api/clear')()};
 
@@ -2311,7 +2367,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
   function updatePause(){
     var b=$('bPause'),p=!!S.paused;
-    b.className=p?'on':'';
+    b.className='dup'+(p?' on':'');
     b.innerHTML=p?'&#9654; Unmute captions (M)':'&#9208; Mute captions (M)';
   }
   $('bPause').onclick=function(){
@@ -2319,7 +2375,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     save('paused',!!S.paused,0);
   };
   document.addEventListener('keydown',function(e){
-    if((e.key!=='m'&&e.key!=='M')||e.ctrlKey||e.metaKey||e.altKey)return;
+    if(inApp||(e.key!=='m'&&e.key!=='M')||e.ctrlKey||e.metaKey||e.altKey)return;
     var t=e.target&&e.target.tagName;
     if(t==='INPUT'||t==='TEXTAREA'||t==='SELECT')return;
     e.preventDefault();$('bPause').click();

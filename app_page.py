@@ -38,6 +38,7 @@ h2{margin:0;font-size:11px;font-weight:600;color:var(--dim)}
 .btn{height:28px;padding:0 12px;border-radius:6px;border:1px solid #ffffff24;background:#ffffff17;color:var(--ink);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 .btn:disabled{opacity:.45;cursor:default}
 .pill{height:36px;padding:0 18px;border-radius:18px;border:1px solid transparent;background:var(--btn);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+a.pill{display:inline-flex;align-items:center;text-decoration:none}
 .big{font-size:22px;font-weight:600}
 #note{display:none;padding:8px 12px;border-radius:8px;border:1px solid var(--red);background:rgba(90,14,32,.55)}
 .hero{display:flex;flex-wrap:wrap;gap:28px;align-items:center;padding:8px 6px}
@@ -58,6 +59,9 @@ h2{margin:0;font-size:11px;font-weight:600;color:var(--dim)}
 #captions{flex:1 1 120px;min-height:80px;overflow:auto;display:flex;flex-direction:column}
 .line{display:flex;gap:14px;padding:6px 0;border-bottom:1px solid #ffffff12}
 .line time{width:62px;flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
+.line .en{flex:6 1 0;min-width:0;overflow-wrap:anywhere}
+.line .es{flex:4 1 0;min-width:0;overflow-wrap:anywhere}
+#langs{display:none;border-bottom:0;padding:0;font-size:11px;font-weight:600;color:var(--dim)}
 .edge{border:1.5px solid transparent;border-radius:14px;padding:16px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;display:flex;flex-wrap:wrap;gap:18px;align-items:center}
 .art{flex:none;width:200px;max-width:100%;aspect-ratio:16/9;border-radius:8px;background:linear-gradient(110deg,#2c0f63,#5b1fa6 55%,#8e2f8c);object-fit:cover}
 .times{display:flex;gap:8px;flex-wrap:wrap;list-style:none;margin:0;padding:0}
@@ -107,8 +111,9 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     <div id="warnings" role="status"></div>
     <div class="box" id="onPhones" style="flex:1 1 160px">
       <h2 id="onPhonesTitle">On phones now</h2>
+      <div class="line" id="langs" aria-hidden="true"><time></time><span class="en">English</span><span class="es">Spanish</span></div>
       <div id="captions"></div>
-      <div class="row" style="justify-content:flex-end"><button class="btn" id="bPause">Mute captions</button><button class="btn" id="bClear">Clear screen</button></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn" id="bStop">Stop captions</button><button class="btn" id="bPause">Mute captions</button><button class="btn" id="bClear">Clear screen</button></div>
     </div>
   </section>
 
@@ -116,8 +121,8 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     <div class="row between"><h1>Schedule</h1><label class="row" style="gap:8px"><input type="checkbox" id="autoOn">Start and stop automatically</label></div>
     <div class="dim" id="schedLine"></div>
     <div id="planCard"></div>
+    <div class="row"><a class="pill" href="/#app" title="Add times from Planning Center or weekly times">Add</a><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span></div>
     <div class="box"><h2>Coming up · caption times</h2><div id="coming"></div></div>
-    <div class="row"><a class="btn" href="/#app">Add from Planning Center or weekly times</a><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span></div>
   </section>
 
   <section class="page" id="set">
@@ -140,7 +145,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       <div class="item"><span class="k">Names in captions</span><span class="v">Up to 5 scheduled people per service; pick them on Schedule</span></div>
     </div>
     <div class="box"><h2>Everything else</h2>
-      <div class="item"><span class="k">All settings</span><span class="v">Captions, translation, phone page, filters, models, log</span><a class="btn" href="/#app">Open</a></div>
+      <div class="item"><span class="k">Advanced settings</span><span class="v">Sound, schedule times, Planning Center, translation, phone page, filters and models</span><a class="btn" href="/#app">Open</a></div>
       <div class="item"><span class="k">Version</span><span class="v" id="versions"></span></div>
     </div>
   </section>
@@ -149,7 +154,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
 
 <script>
 (function(){
-  var S=null,P=null,level={db:-80,speaking:false},glow=0,lyricsUp=false,musicAt=0,spokeAt=0,lines=[],view='full',heroKey='',cardKey='',failed=0;
+  var S=null,P=null,level={db:-80,speaking:false},glow=0,lyricsUp=false,musicAt=0,spokeAt=0,lines=[],linesKey='',view='full',heroKey='',cardKey='',failed=0;
   try{view=localStorage.getItem('captionsView')==='slim'?'slim':'full'}catch(e){}
   function $(id){return document.getElementById(id)}
   function h(tag,attrs){
@@ -409,7 +414,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     $('campus').textContent=S.settings.campus_name||'';
     ['church','campus'].forEach(function(k){var i=$(k+'Name');if(document.activeElement!==i)i.value=S.settings[k+'_name']||''});
     var bad=[];
-    if(!S.settings.publish)bad.push('Captions are not being sent to phones. Turn on Publish to viewers under Settings, All settings.');
+    if(!S.settings.publish)bad.push('Captions are not being sent to phones. Turn on Publish to viewers under Settings, Advanced settings.');
     if(S.public_url&&relay.indexOf('not connected')===0)bad.push('The public link is offline.');
     if(P&&P.error)bad.push('Planning Center: '+P.error);
     else if(P&&!P.signed_in&&P.links.length)bad.push('Planning Center is signed out.');
@@ -440,14 +445,24 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     $('bPause').style.display=kind()==='live'?'':'none';
     $('bPause').textContent=paused?'Unmute captions':'Mute captions';
     $('bPause').className=paused?'pill':'btn';  // stands out while muted, so it isn't forgotten
+    $('bStop').style.display=(kind()==='live'||kind()==='loading')&&S.schedule.by_hand?'':'none';
+    renderLines();
     $('onPhonesTitle').textContent=shown?'On phones now':'Not sent to phones · captions heard';
     $('onPhones').style.display=(kind()==='ready')?'none':'flex';
     $('vFull').setAttribute('aria-pressed',view==='full');$('vSlim').setAttribute('aria-pressed',view==='slim');
   }
   function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule()}
   function renderLines(){
-    var box=$('captions');box.textContent='';
-    lines.forEach(function(l,i){box.appendChild(h('div',{class:'line'},h('time',{text:l.t}),h('span',{text:l.text,class:i<lines.length-1?'dim':''})))});
+    var box=$('captions'),two=!!(S&&S.settings.translate!=='off');
+    var key=JSON.stringify([two,lines]);
+    $('langs').style.display=two?'flex':'none';
+    if(key===linesKey)return;       // leave the scroll position alone while nothing changes
+    linesKey=key;box.textContent='';
+    lines.forEach(function(l,i){
+      var dim=i<lines.length-1?' dim':'';
+      box.appendChild(h('div',{class:'line'},h('time',{text:l.t}),h('span',{text:l.text,class:'en'+dim}),
+        two?h('span',{text:l.es,class:'es'+dim,lang:'es'}):null));
+    });
     box.scrollTop=box.scrollHeight;
   }
 
@@ -467,6 +482,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     };
   });
   $('bPause').onclick=function(){setting('paused',!S.settings.paused)};
+  $('bStop').onclick=function(){if(confirm('Stop captions? Phones will stop receiving them.'))act('/api/stop')};
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};
@@ -490,8 +506,14 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     else if(ev.type==='lyrics'){lyricsUp=ev.live}
     else if(ev.type==='state'&&S){var was=S.engine.state;S.engine=ev;if(was!==ev.state)load();render()}
     else if(ev.type==='final'&&ev.text){
-      lines.push({t:new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'}).replace(/\s?[AP]M$/i,''),text:ev.text});
+      // the same line again means the page reconnected: don't list it twice
+      if(lines.some(function(l){return l.seq===ev.seq&&l.text===ev.text}))return;
+      lines.push({seq:ev.seq,text:ev.text,es:'',t:new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'}).replace(/\s?[AP]M$/i,'')});
       while(lines.length>40)lines.shift();renderLines();
+    }else if(ev.type==='translation'&&ev.keys){
+      // one sentence over several lines is translated as a whole: it sits beside the first
+      ev.keys.forEach(function(k,i){lines.forEach(function(l){if(l.seq===k)l.es=i?'':ev.es})});
+      renderLines();
     }
   };
   setInterval(function(){if(S)paintLevel()},120);

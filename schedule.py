@@ -80,6 +80,7 @@ class Scheduler:
         self.dated = lambda: []  # extra (start, end) times, e.g. from Planning Center
         self.inside = False     # we were inside a scheduled time at the last tick
         self.held = False       # the operator stopped captions during this scheduled time
+        self.by_hand = False    # captions were started by hand, so the app offers Stop
         self.down_since = None
         self.last_failure = ""
         self._quit = threading.Event()
@@ -136,6 +137,7 @@ class Scheduler:
         self.engine.pub_hub.publish({"type": "clear"})
 
     def _start(self):
+        self.by_hand = False
         print("[schedule] starting captions")
         self.engine.refresh_devices()
         self.engine.start(True)
@@ -143,6 +145,8 @@ class Scheduler:
     def operator(self, action):
         """Call before carrying out a button press: "start", "stop" or "monitor"."""
         with self.lock:
+            if action == "start":  # not "retry now" for a service the schedule is running
+                self.by_hand = not self.inside or self.held
             self.held = action != "start" and self.inside
             self.down_since = None
 
@@ -159,7 +163,7 @@ class Scheduler:
             weekly = windows(clean_entries(self.s.d.get("schedule") or []), now)
         except (ValueError, TypeError):
             window, ws, weekly = None, [], []
-        return {"on": bool(self.s.d.get("schedule_on")), "held": self.held, "now": iso(self.now()),
+        return {"on": bool(self.s.d.get("schedule_on")), "held": self.held, "by_hand": self.by_hand, "now": iso(self.now()),
                 "window": [iso(window[0]), iso(window[1])] if window else None,
                 "next": next(([iso(a), iso(b)] for a, b in ws if a > self.now()), None),
                 "weekly": [[iso(a), iso(b)] for a, b in weekly if b > self.now()][:12]}

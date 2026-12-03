@@ -204,7 +204,7 @@ class Lyrics:
         if not track_es:
             note_es = "No Spanish track found: Spanish phones see the English line"
         elif self.s.d.get("translate", "off") == "off":
-            note_es = "Turn on Spanish translation under All settings, or phones have no Spanish switch"
+            note_es = "Turn on Spanish translation under Advanced settings, or phones have no Spanish switch"
         return {"on": bool(host), "connected": self.connected(), "live": self.live, "note": note,
                 "tracks": sorted(self.lines), "track": self.track(), "track_es": track_es, "note_es": note_es}
 

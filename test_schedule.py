@@ -87,6 +87,9 @@ with tempfile.TemporaryDirectory() as tmp:
     wait(running)
 
     # Stop by hand stays stopped; Start by hand takes it back
+    assert not sch.by_hand                     # the schedule started these: the app offers no Stop
+    sch.operator("start")                      # "retry now" in a scheduled time is still the schedule's
+    assert not sch.by_hand
     sch.operator("stop")
     eng.stop()
     for _ in range(3):
@@ -94,6 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
         sch.tick()
     assert down() and sch.status().startswith("Stopped by hand")
     sch.operator("start")
+    assert sch.by_hand and sch.info()["by_hand"]
     eng.start(True)
     wait(running)
 
