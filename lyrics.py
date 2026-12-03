@@ -163,6 +163,7 @@ class Lyrics:
         if line:
             self.up_at = now
         live = bool(line) or bool(up and self.up_at is not None and now - self.up_at < HOLD)
+        self.engine.lyric_line = bool(line)
         if live != self.live:
             self.live = live
             self.engine.set_lyrics(live)

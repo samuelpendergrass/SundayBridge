@@ -236,7 +236,8 @@ run `deploy_relay.py` again outside service times.
 Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, type the address
 of the AbleSet computer (for example `playback.local` or its IP address).
 
-- While a lyric line is up and the song is playing, phones show the line and transcription stops.
+- While a lyric line is up and the song is playing, phones show the line instead of captions. What was
+  said just before a song, and from the moment its last line clears, is still captioned.
   A gap of more than 2 seconds, a stopped song, or losing AbleSet brings captions back.
 - The "1 line" lyrics track is picked by itself; change it under Settings if it picks another.
 - Lyrics only appear while captions are running, and Mute captions silences them too.

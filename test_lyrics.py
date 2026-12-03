@@ -56,15 +56,15 @@ assert eng.lyrics_on and got() == [("final", "made up line one")]
 send("two line version", track="2-line")
 send()
 assert got() == []                                      # other track, and no repeats
-cfg = server.Cfg(app.s.d, lambda: eng.lyrics_on)
-assert cfg.paused and not app.s.d["paused"]             # transcription stops, phones see no mute
+cfg = server.Cfg(app.s.d, eng.lyric_state)
+assert cfg.lyrics == "line" and not cfg.paused           # captions step aside, phones see no mute
 eng._emit({"type": "partial", "text": "a late guess", "id": 1, "lag": 0.1})
 assert got() == []
 send("")                                                # gap between lines: held briefly
-assert eng.lyrics_on
+assert eng.lyrics_on and cfg.lyrics == "gap"
 now[0] += lyrics.HOLD + 0.1
 send(playing=True)
-assert not eng.lyrics_on and not cfg.paused             # then captions come back
+assert not eng.lyrics_on and cfg.lyrics is None          # then captions come back
 send("made up line one")
 assert got() == [("final", "made up line one")]
 send(playing=False)
