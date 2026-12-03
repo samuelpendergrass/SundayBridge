@@ -358,6 +358,45 @@ def main():
     live.run(iter(gap), args, Tx())
     assert [f[2] for f in finals] == [False, False], finals
 
+    # lyrics: what was said before a song and right after it is captioned, the singing is not
+    def run_song(script):
+        """script: (lyric state, number of loud or quiet chunks, loud?)"""
+        a = types.SimpleNamespace(**vars(args))
+        heard = []
+
+        marks = []
+        a.lyrics_taken = lambda: marks.append(len(heard))
+
+        def src():
+            for state, n, on in script:
+                for _ in range(n):
+                    a.lyrics = state
+                    yield loud() if on else quiet()
+
+        class T(Tx):
+            def submit_final(self, uid, audio, cont=False):
+                heard.append(round(len(audio) / SR, 1))
+
+            def submit_mark(self, done):
+                done()
+
+        live.run(src(), a, T())
+        run_song.marks = marks
+        return heard
+
+    # talking right up to the first lyric, then 5 s of song: only the talking, at once
+    heard = run_song([(None, 20, True), ("line", 50, True)])
+    assert len(heard) == 1 and 1.8 <= heard[0] <= 2.2, heard
+    assert run_song.marks == [1], run_song.marks  # confirmed once, after that sentence went off
+    # a short gap between lines is singing too
+    assert run_song([("line", 20, True), ("gap", 15, True), ("line", 20, True)]) == []
+    # talking starts as the last lyric clears: the 2 s gap is part of the caption
+    heard = run_song([("line", 20, True), ("gap", 20, True), (None, 20, True), (None, 15, False)])
+    assert len(heard) == 1 and 4.0 <= heard[0] <= 4.5, heard
+    # talking that began and ended inside the gap is captioned too
+    heard = run_song([("line", 20, True), ("gap", 12, True), ("gap", 8, False), (None, 15, False)])
+    assert len(heard) == 1 and 1.2 <= heard[0] <= 1.8, heard
+
     # the transcriber passes the mark on to the caption event
     got = []
     tx = live.Transcriber(lambda a: "hello", got.append)

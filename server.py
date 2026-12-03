@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.31.0 Captioning keeps going around lyrics: the sentence before a song and the first words after
+         it are no longer lost. A song's first lyric waits for the sentence before it.
   1.30.0 Phones set to Spanish get lyrics from a Spanish lyrics track in Ableton, when there is one.
   1.29.0 Song lyrics from AbleSet (lyrics.py): while a line is up they are shown instead of captions.
   1.28.1 SundayBridge dashboard: the ring glows with the sound level, the watching count replaces the
@@ -101,7 +103,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.30.0"
+__version__ = "1.31.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -386,15 +388,20 @@ class Settings:
         return {k: v for k, v in self.d.items() if k != "operator_pin"}
 
 
+LYRIC_WAIT = 4.0  # longest the first lyric of a song waits for the sentence before it
+
+
 class Cfg:
     """Live attribute view of the settings dict, for live.run()."""
 
-    def __init__(self, d, hold=lambda: False):
-        self._d, self._hold = d, hold
+    def __init__(self, d, lyrics=lambda: None, lyrics_taken=None):
+        self._d, self._lyrics, self._taken = d, lyrics, lyrics_taken
 
     def __getattr__(self, k):
-        if k == "paused" and self._hold():
-            return True  # lyrics are up: transcribe nothing
+        if k == "lyrics":
+            return self._lyrics()  # see live.run
+        if k == "lyrics_taken":
+            return self._taken
         try:
             return self._d[k]
         except KeyError:
@@ -505,7 +512,10 @@ class Engine:
         self.thread, self.stop_evt = None, None
         self.state, self.error, self.pending_restart = "stopped", "", False
         self.transcribing = True
-        self.lyrics_on = False  # a song lyric is up (lyrics.py)
+        self.lyrics_on = False  # lyrics have the screens (lyrics.py)
+        self.lyric_line = False # and a lyric line is up right now
+        self._said_out = False  # the sentence before this song has been sent out
+        self._song_t = 0.0
         self.lags = deque(maxlen=20)
         self._last_level_t = 0.0
         self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
@@ -639,7 +649,7 @@ class Engine:
                 self.tx = tx
             source = self._make_source(stop)
             self._set_state("running" if transcribe else "monitoring")
-            live.run(source, Cfg(self.s.d, lambda: self.lyrics_on), tx or live.NullTranscriber(),
+            live.run(source, Cfg(self.s.d, self.lyric_state, self.lyrics_taken), tx or live.NullTranscriber(),
                      on_level=self._on_level, detector=self._detect)
         except Exception as e:  # noqa: BLE001
             error = f"{type(e).__name__}: {e}"
@@ -655,7 +665,20 @@ class Engine:
             self._set_state("stopped", error)
 
     # ---- lyrics -----------------------------------------------------------
+    def lyric_state(self):
+        return ("line" if self.lyric_line else "gap") if self.lyrics_on else None
+
+    def lyrics_taken(self):
+        self._said_out = True
+
+    def lyric_ready(self):
+        """False while the first lyric should wait for the last sentence before the song."""
+        return (self._said_out or self.tx is None
+                or time.monotonic() - self._song_t >= LYRIC_WAIT)
+
     def set_lyrics(self, on):
+        if on:
+            self._said_out, self._song_t = False, time.monotonic()
         self.lyrics_on = on
         if on:  # an unfinished guess at what was being said goes away
             self.op_hub.publish({"type": "partial", "text": ""})
@@ -666,7 +689,7 @@ class Engine:
         Put one lyric line on the screens, like a caption. It is not logged or machine translated.
         Returns the number phones know it by (0 if not sent to them), or None if it was not shown.
         """
-        if self.state != "running" or self.s.d["paused"]:
+        if self.state != "running" or self.s.d["paused"] or not self.lyric_ready():
             return None
         self.op_hub.publish({"type": "final", "text": line, "lag": 0.0, "lyric": True})
         if not self.s.d["publish"]:
