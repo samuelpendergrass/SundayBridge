@@ -75,6 +75,43 @@ now[0] += lyrics.LOST + 1
 ly.tick()
 assert not eng.lyrics_on                                # AbleSet gone: captions
 
+# the first lyric waits for the sentence said before the song, so nothing lands under it
+import threading
+import time
+import types
+
+import live
+import numpy as np
+
+send(playing=False)
+got()
+release = threading.Event()
+
+
+def slow(audio):
+    release.wait(5)
+    return "the last thing said"
+
+
+eng.tx = live.Transcriber(slow, eng._emit)
+eng.tx.submit_final(7, np.zeros(live.SR, dtype=np.float32))   # still being transcribed
+send("held first line", playing=True)
+eng.tx.submit_mark(eng.lyrics_taken)                          # what live.run does as the song starts
+send()
+assert eng.lyrics_on and got() == []
+release.set()
+eng.tx.wait_idle()
+send()
+assert got() == [("final", "the last thing said"), ("final", "held first line")]
+send(playing=False)
+send("stuck first line", playing=True)                        # never confirmed: do not wait for ever
+assert got() == []
+eng._song_t -= server.LYRIC_WAIT
+send()
+assert got() == [("final", "stuck first line")]
+eng.tx.close()
+eng.tx = None
+
 app.s.update({"paused": True})
 send("muted line", playing=True)
 assert got() == []                                      # muted: nothing

@@ -364,6 +364,9 @@ def main():
         a = types.SimpleNamespace(**vars(args))
         heard = []
 
+        marks = []
+        a.lyrics_taken = lambda: marks.append(len(heard))
+
         def src():
             for state, n, on in script:
                 for _ in range(n):
@@ -374,12 +377,17 @@ def main():
             def submit_final(self, uid, audio, cont=False):
                 heard.append(round(len(audio) / SR, 1))
 
+            def submit_mark(self, done):
+                done()
+
         live.run(src(), a, T())
+        run_song.marks = marks
         return heard
 
     # talking right up to the first lyric, then 5 s of song: only the talking, at once
     heard = run_song([(None, 20, True), ("line", 50, True)])
     assert len(heard) == 1 and 1.8 <= heard[0] <= 2.2, heard
+    assert run_song.marks == [1], run_song.marks  # confirmed once, after that sentence went off
     # a short gap between lines is singing too
     assert run_song([("line", 20, True), ("gap", 15, True), ("line", 20, True)]) == []
     # talking starts as the last lyric clears: the 2 s gap is part of the caption

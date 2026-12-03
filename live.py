@@ -203,6 +203,12 @@ class Transcriber(threading.Thread):
             self.finals.append((uid, audio, time.time(), cont))
             self.cv.notify_all()
 
+    def submit_mark(self, done):
+        """Call done() once every line submitted before this has been sent out."""
+        with self.cv:
+            self.finals.append((None, done, 0.0, False))
+            self.cv.notify_all()
+
     def submit_partial(self, uid, audio):
         with self.cv:
             self.partial = (uid, audio, time.time())
@@ -236,6 +242,12 @@ class Transcriber(threading.Thread):
                     cont = False
                     self.partial = None
                 self.busy = True
+            if kind == "final" and uid is None:  # a mark (submit_mark), not audio
+                audio()
+                with self.cv:
+                    self.busy = False
+                    self.cv.notify_all()
+                continue
             self.kind = kind  # lets the filter know whether this is a preview or a final
             try:
                 text = self.fn(audio)
@@ -263,6 +275,9 @@ class NullTranscriber:
 
     def submit_partial(self, uid, audio):
         pass
+
+    def submit_mark(self, done):
+        done()
 
     def wait_idle(self):
         pass
@@ -790,6 +805,7 @@ def run(source, args, tx, on_level=None, detector=None):
     args.paused (optional): while true nothing is transcribed (muted).
     args.lyrics (optional): "line" while a song lyric is on screen, "gap" for the moment after
     one, before it is known whether the song carries on; None otherwise.
+    args.lyrics_taken (optional): called, through tx, once what was said before a song is out.
     """
     preroll, preroll_n = deque(), 0
     buf, n_buf = [], 0
@@ -797,6 +813,7 @@ def run(source, args, tx, on_level=None, detector=None):
     uid, last_partial = 0, 0.0
     cont = False  # the current utterance continues a sentence cut by the length limit
     held = []     # audio from a gap after a lyric: speech if the lyrics don't come back
+    in_song = False
 
     def finish(trim_silence):
         nonlocal buf, n_buf, in_speech, silence
@@ -896,6 +913,7 @@ def run(source, args, tx, on_level=None, detector=None):
             # Muted: keep metering, but start over and transcribe nothing.
             reset()
             held.clear()
+            in_song = False
             if on_level:
                 on_level(level, False, False, prob)
             continue
@@ -905,6 +923,10 @@ def run(source, args, tx, on_level=None, detector=None):
             if in_speech and buf:
                 finish(silence)  # said before the song began: caption it
             reset()
+            taken = getattr(args, "lyrics_taken", None)
+            if taken and not in_song:
+                tx.submit_mark(taken)  # the first lyric waits for the sentence above
+            in_song = True
             if lyrics == "gap":
                 held.append((chunk, dur, loud))
             else:
@@ -913,6 +935,7 @@ def run(source, args, tx, on_level=None, detector=None):
                 on_level(level, False, False, prob)
             continue
 
+        in_song = False
         if on_level:
             on_level(level, loud, in_speech, prob)
         for earlier in held:     # the lyrics are over: that gap was the start of what follows
