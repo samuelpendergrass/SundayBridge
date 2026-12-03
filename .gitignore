@@ -27,3 +27,6 @@ settings.json
 
 # macOS
 .DS_Store
+
+# Captions log
+transcript.jsonl

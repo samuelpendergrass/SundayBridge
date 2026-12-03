@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""SundayBridge: the window's sign-in, plan details, menu bar contents and start at login."""
+import plistlib
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import planning
+import server
+import sundaybridge as sb
+
+tmp = Path(tempfile.mkdtemp())
+app = server.build(tmp / "settings.json", lambda *a: (lambda audio: ""), None, tmp / "log.jsonl")
+pub, op = server.serve(app, ("127.0.0.1", 0), ("127.0.0.1", 0))
+base = f"http://127.0.0.1:{op.server_address[1]}"
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None
+
+
+def get(path, cookie="", root=base):
+    req = urllib.request.Request(root + path, headers={"Cookie": cookie} if cookie else {})
+    try:
+        with urllib.request.build_opener(Stay).open(req, timeout=10) as r:
+            return r.status, r.headers, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read().decode()
+
+
+# without the Mac app there is no key, so no cookie or address gets in
+assert get("/app")[0] == 401 and get("/app?key=")[0] == 401
+assert get("/app", "captions_app=")[0] == 401
+app.local_key = "secret-key"
+assert get("/app?key=wrong")[0] == 401 and get("/app", "captions_app=wrong")[0] == 401
+code, headers, _ = get("/app?key=secret-key")
+assert code == 302 and headers["Location"] == "/app"
+assert "HttpOnly" in headers["Set-Cookie"] and "SameSite=Strict" in headers["Set-Cookie"]
+code, _, page = get("/app", "captions_app=secret-key")
+assert code == 200 and "<title>SundayBridge</title>" in page
+assert get("/api/state", "captions_app=secret-key")[0] == 200
+assert get("/app", 'bad"cookie; captions_app=x')[0] == 401
+
+# the name never reaches phones
+viewer = get("/", root=f"http://127.0.0.1:{pub.server_address[1]}")[2]
+assert "sundaybridge" not in viewer.lower() and "<title>Live Captions</title>" in viewer
+
+# plan title, series and artwork
+plan = {"attributes": {"title": "The Light", "series_title": "Advent"},
+        "relationships": {"series": {"data": {"type": "Series", "id": "9"}}}}
+series = [{"type": "Series", "id": "9", "attributes": {"artwork_for_dashboard": "https://x/a.jpg"}}]
+assert planning.plan_info(plan, series) == {"title": "The Light", "series": "Advent", "art": "https://x/a.jpg"}
+series[0]["attributes"]["artwork_for_dashboard"] = "javascript:alert(1)"
+assert planning.plan_info(plan, series)["art"] == ""
+assert planning.plan_info({}) == {"title": "", "series": "", "art": ""}
+
+
+# menu bar
+def state(engine="stopped", error="", window=None, paused=False, held=False):
+    return {"engine": {"state": engine, "error": error, "viewers": 1}, "public_url": "https://x/c/",
+            "settings": {"paused": paused},
+            "schedule": {"on": True, "window": window, "held": held}}
+
+
+acts = lambda m: [i[1] for i in m[2] if i]
+live = sb.menu_model(state("running"), "The Light")
+assert live[0] == "circle.fill" and live[1] == "Live · The Light · 1 phone"
+assert acts(live) == ["open", "pause", "stop", "copy", "login", "quit"]
+assert sb.menu_model(state("running", paused=True), "")[1].startswith("Paused · Captions")
+ready = sb.menu_model(state(), "")
+assert ready[0] == "circle" and acts(ready) == ["open", "start", "copy", "login", "quit"]
+assert sb.kind(state(error="no input")) == "problem" and sb.kind(state(window=["a", "b"])) == "problem"
+assert sb.kind(state(window=["a", "b"], held=True)) == "ready"
+assert sb.kind(app.state_for_menu()) == "ready"
+
+# start at login replaces the older server-only starter
+agents, ran = tmp / "agents", []
+agents.mkdir()
+(agents / f"{sb.OLD_LABEL}.plist").write_bytes(b"old")
+sb.set_start_at_login(True, agents, lambda *a, **k: ran.append(a[0]))
+made = plistlib.loads((agents / f"{sb.LABEL}.plist").read_bytes())
+assert made["ProgramArguments"][1].endswith("sundaybridge.py") and made["KeepAlive"] == {"SuccessfulExit": False}
+assert not (agents / f"{sb.OLD_LABEL}.plist").exists() and ran[0][:2] == ["launchctl", "bootout"]
+sb.set_start_at_login(False, agents)
+assert not sb.starts_at_login(agents)
+print("app ok")

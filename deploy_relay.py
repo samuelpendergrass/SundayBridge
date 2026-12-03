@@ -13,6 +13,9 @@ CAMPUS is the last part of the public link, e.g. north gives https://DOMAIN/nort
 Running it again for any campus also updates the code for all of them, and restarts them,
 so don't run it during a service.
 
+It stops and asks you to type the campus name before anything that could harm another campus:
+using a name that already exists for a different Mac, changing the domain, or removing a campus.
+
 First point the domain at the droplet's IP address (an A record), and be able to
 `ssh root@DROPLET_IP`. Use a droplet that does nothing else: this replaces its Caddy settings.
 """
@@ -26,7 +29,7 @@ import relay_host
 
 HERE = Path(__file__).resolve().parent
 FILES = ["relay.py", "relay_host.py", "server.py", "live.py", "translate.py", "schedule.py",
-         "push.py", "pco.py", "planning.py", "bench.py"]
+         "push.py", "pco.py", "planning.py", "bench.py", "app_page.py"]
 
 # everything but the final answer goes to stderr, so stdout is just the JSON
 SETUP = """set -eu
@@ -57,9 +60,60 @@ def parse(argv):
     return host, domain, name, flags
 
 
+# what is on the droplet already: one campus per line, then the Caddy settings
+LOOK = "for f in /etc/captions-relay/*.env; do [ -e \"$f\" ] && basename \"$f\" .env; done; echo ---; cat /etc/caddy/Caddyfile 2>/dev/null || true"
+
+
+def read_droplet(text):
+    """(campus names, the domain in use or "") from the output of LOOK."""
+    names, _, caddy = text.partition("---")
+    first = re.search(r"^(\S+) \{", caddy, re.M)
+    domain = first.group(1) if first and relay_host.DOMAIN.fullmatch(first.group(1)) else ""
+    return names.split(), domain
+
+
+def my_link(folder=HERE):
+    """The campus link this Mac publishes to now, or ""."""
+    try:
+        return json.loads((Path(folder) / "relay.json").read_text(encoding="utf-8"))["url"].rstrip("/")
+    except (OSError, ValueError, KeyError, AttributeError):
+        return ""
+
+
+def dangers(name, domain, flags, campuses, current_domain, mine):
+    """What this run could break for someone else, in words. Empty when it is safe."""
+    out = []
+    others = [c for c in campuses if c != name]
+    if "--remove" in flags:
+        out.append(f"This REMOVES the campus '{name}'. Its public link stops working.")
+    elif name in campuses and ("--other-mac" in flags or not mine.endswith(f"/{name}")):
+        out.append(f"The campus '{name}' ALREADY EXISTS. This hands out its key: if another Mac is using "
+                   "it, the two will overwrite each other's captions on that public link.")
+    if current_domain and domain != current_domain and (others or name in campuses):
+        out.append(f"The server uses {current_domain}. Changing it to {domain} BREAKS the link of every "
+                   "campus until each Mac is set up again.")
+    return out
+
+
+def confirm(name, problems, ask=input):
+    print("\n" + "!" * 70)
+    for p in problems:
+        print(f"WARNING: {p}")
+    print("!" * 70)
+    try:
+        typed = ask(f"\nTo go ahead, type the campus name ({name}). Anything else stops: ")
+    except (EOFError, KeyboardInterrupt):
+        typed = ""
+    return typed.strip() == name
+
+
 def main():
     host, domain, name, flags = parse(sys.argv[1:])
     remove = "--remove" in flags
+    seen = subprocess.run(["ssh", host, LOOK], check=True, text=True, stdout=subprocess.PIPE).stdout
+    problems = dangers(name, domain, flags, *read_droplet(seen), my_link())
+    if problems and not confirm(name, problems):
+        sys.exit("Stopped. Nothing was changed.")
     subprocess.run(["ssh", host, "mkdir -p /opt/captions"], check=True)
     subprocess.run(["scp", "-q", *[str(HERE / f) for f in FILES], f"{host}:/opt/captions/"], check=True)
     script = SETUP.format(action="remove" if remove else "add", name=name, domain=domain)

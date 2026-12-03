@@ -211,6 +211,26 @@ person is on. Their names are added to the transcription hint so they are spelle
 service type and time and filled in on later plans, so check the pills when someone new is
 scheduled. Removing a person affects that plan only; **Forget** stops a position being filled in.
 
+## SundayBridge, the Mac app (server 1.28.0)
+
+The same server with a menu bar icon and its own window. In the project folder, inside `.venv`:
+
+    pip install pyobjc-framework-Cocoa pyobjc-framework-WebKit
+    python autostart_mac.py uninstall     # only if you installed it before
+    python sundaybridge.py
+
+- Menu bar icon: filled circle is live, ring is ready, triangle is a problem.
+- Closing the window keeps captions running. Quit from the menu bar; it asks first while live.
+- "Start at login" is in the menu bar and takes effect at the next login.
+- Operator controls work on this Mac only. To use the operator page from another computer, run
+  `server.py` instead.
+- The window has Dashboard, Schedule and Settings. "All settings" opens the older operator page.
+- The viewer page phones see is unchanged and is still called Live Captions.
+
+`deploy_relay.py` now asks you to type the campus name before it reuses a campus that exists for
+another Mac, changes the server's domain, or removes a campus. To add `app_page.py` to the relay,
+run `deploy_relay.py` again outside service times.
+
 ## Next phases
 
 2. Live capture from Dante Virtual Soundcard + VAD + rolling transcription

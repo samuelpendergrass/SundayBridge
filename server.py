@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.28.0 SundayBridge: a Mac app (sundaybridge.py) with a menu bar icon and a window (app_page.py).
+         deploy_relay.py now warns before it could harm another campus.
   1.27.0 Up to five people per service time, picked from those scheduled in Planning Center, are added
          to the transcription hint so their names are spelled right more often (needs live.py 1.9.12).
   1.26.0 Planning Center: sign in, link service types or folders (and one-off plans), and their service
@@ -94,7 +96,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.27.0"
+__version__ = "1.28.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -109,12 +111,14 @@ import threading
 import time
 import urllib.parse
 from collections import deque
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
 
 import live
+import app_page
 import planning
 import push
 import schedule
@@ -181,6 +185,7 @@ DEFAULTS = {
     "prompt_names": "",  # worked out by planning.py; never saved
     # viewers
     "show_guess": False,
+    "campus_name": "",  # shown in the app's window
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
     "accent": "#ff9a1f", "show_title": True, "logo_size": 36, "logo_plate": False,
@@ -216,7 +221,7 @@ SPEC = {
     "show_guess": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
-    "publish": ("bool",), "title": ("str",), "banner": ("str",),
+    "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }
@@ -787,6 +792,9 @@ class App:
         self.logo_path = Path(logo_path or HERE / "logo.dat")
         self.scheduler = schedule.Scheduler(settings, engine)
         self.relay = None  # push.Pusher when relay.json exists
+        self.relay_url = ""  # the public link, when there is a relay
+        self.viewer_url = ""  # the link on this network
+        self.local_key = ""  # set by the Mac app: its window signs in with this instead of the PIN
         self.planning = planning.Planning(
             settings, pco_cache or Path(settings.path).with_name("pco_times.json"))
         self.scheduler.dated = self.planning.windows
@@ -821,6 +829,11 @@ class App:
         self.s.set_internal(logo_type="", logo_ver=int(time.time() * 1000))
         self.engine.after_settings({"logo"})
 
+    def state_for_menu(self):
+        """What the Mac app's menu needs; cheap enough to ask every second."""
+        return {"settings": self.s.public(), "engine": self.engine.snapshot(),
+                "schedule": self.scheduler.info(), "public_url": self.relay_url}
+
     def state(self):
         try:
             devices, dev_err = list_devices(), ""
@@ -830,6 +843,8 @@ class App:
                 "settings": self.s.public(), "engine": self.engine.snapshot(),
                 "schedule_status": self.scheduler.status(),
                 "relay_status": self.relay.status if self.relay else "not set up",
+                "public_url": self.relay_url, "viewer_url": self.viewer_url,
+                "schedule": self.scheduler.info(),
                 "devices": devices, "device_error": dev_err,
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
 
@@ -927,6 +942,13 @@ def make_operator_handler(app):
                 except Exception:  # noqa: BLE001
                     return False
                 return hmac.compare_digest(pw.encode(), app.pin.encode())
+            # the Mac app's own window: a cookie set from a one-time address, this computer only
+            if app.local_key and self._local():
+                try:
+                    cookie = SimpleCookie(self.headers.get("Cookie", "")).get("captions_app")
+                except CookieError:
+                    return False
+                return bool(cookie) and hmac.compare_digest(cookie.value.encode(), app.local_key.encode())
             return False
 
         def _deny(self):
@@ -940,8 +962,10 @@ def make_operator_handler(app):
             return f"http://localhost:{self.server.server_address[1]}/pco/callback"
 
         def _pco_page(self, text):
+            back = ("<a href='/app'>Back to SundayBridge</a>" if app.local_key
+                    else "<a href='/'>Back to the operator page</a>")
             send(self, 200, f"<!doctype html><meta charset=utf-8><title>Planning Center</title>"
-                            f"<p>{text}</p><p><a href='/'>Back to the operator page</a></p>")
+                            f"<p>{text}</p><p>{back}</p>")
 
         def do_GET(self):
             # Planning Center sends the browser back here. No PIN: it is accepted only from this
@@ -951,12 +975,21 @@ def make_operator_handler(app):
                 why = app.planning.finish_login(query)
                 return self._pco_page(f"Sign-in didn't finish. {why}" if why else
                                       "Connected to Planning Center.")
+            parts = urllib.parse.urlsplit(self.path)
+            key = dict(urllib.parse.parse_qsl(parts.query)).get("key", "")
+            if (parts.path == "/app" and key and app.local_key and self._local()
+                    and hmac.compare_digest(key.encode(), app.local_key.encode())):
+                return send(self, 302, "", extra={
+                    "Location": "/app",
+                    "Set-Cookie": f"captions_app={app.local_key}; HttpOnly; SameSite=Strict; Path=/"})
             if not self._authed():
                 return self._deny()
             path = self.path.split("?")[0]
             try:
                 if path in ("/", "/index.html"):
                     send(self, 200, OPERATOR_HTML)
+                elif path == "/app":
+                    send(self, 200, app_page.APP_HTML)
                 elif path == "/events":
                     sse_loop(self, app.op_hub)
                 elif path == "/api/state":
@@ -1539,6 +1572,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 </head>
 <body>
 <div class="wrap">
+  <a id="backApp" href="/app" style="display:none;padding:0 0 10px;font-weight:700">&#8592; Back to SundayBridge</a>
   <div class="top">
     <h1>Captions operator</h1><span id="ver" class="note" title="server.py / live.py versions"></span>
     <span id="pill" class="pill">Stopped</span>
@@ -2016,6 +2050,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   function moveMark(v){$('mark').style.left=Math.max(0,Math.min(100,(v+80)/80*100))+'%'}
 
   // ---- Planning Center ----------------------------------------------------------
+  if(location.hash==='#app')$('backApp').style.display='block';
   $('pcoRedirect').textContent='http://localhost:'+(location.port||80)+'/pco/callback';
   function pcoNote(t,bad){var n=$('pcoMsg');n.textContent=t||'';n.style.color=bad?'var(--bad)':''}
   function line(parent,text,button,onclick,depth){
@@ -2312,6 +2347,21 @@ def lan_ip():
         return "127.0.0.1"
 
 
+def start_services(app):
+    """The schedule, Planning Center and the public relay (used by server.py and the Mac app)."""
+    app.planning.start_thread()
+    app.scheduler.start_thread()
+    try:
+        cfg = push.load_config(HERE / "relay.json")
+        if cfg:
+            app.relay = push.Pusher(app, *cfg)
+            app.relay.start_thread()
+            app.relay_url = cfg[0].rstrip("/") + "/"
+            print(f"  Public   : {cfg[0]}\n")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"relay.json can't be used ({e}); captions stay on this network.", file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--viewer-port", type=int, default=8080)
@@ -2330,22 +2380,14 @@ def main():
     except OSError as e:
         sys.exit(f"Could not open a port ({e}). Is another copy already running?")
     ip = lan_ip()
+    app.viewer_url = f"http://{ip}:{args.viewer_port}"
     print(f"\nLive captions server running.  (server.py {__version__}, live.py {LIVE_VERSION})")
     print(f"  Viewers  : http://{ip}:{args.viewer_port}")
     print(f"  Operator : http://{ip}:{args.operator_port}   user: operator   PIN: {app.pin}")
     print("  Ctrl-C to quit.\n")
     if args.autostart:
         app.engine.start(True)
-    app.planning.start_thread()
-    app.scheduler.start_thread()
-    try:
-        cfg = push.load_config(HERE / "relay.json")
-        if cfg:
-            app.relay = push.Pusher(app, *cfg)
-            app.relay.start_thread()
-            print(f"  Public   : {cfg[0]}\n")
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        print(f"relay.json can't be used ({e}); captions stay on this network.", file=sys.stderr)
+    start_services(app)
     try:
         while True:
             time.sleep(1)
