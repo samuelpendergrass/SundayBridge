@@ -139,6 +139,10 @@ class Scheduler:
             self.held = action != "start" and self.inside
             self.down_since = None
 
+    def expected(self):
+        """True when the schedule says captions should be running right now."""
+        return bool(self.inside and not self.held and self.s.d.get("schedule_on"))
+
     def status(self):
         """One line for the operator page."""
         try:

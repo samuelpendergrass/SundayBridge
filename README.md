@@ -158,6 +158,24 @@ power failure (System Settings, Energy). Before relying on it:
 
 `python test_schedule.py` checks the schedule without a model.
 
+## Public relay on DigitalOcean (server 1.24.0)
+
+Phones connect to a droplet; the Mac sends it one caption feed over HTTPS. Nothing connects in to the
+Mac, so the church router needs no open ports, and the operator panel is never public.
+
+1. Create an Ubuntu 24.04 droplet used only for this, with your SSH key.
+2. Point a domain name (for example `captions.yourchurch.org`) at its IP address with an A record.
+3. On the Mac, in this folder: `python deploy_relay.py root@DROPLET_IP captions.yourchurch.org`
+4. Restart `server.py`. The operator page (Viewer page card) should say *Public relay: connected*.
+
+Run step 3 again after updating the code, so the droplet gets the new version.
+
+**Alerts:** in DigitalOcean, create an Uptime check on `https://YOUR-DOMAIN/mac-health` with a
+downtime alert by email or Slack. It fails when the Mac has not been heard from for a minute, or when
+captions are scheduled but have not run for three minutes.
+
+`python test_relay.py` checks the Mac-to-relay path on one computer.
+
 ## Next phases
 
 2. Live capture from Dante Virtual Soundcard + VAD + rolling transcription
