@@ -44,15 +44,16 @@ h2{margin:0;font-size:11px;font-weight:600;color:var(--dim)}
 .ring{flex:none;width:150px;height:150px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#ffffff1f}
 .ring>div{width:132px;height:132px;border-radius:50%;background:#0b0715;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px}
 .ring b{font-size:27px;line-height:1.1}
-.heroText{flex:1 1 320px;display:flex;flex-direction:column;gap:12px}
-.watch{display:flex;align-items:baseline;gap:8px;font-size:15px;color:var(--dim)}
-.watch b{font-size:34px;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
+.heroText{flex:1 1 260px;display:flex;flex-direction:column;gap:12px}
+.watch{flex:none;margin-left:auto;text-align:right;font-size:13px;color:var(--dim)}
+.watch b{display:block;font-size:44px;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
 .slim{background:var(--panel);border-radius:14px;overflow:hidden;border-top:3px solid transparent;border-image:var(--grad) 1}
 .slim>div{display:flex;flex-wrap:wrap;gap:18px;align-items:center;padding:14px 18px}
-.slim .watch{flex:1 1 150px}
-.slim .watch b{font-size:22px}
+.slim .watch b{display:inline;font-size:22px;margin-right:6px}
 .ring,.dot{transition:box-shadow .12s linear}
 .dot{width:10px;height:10px;border-radius:50%;background:#c0489a;display:inline-block}
+#soundText{flex:1 1 auto;font-size:15px}
+.heroText .pill{align-self:flex-start}
 #warnings{color:#f2c14e;font-weight:600}
 #captions{flex:1 1 120px;min-height:80px;overflow:auto;display:flex;flex-direction:column}
 .line{display:flex;gap:14px;padding:6px 0;border-bottom:1px solid #ffffff12}
@@ -145,7 +146,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
 
 <script>
 (function(){
-  var S=null,P=null,level={db:-80,speaking:false},glow=0,lines=[],view='full',heroKey='',cardKey='',failed=0;
+  var S=null,P=null,level={db:-80,speaking:false},glow=0,musicAt=0,spokeAt=0,lines=[],view='full',heroKey='',cardKey='',failed=0;
   try{view=localStorage.getItem('captionsView')==='slim'?'slim':'full'}catch(e){}
   function $(id){return document.getElementById(id)}
   function h(tag,attrs){
@@ -207,7 +208,17 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       e.style.boxShadow=glow<0.03?'none':'0 0 '+Math.round((8+36*glow)*size)+'px '+Math.round((1+11*glow)*size)+'px rgba(160,72,216,'+(0.2+0.5*glow).toFixed(2)+')';
     }
     var s=$('soundText');
-    if(s)s.textContent=!on?'':(level.speaking?'Hearing speech':(level.db>-55?'Sound, no speech':'Quiet'));
+    if(s)s.textContent=on?hearing():'';
+  }
+  // what the sound is, held for a few seconds so the words don't flicker. Only Pause turns captions off.
+  function hearing(){
+    var now=Date.now(),running=S.engine.state==='running';
+    musicAt=level.music?(musicAt||now):0;
+    if(level.speaking)spokeAt=now;
+    if(running&&S.settings.paused)return 'Paused for music · captions off';
+    var what=musicAt&&now-musicAt>3000?'Hearing music':(now-spokeAt<2000?'Hearing speech':'Hearing silence');
+    if(!running)return what+' · captions off';
+    return what+(what==='Hearing speech'?'':' · captions still on');
   }
 
   function mainButton(k){
@@ -236,7 +247,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     if(view==='slim'){
       var d=h('span',{class:'dot'});if(k==='problem'){d.style.cssText='background:var(--red);width:16px;height:16px';d.setAttribute('role','img');d.setAttribute('aria-label','Problem')}
       hero=h('section',{class:'slim'},h('div',{},h('span',{class:'row',style:'gap:10px'},d,h('h1',{style:'font-size:22px',text:word,id:'word'})),
-        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),watching(),h('span',{class:'dim',id:'soundText'}),mainButton(k)));
+        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),h('span',{class:'dim',id:'soundText'}),mainButton(k),watching()));
     }else{
       var ring=h('div',{class:'ring'},h('div',{},h('b',{text:word,id:'word'}),h('span',{class:'dim',text:small})));
       var pct=Math.round(frac*100);
@@ -244,10 +255,10 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       if(k==='ready'||k==='loading'||k==='monitoring')ring.style.background='conic-gradient(#7b2ff0,#4a1a99,#7b2ff0)';
       if(k==='problem'){ring.style.background='conic-gradient(#e5484d,#8a1f3d,#e5484d)';ring.setAttribute('role','img');ring.setAttribute('aria-label','Problem')}
       var text=h('div',{class:'heroText'},h('h1',{style:'font-size:22px',text:planTitle()}),
-        watching(),
         sub?h('div',{style:'font-size:14px',text:sub}):null,
-        h('div',{class:'row between'},h('span',{class:'dim',id:'soundText'}),mainButton(k)));
-      hero=h('section',{class:'hero'},ring,text);
+        h('div',{id:'soundText'}),
+        mainButton(k));
+      hero=h('section',{class:'hero'},ring,text,watching());
     }
     box.appendChild(k==='problem'?h('div',{role:'alert'},hero):hero);
     paintWatching();paintLevel();
