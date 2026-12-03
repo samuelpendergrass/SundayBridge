@@ -20,6 +20,8 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.8  Words Whisper adds at the end of a line over silence ("to change the lives of Jesus") are
+         removed: the line is checked again without the vocabulary and context.
   1.9.7  The silent scrap left after a forced cut in a long pause is no longer transcribed
          (Whisper had nothing to hear and could repeat the context).
   1.9.6  steadiness() helper shared with the operator page's music meter.
@@ -53,7 +55,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.7"
+__version__ = "1.9.8"
 import argparse
 import json
 import re
@@ -439,15 +441,24 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
         def collect(text, reason):
             drops.append((text, reason))
 
-        r = mlx_whisper.transcribe(
-            audio.astype(np.float32),
-            path_or_hf_repo=model,
-            language=language,
-            initial_prompt=prompt,
-            condition_on_previous_text=False,
-            temperature=0.0,
-        )
-        segs = r.get("segments", [])
+        check = bool(cfg.get("added_words", True))
+
+        def whisper(p, **kw):
+            return mlx_whisper.transcribe(
+                audio.astype(np.float32),
+                path_or_hf_repo=model,
+                language=language,
+                initial_prompt=p,
+                condition_on_previous_text=False,
+                temperature=0.0,
+                **kw,
+            )
+
+        segs = whisper(prompt, word_timestamps=check).get("segments", [])
+        if check:
+            plain = (lambda: whisper(None).get("text", "")) if prompt else None
+            segs = trim_added_words(audio, segs, float(cfg.get("threshold_db", -45.0)),
+                                    plain, collect)
         if cfg.get("silent_text", True):
             segs = drop_silent_segments(audio, segs, float(cfg.get("threshold_db", -45.0)),
                                         collect)
@@ -559,6 +570,50 @@ def drop_silent_segments(audio, segments, threshold_db, on_drop=None,
                 continue
         kept.append(seg)
     return kept
+
+
+ADDED_MAX_PROB = 0.3   # a word is suspect only when the model is this unsure of it AND it sits over silence
+ADDED_MAX_EXTRA = 2    # words before it that a plain second pass may also remove ("of" in "of Jesus")
+
+
+def trim_added_words(audio, segments, threshold_db, plain_fn=None, on_drop=None):
+    """
+    With the vocabulary and the previous line in its prompt, Whisper can finish a
+    sentence the speaker has only paused in ("to change the lives" -> "...of Jesus").
+    Such a word has very low confidence and no sound under it; both are required,
+    because real words can score low too. Only words at the end of a line are judged.
+
+    plain_fn() -> text: the same audio transcribed without a prompt. It is called only
+    when a suspect word was found. If it is what remains minus a word or two, those go
+    too ("of" has some sound under it, so it can't be caught by itself).
+    Needs segments with word timestamps; others are returned unchanged.
+    """
+    words = [(i, w) for i, s in enumerate(segments) for w in (s.get("words") or [])]
+    keep = len(words)
+    while keep:
+        w = words[keep - 1][1]
+        x = audio[int(max(0.0, w.get("start") or 0.0) * SR):int(max(0.0, w.get("end") or 0.0) * SR)]
+        prob = w.get("probability")
+        if prob is None or prob >= ADDED_MAX_PROB or (len(x) and dbfs(x) >= threshold_db):
+            break
+        keep -= 1
+    if keep == len(words):
+        return segments
+    if plain_fn:
+        plain = normalize(plain_fn()).split()
+        for n in range(keep - 1, max(0, keep - 1 - ADDED_MAX_EXTRA), -1):
+            if plain == normalize("".join(w["word"] for _, w in words[:n])).split():
+                keep = n
+                break
+    if on_drop:
+        on_drop("".join(w["word"] for _, w in words[keep:]).strip(), "added over silence")
+    cut = words[keep][0]  # the first segment that loses words
+    out = list(segments[:cut])
+    left = [w for i, w in words[:keep] if i == cut]
+    if left:
+        out.append({**segments[cut], "words": left, "end": left[-1]["end"],
+                    "text": "".join(w["word"] for w in left).strip()})
+    return out
 
 
 def drop_unsure_over_band(audio, segments, gap_db, min_level_db, min_logprob, on_drop=None):

@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.22.0 Switch "Remove words added over silence" (added_words). Needs live.py 1.9.8.
   1.21.0 Settings profiles on the operator page: a built-in "Recommended" profile, plus saving, applying and
          deleting your own. A profile holds the tuning settings (PROFILE_KEYS).
   1.20.1 The "..." Whisper writes at the start or end of a split sentence is removed.
@@ -76,8 +77,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.21.0"
-MIN_LIVE = (1, 9, 6)  # oldest live.py this server can work with
+__version__ = "1.22.0"
+MIN_LIVE = (1, 9, 8)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -133,6 +134,7 @@ DEFAULTS = {
     "min_speech": 0.2, "max_utt": 7.0, "partial_every": 1.5, "cut_search": 2.5, "cut_grace": 2.0,
     "band_max_utt": 4.0,
     "silent_text": True,
+    "added_words": True,
     # over a steady band, keep only text Whisper is fairly sure of (guessed lyrics are dropped)
     "band_filter": True, "band_auto": True, "band_gap_db": 6.0, "band_min_level_db": -32.0, "band_min_logprob": -0.30,
     # voice detection: "energy" = loudness only, "neural" = loudness + Silero voice check
@@ -170,7 +172,7 @@ SPEC = {
     "threshold_db": ("num", -90, 0), "hangover": ("num", 0.2, 3),
     "preroll": ("num", 0, 1.5), "min_speech": ("num", 0.1, 1),
     "max_utt": ("num", 3, 30), "partial_every": ("num", 0.5, 10),
-    "cut_search": ("num", 0, 8), "cut_grace": ("num", 0, 6), "band_max_utt": ("num", 0, 30), "silent_text": ("bool",),
+    "cut_search": ("num", 0, 8), "cut_grace": ("num", 0, 6), "band_max_utt": ("num", 0, 30), "silent_text": ("bool",), "added_words": ("bool",),
     "band_filter": ("bool",), "band_auto": ("bool",), "band_gap_db": ("num", 1, 30), "band_min_level_db": ("num", -60, 0),
     "band_min_logprob": ("num", -3, 0),
     "vad_mode": ("choice", ["energy", "neural"]), "vad_threshold": ("num", 0.05, 0.99),
@@ -193,7 +195,7 @@ SPEC = {
 # translation or viewer branding, so applying a profile never undoes those.
 PROFILE_KEYS = (
     "threshold_db", "hangover", "preroll", "min_speech", "max_utt", "partial_every", "cut_search",
-    "cut_grace", "band_max_utt", "silent_text", "band_filter", "band_auto", "band_gap_db",
+    "cut_grace", "band_max_utt", "silent_text", "added_words", "band_filter", "band_auto", "band_gap_db",
     "band_min_level_db", "band_min_logprob", "vad_mode", "vad_threshold", "max_no_speech",
     "min_logprob", "max_compression", "drop_annotations", "min_words", "context_words", "show_guess",
 )
@@ -1604,6 +1606,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <h2>Hallucination filters (apply instantly)</h2>
       <label class="sw"><input type="checkbox" data-k="silent_text"> Drop short text that has no sound under it</label>
       <div class="note">Whisper sometimes invents &ldquo;Thank you.&rdquo; over a quiet ending. This removes short text when there is almost no sound in the audio behind it.</div>
+      <label class="sw"><input type="checkbox" data-k="added_words"> Remove words added over silence</label>
+      <div class="note">Whisper can finish a sentence for the speaker during a pause. This removes ending words it is very unsure of that have no sound under them. Adds a little processing time.</div>
       <label class="sw"><input type="checkbox" data-k="band_filter"> Over music, keep only text the model is sure of</label>
       <div class="note">While music is detected, drops guessed lyrics and other low-confidence text. Speech over a band that the model is confident about still passes.</div>
       <label class="sw"><input type="checkbox" data-k="drop_annotations"> Hide sound descriptions like [Music] and &#9834;</label>
