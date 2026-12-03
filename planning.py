@@ -5,6 +5,12 @@ What is linked (settings "pco_links"): service types ("st:<id>") and folders ("f
 taking in every service type inside, now and later). One-off plans are listed in "pco_plans".
 The times found are saved to pco_times.json, so the schedule keeps working when Planning Center
 or the internet is down.
+
+Names: up to five people per service time are added to the transcription prompt (settings
+"prompt_names", never saved), so their names are more often spelled right. People are picked on the
+operator page from those scheduled on the plan, for all of its service times or only some. Their
+positions are remembered per service type and time ("pco_slots", keyed "type@Sun 09:00") and filled
+on later plans. "pco_added" and "pco_removed" (keyed "plan@Sun 09:00") hold one plan's changes.
 """
 import html
 import json
@@ -23,6 +29,9 @@ SYNC_EVERY = 3 * 3600
 RETRY = 300
 DEFAULT_LENGTH = timedelta(minutes=90)
 ID = re.compile(r"\d{1,20}")
+MAX_NAMES = 5
+ROSTERS = 3  # plans whose team lists are kept, so names move on without the internet
+NAMES_EVERY = 30
 
 
 def parse_time(text):
@@ -32,6 +41,45 @@ def parse_time(text):
 def local(text):
     """A stored time as this computer's local time, without a zone (what the scheduler uses)."""
     return parse_time(text).astimezone().replace(tzinfo=None)
+
+
+def position_key(row):
+    return (row.get("team") or "", (row.get("position") or "").strip().lower())
+
+
+def pick_people(rows, slots, added, removed, elsewhere=()):
+    """
+    Who goes in the prompt for one service: people added to it by hand, then someone scheduled in
+    each remembered position, in the order the positions were picked. The person picked last time
+    comes first; people usually picked for another service time (elsewhere) come last. A person
+    removed from the service leaves their place empty.
+    """
+    rows = [r for r in rows if r.get("status") != "D"]  # declined
+    first, held = {}, {}
+    for r in rows:
+        first.setdefault(r["id"], r)
+        held.setdefault(r["id"], set()).add(position_key(r))
+    chosen = [first[i] for i in added if i in first]
+    taken = {r["id"] for r in chosen}
+    unused = [r["id"] for r in chosen] + [i for i in removed if i in held and i not in taken]
+    for slot in slots:
+        key = position_key(slot)
+        holder = next((i for i in unused if key in held[i]), None)
+        if holder:
+            unused.remove(holder)
+            continue
+        free = [r for r in rows if position_key(r) == key and r["id"] not in taken
+                and r["id"] not in removed]
+        if free:
+            row = min(free, key=lambda r: (r["id"] != slot.get("person"), r["id"] in elsewhere))
+            chosen.append(row)
+            taken.add(row["id"])
+    return chosen[:MAX_NAMES]
+
+
+def time_key(event):
+    """A service time as it recurs from week to week: "Sun 09:00"."""
+    return local(event["start"]).strftime("%a %H:%M")
 
 
 def types_in(links, types, folders):
@@ -56,13 +104,16 @@ class Planning:
         self.lock = threading.RLock()
         self.sync_lock = threading.Lock()
         self.events, self.synced, self.error = [], "", ""
+        self.rosters, self.names_error = {}, ""  # plan id -> people scheduled on it
         self.states = {}  # sign-in in progress: state -> (when, verifier, redirect)
         self.wake, self._quit = threading.Event(), threading.Event()
         try:
             d = json.loads(self.path.read_text(encoding="utf-8"))
             self.events, self.synced = d["events"], d["synced"]
+            self.rosters = d.get("rosters") or {}
         except (OSError, ValueError, KeyError):
             pass
+        self.apply_names()
 
     @property
     def client_id(self):
@@ -114,7 +165,8 @@ class Planning:
                  "title": r["attributes"].get("title") or ""} for r in page.get("data", [])]
 
     def action(self, body):
-        """link, unlink, add_plan, remove_plan, skip, unskip, sync, disconnect."""
+        """link, unlink, add_plan, remove_plan, skip, unskip, name_set, name_remove, name_forget,
+        sync, disconnect."""
         act = body.get("action")
         d = self.s.d
         if act in ("link", "add_plan"):
@@ -136,24 +188,198 @@ class Planning:
             ident = str(body.get("id"))
             skip = [x for x in d["pco_skip"] if x != ident]
             self.s.set_internal(pco_skip=(skip + [ident])[-200:] if act == "skip" else skip)
+            self.apply_names()
+            return
+        elif act in ("name_set", "name_remove", "name_forget"):
+            self._names_action(act, body)
+            self.apply_names()
             return
         elif act == "disconnect":
             self.session.sign_out()
+            self.rosters, self.names_error = {}, ""
             self._store([], "")
+            self.apply_names()
             return
         elif act != "sync":
             raise ValueError("unknown action")
         self.sync()
+
+    # ---- names for the transcription prompt ------------------------------------
+    def current_event(self):
+        """
+        The service going on now, else the next one. A service stays current until its captions
+        stop, or until the next service of the same plan is about to start.
+        """
+        now, skip = self.now(), set(self.s.d["pco_skip"])
+        before, after = self._padding()
+        with self.lock:
+            events = [e for e in self.events if e["id"] not in skip]
+        for i, e in enumerate(events):
+            end = parse_time(e["end"])
+            over = end + after
+            nxt = events[i + 1] if i + 1 < len(events) else None
+            if nxt and nxt["plan"] == e["plan"]:
+                over = min(over, max(end, parse_time(nxt["start"]) - before))
+            if over > now:
+                return e
+        return None
+
+    def _services(self, plan):
+        """The plan's service times: {key: event}, in order."""
+        skip = set(self.s.d["pco_skip"])
+        with self.lock:
+            return {time_key(e): e for e in self.events if e["plan"] == plan and e["id"] not in skip}
+
+    def _chosen(self, event, when):
+        plan, kind = event["plan"], event.get("type", "")
+        slots = self.s.d["pco_slots"]
+        mine = f"{kind}@{when}"
+        elsewhere = {x.get("person") for k, v in slots.items()
+                     if k.startswith(f"{kind}@") and k != mine for x in v}
+        return pick_people(self.rosters.get(plan, []), slots.get(mine, []),
+                           self.s.d["pco_added"].get(f"{plan}@{when}", []),
+                           self.s.d["pco_removed"].get(f"{plan}@{when}", []), elsewhere)
+
+    def apply_names(self):
+        event = self.current_event()
+        names = [p["name"] for p in self._chosen(event, time_key(event))] if event else []
+        self.s.d["prompt_names"] = f"Names: {', '.join(names)}." if names else ""
+
+    def _names_action(self, act, body):
+        if act == "name_forget":
+            kind, key = str(body.get("type")), position_key(body)
+            self.s.set_internal(pco_slots={
+                k: [x for x in v if not (k.startswith(f"{kind}@") and position_key(x) == key)]
+                for k, v in self.s.d["pco_slots"].items()})
+            return
+        event = self.current_event()
+        if not event or str(body.get("plan")) != event["plan"]:
+            raise ValueError("the service has changed; reload the page")
+        plan, ident = event["plan"], str(body.get("id"))
+        services = self._services(plan)
+        wanted = [] if act == "name_remove" else [str(x) for x in body.get("times") or []]
+        if any(w not in services for w in wanted):
+            raise ValueError("that service time has changed; reload the page")
+        row = None
+        if wanted:
+            key = position_key(body)
+            row = next((r for r in self.rosters.get(plan, []) if r["id"] == ident
+                        and position_key(r) == key and r.get("status") != "D"), None)
+            if not row:
+                raise ValueError("that person isn't scheduled in that position")
+        present = {w: any(p["id"] == ident for p in self._chosen(services[w], w)) for w in services}
+        for w in wanted:  # check every service before changing any
+            if not present[w] and len(self._chosen(services[w], w)) >= MAX_NAMES:
+                raise ValueError(f"{w} already has {MAX_NAMES} names; remove one first")
+        for w, e in services.items():
+            if w in wanted and not present[w]:
+                self._add_name(e, w, row)
+            elif w not in wanted and present[w]:
+                self._remove_name(plan, w, ident)
+
+    def _keep(self, setting, key, ids):
+        rest = [(k, v) for k, v in self.s.d[setting].items() if k != key]
+        self.s.set_internal(**{setting: dict(rest[-79:] + [(key, ids)])})
+
+    def _remove_name(self, plan, when, ident):
+        key = f"{plan}@{when}"
+        self._keep("pco_added", key, [x for x in self.s.d["pco_added"].get(key, []) if x != ident])
+        self._keep("pco_removed", key,
+                   [x for x in self.s.d["pco_removed"].get(key, []) if x != ident] + [ident])
+
+    def _add_name(self, event, when, row):
+        plan, ident = event["plan"], row["id"]
+        key = f"{plan}@{when}"
+        self._keep("pco_removed", key, [x for x in self.s.d["pco_removed"].get(key, []) if x != ident])
+        # back from "removed" may be enough to bring them in; otherwise add them by hand
+        if not any(p["id"] == ident for p in self._chosen(event, when)):
+            self._keep("pco_added", key, self.s.d["pco_added"].get(key, []) + [ident])
+        # remember the position for this service time, and who was picked for it
+        place = f"{event.get('type', '')}@{when}"
+        slots = [dict(x) for x in self.s.d["pco_slots"].get(place, [])]
+        wanted = position_key(row)
+        in_use = sum(1 for p in self._chosen(event, when) if position_key(p) == wanted)
+        mine = [x for x in slots if position_key(x) == wanted]
+        if in_use > len(mine):
+            slots.append({"team": row["team"], "position": row["position"],
+                          "team_name": row["team_name"], "person": ident})
+        elif not any(x.get("person") == ident for x in mine):
+            mine[0]["person"] = ident
+        self.s.set_internal(pco_slots={**self.s.d["pco_slots"], place: slots[-20:]})
+
+    def _roster(self, type_id, plan_id, teams):
+        if type_id not in teams:
+            try:
+                teams[type_id] = {r["id"]: r["attributes"].get("name") or ""
+                                  for r in self._get_all(f"/service_types/{type_id}/teams")}
+            except ConnectionError:
+                teams[type_id] = {}  # people are still listed, without their team's name
+        out = []
+        for r in self._get_all(f"/service_types/{type_id}/plans/{plan_id}/team_members"):
+            a, rel = r["attributes"], r.get("relationships") or {}
+            name = " ".join(str(a.get("name") or "").split())[:60]
+            if not name:
+                continue
+            person = ((rel.get("person") or {}).get("data") or {}).get("id") or r["id"]
+            team = ((rel.get("team") or {}).get("data") or {}).get("id") or ""
+            photo = str(a.get("photo_thumbnail") or "")
+            out.append({"id": person, "name": name, "team": team,
+                        "team_name": teams[type_id].get(team, ""),
+                        "position": a.get("team_position_name") or "",
+                        "status": a.get("status") or "",
+                        "photo": photo if photo.startswith("https://") else ""})
+        return out
+
+    def _fetch_rosters(self, events):
+        """Team lists for the next few plans. A failure keeps what was saved; times are unaffected."""
+        now, after, plans = self.now(), self._padding()[1], {}
+        for e in events:
+            if e.get("type") and parse_time(e["end"]) + after > now and len(plans) < ROSTERS:
+                plans.setdefault(e["plan"], e["type"])
+        found, teams, error = {}, {}, ""
+        for plan_id, type_id in plans.items():
+            try:
+                found[plan_id] = self._roster(type_id, plan_id, teams)
+            except (pco.NotSignedIn, ConnectionError, RuntimeError, ValueError, KeyError) as e:
+                error = f"Couldn't read who is scheduled: {e}"
+                if plan_id in self.rosters:
+                    found[plan_id] = self.rosters[plan_id]
+        self.rosters, self.names_error = found, error
+
+    def names_status(self):
+        event = self.current_event()
+        if not event:
+            return None
+        kind, now_key = event.get("type", ""), time_key(event)
+        times, people = [], {}
+        for when, e in self._services(event["plan"]).items():
+            chosen = self._chosen(e, when)
+            times.append({"key": when, "label": local(e["start"]).strftime("%a %H:%M"),
+                          "current": when == now_key, "count": len(chosen)})
+            for p in chosen:
+                people.setdefault(p["id"], {**p, "times": []})["times"].append(when)
+        positions = {}
+        for k, v in self.s.d["pco_slots"].items():
+            if k.startswith(f"{kind}@"):
+                for x in v:
+                    positions.setdefault(position_key(x), x)
+        title = " · ".join(x for x in (local(event["start"]).strftime("%a %b %d"),
+                                        event.get("title"), event["name"]) if x)
+        return {"plan": event["plan"], "type": kind, "max": MAX_NAMES, "error": self.names_error,
+                "title": title, "times": times, "chosen": list(people.values()),
+                "scheduled": [r for r in self.rosters.get(event["plan"], []) if r.get("status") != "D"],
+                "positions": list(positions.values())}
 
     # ---- syncing -------------------------------------------------------------
     def _store(self, events, synced):
         with self.lock:
             self.events, self.synced = events, synced
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"synced": synced, "events": events}, indent=1), encoding="utf-8")
+            tmp.write_text(json.dumps({"synced": synced, "events": events, "rosters": self.rosters},
+                                      indent=1), encoding="utf-8")
             tmp.replace(self.path)
 
-    def _plan_events(self, type_id, plan_id, label, one_off):
+    def _plan_events(self, type_id, plan_id, label, one_off, title=""):
         times = list(self._get_all(f"/service_types/{type_id}/plans/{plan_id}/plan_times"))
         services = [t for t in times if t["attributes"].get("time_type") == "service"]
         if one_off and not services:
@@ -168,7 +394,7 @@ class Planning:
             if end <= start:
                 end = start + DEFAULT_LENGTH
             name = " · ".join(x for x in (label, a.get("name")) if x)
-            out.append({"id": t["id"], "plan": plan_id, "name": name,
+            out.append({"id": t["id"], "plan": plan_id, "type": type_id, "name": name, "title": title,
                         "start": start.isoformat(), "end": end.isoformat()})
         return out
 
@@ -185,7 +411,8 @@ class Planning:
                     first = plan["attributes"].get("sort_date")
                     if first and parse_time(first) > now + HORIZON:
                         break
-                    for e in self._plan_events(type_id, plan["id"], names[type_id], False):
+                    for e in self._plan_events(type_id, plan["id"], names[type_id], False,
+                                               plan["attributes"].get("title") or ""):
                         found[e["id"]] = e
         for p in extra:
             for e in self._plan_events(p["type"], p["id"], p["name"], True):
@@ -210,8 +437,11 @@ class Planning:
             # a service going on right now is never dropped by a refresh: that would cut captions off
             running = [e for e in self.events if e["id"] not in ids
                        and parse_time(e["start"]) - before <= now < parse_time(e["end"]) + after]
-            self._store(sorted(fresh + running, key=lambda e: e["start"]), now.isoformat())
+            events = sorted(fresh + running, key=lambda e: e["start"])
+            self._fetch_rosters(events)
+            self._store(events, now.isoformat())
             self.error = ""
+            self.apply_names()
             return True
 
     # ---- what the scheduler and page see -------------------------------------
@@ -232,7 +462,7 @@ class Planning:
         with self.lock:
             upcoming = [e for e in self.events if parse_time(e["end"]) > now][:20]
         show = "%a %b %d %H:%M"
-        return {"signed_in": bool(self.session.token()), "error": self.error,
+        return {"signed_in": bool(self.session.token()), "error": self.error, "names": self.names_status(),
                 "synced": local(self.synced).strftime(show) if self.synced else "",
                 "links": self.s.d["pco_links"], "plans": self.s.d["pco_plans"],
                 "events": [{"id": e["id"], "name": e["name"], "skipped": e["id"] in skip,
@@ -250,8 +480,17 @@ class Planning:
             self.wake.wait(SYNC_EVERY if ok else RETRY)
             self.wake.clear()
 
+    def names_forever(self):
+        """Moves the names on to the next plan when a service is over."""
+        while not self._quit.wait(NAMES_EVERY):
+            try:
+                self.apply_names()
+            except Exception as e:  # noqa: BLE001  (the thread must survive)
+                print(f"[planning] names: {type(e).__name__}: {e}", file=sys.stderr)
+
     def start_thread(self):
         threading.Thread(target=self.run_forever, daemon=True).start()
+        threading.Thread(target=self.names_forever, daemon=True).start()
 
     def close(self):
         self._quit.set()

@@ -202,6 +202,15 @@ before and after. A one-off plan with no service time uses all its times. Times 
 3 hours and saved on the Mac, so an internet outage does not cancel a service. *Skip* leaves one
 time out. Weekly times added by hand work alongside these.
 
+### Names for captions (server 1.27.0)
+
+On the operator page's Planning Center card, **Add person** lists who is scheduled on the current or
+next plan. Pick up to five per service time; with several services you are asked which ones the
+person is on. Their names are added to the transcription hint so they are spelled right more often
+(not always: use Corrections for a name that stays wrong). The positions you pick are remembered per
+service type and time and filled in on later plans, so check the pills when someone new is
+scheduled. Removing a person affects that plan only; **Forget** stops a position being filled in.
+
 ## Next phases
 
 2. Live capture from Dante Virtual Soundcard + VAD + rolling transcription

@@ -20,6 +20,7 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.12 Names of scheduled people (cfg "prompt_names") are added to the end of the vocabulary hint.
   1.9.11 A live input that delivers no audio for 10 s is an error (it used to wait forever, looking live).
   1.9.10 The added-words check can now only remove. Captions come from the same transcription as with
          the check off; word timings come from a second pass whose text is never shown (with them on,
@@ -61,7 +62,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.11"
+__version__ = "1.9.12"
 import argparse
 import json
 import re
@@ -480,7 +481,8 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
         return filter_segments(segs, cfg, collect), drops, segs
 
     def fn(audio):
-        hint = cfg.get("prompt", INITIAL_PROMPT)
+        # names of the people scheduled today go last: Whisper keeps the end of a long prompt
+        hint = f'{cfg.get("prompt", INITIAL_PROMPT)} {cfg.get("prompt_names", "")}'.strip()
         ctx = context_tail(prev["text"], time.time() - prev["t"],
                            cfg.get("context_words", 0))
         text, drops, segs = run(audio, f"{hint} {ctx}".strip() if ctx else hint)
