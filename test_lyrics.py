@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""AbleSet lyrics: reading OSC, when lyrics take over from captions, and what reaches phones."""
+import socket
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import lyrics
+import server
+
+# OSC, including a bundle, and rubbish
+msg = lyrics.encode("/lyrics/1-line/current", "first made up line")
+assert lyrics.decode(msg) == [("/lyrics/1-line/current", ["first made up line"])]
+bundle = b"#bundle\0" + b"\0" * 8 + b"".join(len(m).to_bytes(4, "big") + m
+                                             for m in (msg, lyrics.encode("/global/isPlaying", 1)))
+assert [a for a, _ in lyrics.decode(bundle)] == ["/lyrics/1-line/current", "/global/isPlaying"]
+assert lyrics.decode(b"junk") == [] and lyrics.decode(msg[:30]) in ([], lyrics.decode(msg[:30]))
+
+assert lyrics.clean("[blue] **Plain** [G]words [D/F#]here") == "Plain words here"
+assert lyrics.clean("![art](x.png)") == "" and lyrics.clean("[Am] [G]") == "" and lyrics.clean("...") == ""
+assert lyrics.pick_track(["2-line", "1-line"]) == "1-line"
+assert lyrics.pick_track(["2-line", "1-line"], "2-line") == "2-line" and lyrics.pick_track([]) == ""
+
+tmp = Path(tempfile.mkdtemp())
+app = server.build(tmp / "settings.json", lambda *a: (lambda audio: ""), None, tmp / "log.jsonl")
+eng, ly = app.engine, app.lyrics
+now = [100.0]
+ly.clock = lambda: now[0]
+feed = app.pub_hub.subscribe()
+
+
+def got():
+    out = []
+    while not feed.empty():
+        e = feed.get()
+        if e["type"] in ("final", "translation"):
+            out.append((e["type"], e["text"]))
+    return out
+
+
+def send(line=None, playing=None, track="1-line"):
+    if line is not None:
+        ly.message(f"/lyrics/{track}/current", [line])
+    if playing is not None:
+        ly.message("/global/isPlaying", [int(playing)])
+    ly.tick()
+
+
+app.s.update({"lyrics_host": "playback.local"})
+eng.state = "running"
+send("made up line one", playing=False)
+assert not eng.lyrics_on and got() == []                # a stopped song shows nothing
+send(playing=True)
+assert eng.lyrics_on and got() == [("final", "made up line one")]
+send("two line version", track="2-line")
+send()
+assert got() == []                                      # other track, and no repeats
+cfg = server.Cfg(app.s.d, lambda: eng.lyrics_on)
+assert cfg.paused and not app.s.d["paused"]             # transcription stops, phones see no mute
+eng._emit({"type": "partial", "text": "a late guess", "id": 1, "lag": 0.1})
+assert got() == []
+send("")                                                # gap between lines: held briefly
+assert eng.lyrics_on
+now[0] += lyrics.HOLD + 0.1
+send(playing=True)
+assert not eng.lyrics_on and not cfg.paused             # then captions come back
+send("made up line one")
+assert got() == [("final", "made up line one")]
+send(playing=False)
+assert not eng.lyrics_on                                # stopping ends it at once
+send("made up line two", playing=True)
+got()
+now[0] += lyrics.LOST + 1
+ly.tick()
+assert not eng.lyrics_on                                # AbleSet gone: captions
+
+app.s.update({"paused": True})
+send("muted line", playing=True)
+assert got() == []                                      # muted: nothing
+app.s.update({"paused": False, "publish": False})
+send("hidden line")
+assert got() == []
+app.s.update({"publish": True, "translate": list(server.translate.BACKENDS)[0]})
+send("spanish viewers line")
+assert got() == [("final", "spanish viewers line"), ("translation", "spanish viewers line")]
+app.s.update({"translate": "off"})
+eng.state = "stopped"
+send("rehearsal line")
+assert got() == []                                      # not captioning: nothing goes out
+assert "line" not in (tmp / "log.jsonl").read_text()    # lyrics are never logged
+
+# the 2-line track heard first must not slip out before the 1-line one is known
+eng.state = "running"
+early = lyrics.Lyrics(app.s, eng, clock=lambda: now[0])
+early.message("/global/isPlaying", [1])
+early.message("/lyrics/2-line/current", ["two line words"])
+early.tick()
+assert got() == []
+early.message("/lyrics/1-line/current", ["one line words"])
+early.tick()
+assert [t for k, t in got() if k == "final"] == ["one line words"]
+early.message("/global/isPlaying", [0])
+early.tick()
+
+# over the network, with a stand-in AbleSet
+ableset = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+ableset.bind(("127.0.0.1", 0))
+ableset.settimeout(5)
+ly = lyrics.Lyrics(app.s, eng)
+app.s.update({"lyrics_host": "127.0.0.1"})
+eng.state = "running"
+t = threading.Thread(target=ly.run_forever, args=(0, ableset.getsockname()[1]), daemon=True)
+t.start()
+packet, mac = ableset.recvfrom(1024)
+address, args = lyrics.decode(packet)[0]
+assert address == "/subscribe" and args == [mac[1], "SundayBridge"]
+assert lyrics.decode(ableset.recvfrom(1024)[0])[0][0] == "/getValues"
+ableset.sendto(lyrics.encode("/global/isPlaying", 1), ("127.0.0.1", mac[1]))
+ableset.sendto(lyrics.encode("/lyrics/1-line/current", "[C]over the wire"), ("127.0.0.1", mac[1]))
+time.sleep(0.8)
+assert got() == [("final", "over the wire")] and ly.status()["note"] == "Connected"
+assert ly.status()["tracks"] == ["1-line"] and ly.status()["live"]
+ly.close()
+t.join(5)
+assert lyrics.decode(ableset.recvfrom(1024)[0])[0][0] == "/unsubscribe"
+print("lyrics ok")

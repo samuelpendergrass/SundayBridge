@@ -231,6 +231,19 @@ The same server with a menu bar icon and its own window. In the project folder, 
 another Mac, changes the server's domain, or removes a campus. To add `app_page.py` to the relay,
 run `deploy_relay.py` again outside service times.
 
+## Song lyrics from AbleSet (server 1.29.0)
+
+Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, type the address
+of the AbleSet computer (for example `playback.local` or its IP address).
+
+- While a lyric line is up and the song is playing, phones show the line and transcription stops.
+  A gap of more than 2 seconds, a stopped song, or losing AbleSet brings captions back.
+- The "1 line" lyrics track is picked by itself; change it under Settings if it picks another.
+- Lyrics only appear while captions are running, and Mute captions silences them too.
+- Lyrics are plain text (no chords or styling), are not translated and are not logged.
+- macOS may ask to allow incoming connections the first time (UDP port 39055).
+- To see what AbleSet sends, during a rehearsal: `python lyrics.py ADDRESS`
+
 ## Next phases
 
 2. Live capture from Dante Virtual Soundcard + VAD + rolling transcription

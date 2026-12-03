@@ -244,6 +244,7 @@ def run():
                 return AppKit.NSTerminateCancel
             app.scheduler.close()
             app.planning.close()
+            app.lyrics.close()
             app.engine.stop()
             return AppKit.NSTerminateNow
 

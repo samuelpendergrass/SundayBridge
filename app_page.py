@@ -75,7 +75,7 @@ h2{margin:0;font-size:11px;font-weight:600;color:var(--dim)}
 .item:last-child{border-bottom:0}
 .item .k{width:170px;font-weight:600}
 .item .v{flex:1 1 220px;color:var(--dim)}
-input[type=text],input[type=search]{height:30px;padding:0 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
+input[type=text],input[type=search],select{height:30px;padding:0 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
 input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
 #veil{position:fixed;inset:0;background:#000a;display:none;align-items:flex-start;justify-content:center;padding:60px 16px;z-index:5}
 #dialog{width:440px;max-width:100%;max-height:100%;overflow:auto;border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:16px;display:flex;flex-direction:column;gap:8px}
@@ -133,6 +133,8 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     </div>
     <div class="box"><h2>This campus</h2>
       <div class="item"><span class="k">Sound input</span><span class="v" id="inputText"></span><a class="btn" href="/#app">Change</a></div>
+      <div class="item"><label class="k" for="lyricsHost">Lyrics from AbleSet</label><span class="v" id="lyricsNote"></span><input type="text" id="lyricsHost" placeholder="AbleSet computer's address" maxlength="80"></div>
+      <div class="item" id="lyricsTrackRow"><label class="k" for="lyricsTrack">Lyrics track</label><span class="v">Which version phones see</span><select id="lyricsTrack"></select></div>
       <div class="item"><span class="k">Planning Center</span><span class="v" id="pcoText"></span><a class="btn" href="/#app">Change</a></div>
       <div class="item"><span class="k">Names in captions</span><span class="v">Up to 5 scheduled people per service; pick them on Schedule</span></div>
     </div>
@@ -146,7 +148,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
 
 <script>
 (function(){
-  var S=null,P=null,level={db:-80,speaking:false},glow=0,musicAt=0,spokeAt=0,lines=[],view='full',heroKey='',cardKey='',failed=0;
+  var S=null,P=null,level={db:-80,speaking:false},glow=0,lyricsUp=false,musicAt=0,spokeAt=0,lines=[],view='full',heroKey='',cardKey='',failed=0;
   try{view=localStorage.getItem('captionsView')==='slim'?'slim':'full'}catch(e){}
   function $(id){return document.getElementById(id)}
   function h(tag,attrs){
@@ -216,6 +218,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     musicAt=level.music?(musicAt||now):0;
     if(level.speaking)spokeAt=now;
     if(running&&S.settings.paused)return 'Muted · captions off';
+    if(running&&lyricsUp)return 'Showing lyrics · captions off';
     var what=musicAt&&now-musicAt>3000?'Hearing music':(now-spokeAt<2000?'Hearing speech':'Hearing silence');
     if(!running)return what+' · captions off';
     return what+(what==='Hearing speech'?'':' · captions still on');
@@ -413,6 +416,15 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     $('linkText').textContent=link()+(S.public_url?' · relay '+relay:' · no relay set up');
     $('pcoText').textContent=P?(P.signed_in?(P.error||'Connected · '+(P.links.map(function(x){return x.name}).join(', ')||'nothing linked yet')):'Not connected'):'';
     $('inputText').textContent=S.settings.source==='file'?'Replaying a recording':(S.settings.device||'Default input')+' · channel '+(S.settings.channels||[]).map(function(c){return c+1}).join(', ');
+    var ly=S.lyrics,sel=$('lyricsTrack');
+    $('lyricsNote').textContent=ly.note;
+    if(document.activeElement!==$('lyricsHost'))$('lyricsHost').value=S.settings.lyrics_host||'';
+    $('lyricsTrackRow').style.display=ly.tracks.length?'':'none';
+    if(document.activeElement!==sel&&sel.getAttribute('data-for')!==ly.tracks.join()+'|'+ly.track){
+      sel.setAttribute('data-for',ly.tracks.join()+'|'+ly.track);sel.textContent='';
+      ly.tracks.forEach(function(t){sel.appendChild(h('option',{value:t,text:t}))});
+      sel.value=ly.track;
+    }
     $('versions').textContent='server '+S.versions.server+' · live '+S.versions.live;
     var shown=!!S.settings.publish,paused=!!S.settings.paused;
     $('bPause').style.display=kind()==='live'?'':'none';
@@ -448,6 +460,8 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};
+  $('lyricsHost').onchange=function(){setting('lyrics_host',this.value.trim())};
+  $('lyricsTrack').onchange=function(){setting('lyrics_track',this.value)};
   $('churchName').onchange=function(){setting('church_name',this.value.trim())};
   $('campusName').onchange=function(){setting('campus_name',this.value.trim())};
   function setView(v){view=v;try{localStorage.setItem('captionsView',v)}catch(e){}heroKey='';render()}
@@ -455,13 +469,14 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
 
   // ---- feed ---------------------------------------------------------------
   function load(){
-    api('/api/state').then(function(s){S=s;if(failed>1)note('');failed=0;render()}).catch(function(){if(++failed>1)note('The captions program is not answering.')});
+    api('/api/state').then(function(s){S=s;lyricsUp=s.lyrics.live;if(failed>1)note('');failed=0;render()}).catch(function(){if(++failed>1)note('The captions program is not answering.')});
     api('/api/pco').then(function(p){P=p;render()}).catch(function(){});
   }
   var es=new EventSource('events');
   es.onmessage=function(m){
     var ev;try{ev=JSON.parse(m.data)}catch(e){return}
     if(ev.type==='level'){level=ev}
+    else if(ev.type==='lyrics'){lyricsUp=ev.live}
     else if(ev.type==='state'&&S){var was=S.engine.state;S.engine=ev;if(was!==ev.state)load();render()}
     else if(ev.type==='final'&&ev.text){
       lines.push({t:new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'}).replace(/\s?[AP]M$/i,''),text:ev.text});
