@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.34.0 Advanced settings looks like the rest of the app. Planning Center and weekly times moved to the
+         app's Settings page.
   1.33.0 The app's dashboard shows Spanish beside the English (60/40). Stop appears there only for captions
          started by hand, and nowhere else in the app or its menu. Filtered text is logged.
   1.32.1 Schedule page: Add (gradient) and Refresh times sit under the plan card.
@@ -108,7 +110,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.33.0"
+__version__ = "1.34.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -1642,6 +1644,39 @@ summary{cursor:pointer;font-size:13px;color:var(--dim);padding:4px 0}
 .srow{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .srow .sw{gap:4px;font-size:13px}
 .srow input[type=time]{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+/* opened from the app: the same header, colours and controls as the app's own screens */
+.ribbons,.apphead{display:none}
+body.app{--bg:#050308;--card:rgba(14,9,24,.86);--line:#3a2a5c;--fg:#fff;--dim:#c3b8d9;--acc:#7b2ff0;--btn:linear-gradient(90deg,#6c27d9,#a8438f,#b4562c);font:13px/1.35 -apple-system,BlinkMacSystemFont,Inter,sans-serif}
+body.app .ribbons{display:block;position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;opacity:.32}
+html:has(body.app){background:#050308}
+body.app{background:transparent}
+body.app .apphead{display:flex;gap:10px;align-items:center;padding:10px 16px;background:rgba(30,22,46,.97);border-bottom:1px solid #0009;position:sticky;top:0;z-index:4}
+.apphead>div{flex:1 1 90px;min-width:0;text-align:right}
+.apphead>div:first-child{text-align:left}
+.apphead strong{display:block}
+.apphead span{color:var(--dim)}
+.apphead nav{display:flex;gap:2px;padding:2px;border-radius:8px;background:#0006}
+.apphead nav a{height:28px;line-height:28px;padding:0 18px;border-radius:6px;color:#fff;text-decoration:none}
+.apphead nav a[aria-current]{background:#ffffff2e;font-weight:600}
+body.app .wrap{max-width:none;padding:16px}
+body.app h1{font-size:17px}
+body.app h2{font-size:11px;font-weight:600;letter-spacing:0;text-transform:none;margin:0 0 6px}
+body.app .grid{grid-template-columns:minmax(0,1fr)}
+body.app .card{border-radius:8px;padding:10px 12px}
+body.app label{font-size:13px;color:var(--fg);font-weight:600;margin:12px 0 2px}
+body.app .sw{font-weight:500}
+body.app .note{margin:2px 0 4px}
+body.app input[type=text],body.app input[type=number],body.app input[type=time],body.app select,body.app textarea{font:inherit;color:#fff;background:#00000059;border:1px solid #ffffff2e;border-radius:7px;padding:6px 10px}
+body.app input[type=checkbox]{width:16px;height:16px}
+body.app input{accent-color:#7b2ff0}
+body.app button{font:inherit;font-weight:500;height:28px;padding:0 12px;border-radius:6px;border:1px solid #ffffff24;background:#ffffff17;color:#fff}
+body.app button.primary,body.app .chans button.on{background:var(--btn);border-color:transparent;color:#fff}
+body.app button.danger{color:#f4676b;border-color:#f4676b66}
+body.app summary{color:var(--fg);font-weight:600}
+body.app .pill{background:#ffffff17}
+body.app .pill.run{background:#4ade80;color:#08060d}
+body.app .pill.mon{background:#ffb020;color:#08060d}
+body.app .tag:empty{display:none}
 body.app .dup{display:none!important}
 .apponly{display:none}
 body.app .apponly{display:inline}
@@ -1655,8 +1690,19 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 </style>
 </head>
 <body>
+<svg class="ribbons" viewBox="0 0 1100 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none">
+<path d="M-40 -20C40 220 20 520 190 800" stroke="#4a10a8" stroke-width="90" style="filter:blur(18px)"/>
+<path d="M300 800C330 560 560 520 760 400S880 120 840 -40" stroke="#4a10a8" stroke-width="54" style="filter:blur(14px)"/>
+<path d="M360 800C420 520 700 560 880 400S920 140 1010 -40" stroke="#7a1fd0" stroke-width="6" style="filter:blur(3px)"/>
+<path d="M420 800C500 560 720 620 1180 600" stroke="#4a10a8" stroke-width="60" style="filter:blur(16px)"/>
+<path d="M884 396C960 290 930 120 1020 -40" stroke="#ff8a2a" stroke-width="2" style="filter:blur(1px)"/>
+</svg>
+<header class="apphead">
+  <div><strong>SundayBridge</strong></div>
+  <nav aria-label="Main"><a href="/app">Dashboard</a><a href="/app#sched">Schedule</a><a href="/app#set" aria-current="page">Settings</a></nav>
+  <div><strong id="church"></strong><span id="campus"></span></div>
+</header>
 <div class="wrap">
-  <a id="backApp" href="/app" style="display:none;padding:0 0 10px;font-weight:700">&#8592; Back to SundayBridge</a>
   <div class="top">
     <h1 id="pageName">Captions operator</h1><span id="ver" class="note dup" title="server.py / live.py versions"></span>
     <span id="pill" class="pill">Stopped</span>
@@ -1729,7 +1775,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       </div>
     </div>
 
-    <div class="card span" id="schedCard">
+    <div class="card span dup" id="schedCard">
       <h2>Weekly schedule</h2>
       <label class="sw dup"><input type="checkbox" data-k="schedule_on"> Start and stop captions at these times</label>
       <div class="note apponly">These times are used while <em>Start and stop automatically</em> is ticked on the Schedule page.</div>
@@ -1743,7 +1789,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <div class="note dup" id="schedState" style="margin-top:8px"></div>
     </div>
 
-    <div class="card span">
+    <div class="card span dup">
       <h2>Planning Center <span id="pcoState" class="tag"></span></h2>
       <div class="note">Schedules captions from the service times in your plans. Nothing is ever changed in Planning Center. The times are used while <span class="dup"><em>Start and stop captions at these times</em> is ticked above.</span><span class="apponly"><em>Start and stop automatically</em> is ticked on the Schedule page.</span></div>
       <label>Client ID</label>
@@ -1999,7 +2045,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   }
   function msg(t){$('msg').textContent=t||''}
   function applyState(st){
-    if(st.settings)S=st.settings;
+    if(st.settings){S=st.settings;$('church').textContent=S.church_name||'';$('campus').textContent=S.campus_name||''}
     if(st.engine)E=st.engine;
     if(st.devices)DEV=st.devices;
     if(st.versions)$('ver').textContent='server v'+st.versions.server+' · live v'+st.versions.live;
@@ -2166,7 +2212,10 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   function moveMark(v){$('mark').style.left=Math.max(0,Math.min(100,(v+80)/80*100))+'%'}
 
   // ---- Planning Center ----------------------------------------------------------
-  if(inApp){$('backApp').style.display='block';document.body.className='app';$('pageName').textContent='Advanced settings'}
+  if(inApp){
+    document.body.className='app';
+    $('pageName').textContent='Advanced settings';
+  }
   $('pcoRedirect').textContent='http://localhost:'+(location.port||80)+'/pco/callback';
   function pcoNote(t,bad){var n=$('pcoMsg');n.textContent=t||'';n.style.color=bad?'var(--bad)':''}
   function line(parent,text,button,onclick,depth){
