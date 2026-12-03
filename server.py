@@ -21,7 +21,7 @@ saved in settings.json). All settings are saved to settings.json.
 Version history (newest first; bump __version__ below on every change):
   1.28.1 SundayBridge dashboard: the ring glows with the sound level, the watching count replaces the
          waveform and cards, a church name is shown above the campus, and one Mute captions button replaces
-         Pause for music and Hide from phones.
+         Pause for music and Hide from phones. Phones no longer show "♪ Music" while muted.
   1.28.0 SundayBridge: a Mac app (sundaybridge.py) with a menu bar icon and a window (app_page.py).
          deploy_relay.py now warns before it could harm another campus.
   1.27.0 Up to five people per service time, picked from those scheduled in Planning Center, are added
@@ -171,7 +171,7 @@ DEFAULTS = {
     "max_no_speech": 0.6, "min_logprob": -1.0, "max_compression": 2.4,
     "drop_annotations": True, "min_words": 1,
     # mute captions (never saved: a restart always begins unmuted)
-    "paused": False, "pause_label": "♪ Music",
+    "paused": False, "pause_label": "",  # what phones show while muted; empty = nothing
     # transcription
     "model": "mlx-community/whisper-large-v3-turbo", "language": "en",
     "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "",
@@ -295,6 +295,8 @@ class Settings:
                 for k, v in saved.items():
                     if k in DEFAULTS and k not in EPHEMERAL:
                         self.d[k] = v
+                if self.d.get("pause_label") == "♪ Music":
+                    self.d["pause_label"] = ""  # the old default: phones no longer say "Music"
             except Exception as e:  # noqa: BLE001
                 print(f"Could not read {self.path.name} ({e}); using defaults.",
                       file=sys.stderr)
@@ -521,7 +523,7 @@ class Engine:
             "accent": "#ff9a1f" if str(d["accent"]).lower() == "#2458c9" else d["accent"], "show_title": bool(d["show_title"]),
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
-            "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "pause_label": d["pause_label"],
+            "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "pause_label": d["pause_label"].strip() or " ",
             "translate": d["translate"] != "off" and not self.trans_failed})
 
     def _set_state(self, state, error=""):
@@ -1427,8 +1429,8 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
       live=!!ev.live;
       canTr=!!ev.translate;langBtn();paintAll();
       brand(ev);
-      music.textContent=ev.pause_label||'♪ Music';
-      music.style.display=ev.paused?'block':'none';
+      music.textContent=(ev.pause_label||'').trim();
+      music.style.display=ev.paused&&music.textContent?'block':'none';
       if(ev.paused)part.textContent='';
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
@@ -1835,7 +1837,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <h2>Viewer page</h2>
       <label>Title</label><input type="text" data-k="title">
       <label>Announcement banner (blank = none)</label><input type="text" data-k="banner" placeholder="Welcome! Service starts at 10:00">
-      <label>Text shown to viewers while muted</label><input type="text" data-k="pause_label">
+      <label>Text shown to viewers while muted (blank = nothing)</label><input type="text" data-k="pause_label">
       <div class="note" id="viewers"></div>
       <div class="note" id="relayState"></div>
     </div>

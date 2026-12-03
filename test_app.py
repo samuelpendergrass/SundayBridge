@@ -47,6 +47,14 @@ assert get("/app", 'bad"cookie; captions_app=x')[0] == 401
 viewer = get("/", root=f"http://127.0.0.1:{pub.server_address[1]}")[2]
 assert "sundaybridge" not in viewer.lower() and "<title>Live Captions</title>" in viewer
 
+# phones show no "Music" notice, even with the old default saved on this Mac
+(tmp / "old.json").write_text('{"pause_label": "\u266a Music"}', encoding="utf-8")
+assert server.Settings(tmp / "old.json").d["pause_label"] == ""
+app.s.update({"paused": True})
+app.engine.push_status()
+assert app.pub_hub.status["paused"] and app.pub_hub.status["pause_label"] == " "
+app.s.update({"paused": False})
+
 # plan title, series and artwork
 plan = {"attributes": {"title": "The Light", "series_title": "Advent"},
         "relationships": {"series": {"data": {"type": "Series", "id": "9"}}}}
