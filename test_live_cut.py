@@ -173,13 +173,6 @@ def main():
     one_line = replay_lines([loud() for _ in range(65)] + [quiet() for _ in range(25)])
     assert len(one_line) == 1, one_line
 
-    # a later pass over trailing silence is dropped; a later pass over real speech is kept
-    tail_quiet = np.concatenate([loud() for _ in range(20)] + [quiet() for _ in range(10)])
-    segs = [{"text": "Hello.", "seek": 0}, {"text": "and the rest of the day.", "seek": 210}]
-    assert [s["text"] for s in live.drop_silent_redecodes(tail_quiet, segs, -45.0)] == ["Hello."]
-    segs = [{"text": "Hello.", "seek": 0}, {"text": "More words.", "seek": 100}]
-    assert len(live.drop_silent_redecodes(tail_quiet, segs, -45.0)) == 2
-
     # words added over silence: the real case from a recording ("...the lives" + pause -> "of Jesus")
     def word(t, a, b, p):
         return {"word": " " + t, "start": a, "end": b, "probability": p}
@@ -210,6 +203,21 @@ def main():
     two = seg[:1] + [{"text": "Amen.", "words": [word("Amen.", 3.0, 3.3, .1)]}]
     two = [{"text": "to change", "words": heard[:2]}, two[1]]
     assert [o["text"] for o in live.trim_added_words(audio, two, -45.0)] == ["to change"]
+
+    # the real check only removes: captions come from the normal pass, whatever the timed pass says
+    normal = [{"text": "To change the lives of Jesus."}]
+    timed = [dict(seg[0], seek=0), {"text": "and the rest of the day.", "seek": 320,
+                                    "words": [word("day.", 3.2, 3.3, .1)]}]
+    gone = []
+    out = live.remove_added_words(audio, normal, -45.0, lambda: timed, lambda: "to change the lives",
+                                  lambda t, r: gone.append(t))
+    assert [o["text"] for o in out] == ["To change the lives"] and gone == ["of Jesus."], (out, gone)
+    # invented text in the timed pass never reaches the caption
+    clean = [{"text": "To change the lives."}]
+    assert live.remove_added_words(audio, clean, -45.0, lambda: timed, lambda: "to change the lives") == clean
+    # no quiet near the end: no second pass at all
+    busy = np.concatenate([loud() for _ in range(30)])
+    assert live.remove_added_words(busy, normal, -45.0, never) == normal
 
     # previous line as context for Whisper
     assert live.build_prompt("Hint.", "one two three four five", 1.0, 3) == "Hint. three four five"
