@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.23.0 Weekly schedule (schedule.py): captions start and stop at set times and start again after a
+         failure. Needs live.py 1.9.11.
   1.22.3 "Remove words added over silence" is off by default and can only remove words. Needs live.py 1.9.10.
   1.22.2 "Recommended" shortens lines over music again (band_max_utt 4); only its music filter stays off.
          Needs live.py 1.9.9.
@@ -82,8 +84,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.22.3"
-MIN_LIVE = (1, 9, 10)  # oldest live.py this server can work with
+__version__ = "1.23.0"
+MIN_LIVE = (1, 9, 11)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -102,6 +104,7 @@ from pathlib import Path
 import numpy as np
 
 import live
+import schedule
 import translate
 
 
@@ -156,6 +159,8 @@ DEFAULTS = {
     # Spanish translation: "off", "marian" or "llm" (see translate.py)
     "translate": "off", "translate_model": "", "translate_glossary": "",
     "translate_group": True,
+    # weekly start/stop times (see schedule.py)
+    "schedule_on": False, "schedule": [],
     # viewers
     "show_guess": False,
     "publish": True, "title": "Live Captions", "banner": "",
@@ -191,6 +196,7 @@ SPEC = {
     "translate_model": ("str",), "translate_glossary": ("str",),
     "translate_group": ("bool",),
     "show_guess": ("bool",),
+    "schedule_on": ("bool",), "schedule": ("schedule",),
     "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
@@ -238,6 +244,8 @@ def clean(key, v):
         if v not in kind[1]:
             raise ValueError(f"{key} must be one of {kind[1]}")
         return v
+    if t == "schedule":
+        return schedule.clean_entries(v)
     if t == "channels":
         lst = sorted({int(c) for c in v})
         if not lst or lst[0] < 0 or lst[-1] >= 128:
@@ -519,6 +527,22 @@ class Engine:
         if t and t.is_alive():
             t.join(timeout=20)
 
+    def refresh_devices(self):
+        """
+        Re-read the list of audio devices. It is otherwise fixed when the audio library loads, so
+        a device that appears later (Dante starting after login) would never be found.
+        Only call while no audio is open.
+        """
+        if self.source_factory or self.s.d["source"] != "device":
+            return
+        try:
+            import sounddevice as sd
+
+            sd._terminate()
+            sd._initialize()
+        except Exception as e:  # noqa: BLE001
+            print(f"[engine] could not refresh audio devices: {e}", file=sys.stderr)
+
     def restart(self):
         mode = self.transcribing
         self.stop()
@@ -737,6 +761,7 @@ class App:
         self.op_hub, self.pub_hub = op_hub, pub_hub
         self.pin = settings.d["operator_pin"]
         self.logo_path = Path(logo_path or HERE / "logo.dat")
+        self.scheduler = schedule.Scheduler(settings, engine)
 
     def logo(self):
         """(bytes, mime) of the current logo, or None."""
@@ -775,6 +800,7 @@ class App:
             devices, dev_err = [], f"{type(e).__name__}: {e}"
         return {"versions": {"server": __version__, "live": LIVE_VERSION},
                 "settings": self.s.public(), "engine": self.engine.snapshot(),
+                "schedule_status": self.scheduler.status(),
                 "devices": devices, "device_error": dev_err,
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
 
@@ -923,10 +949,13 @@ def make_operator_handler(app):
                         raise ValueError("expected an object")
                     eng.after_settings(app.s.profile_action(body.get("action"), body.get("name")))
                 elif path == "/api/start":
+                    app.scheduler.operator("start")
                     eng.start(True)
                 elif path == "/api/monitor":
+                    app.scheduler.operator("monitor")
                     eng.start(False)
                 elif path == "/api/stop":
+                    app.scheduler.operator("stop")
                     eng.stop()
                 elif path == "/api/restart":
                     eng.restart()
@@ -1426,6 +1455,9 @@ summary{cursor:pointer;font-size:13px;color:var(--dim);padding:4px 0}
 .meter.small{height:14px;margin-top:10px}
 #pfill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--acc);transition:width .08s linear}
 #pmark{position:absolute;top:0;bottom:0;width:2px;background:var(--bad)}
+.srow{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.srow .sw{gap:4px;font-size:13px}
+.srow input[type=time]{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
 #bPause{font-weight:600}
 #bPause.on{background:var(--warn);border-color:var(--warn);color:var(--on-acc)}
 #warn{color:var(--warn);font-size:13px;margin:6px 0 0}
@@ -1506,6 +1538,15 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <input type="text" id="profName" maxlength="40" placeholder="Name, e.g. Slow speaker">
         <button id="bProfSave">Save current settings</button>
       </div>
+    </div>
+
+    <div class="card span" id="schedCard">
+      <h2>Weekly schedule</h2>
+      <label class="sw"><input type="checkbox" data-k="schedule_on"> Start and stop captions at these times</label>
+      <div class="note">Uses this computer's clock. Start a few minutes early so the models can load. If captions fail during a scheduled time they are started again. Pressing Stop keeps them off until the next scheduled time. The computer must be on and awake with this program running.</div>
+      <div id="schedRows"></div>
+      <button id="bSchedAdd" style="margin-top:10px">Add a time</button>
+      <div class="note" id="schedState" style="margin-top:8px"></div>
     </div>
 
     <div class="card">
@@ -1707,8 +1748,50 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     if(st.versions)$('ver').textContent='server v'+st.versions.server+' · live v'+st.versions.live;
     $('devErr').textContent=st.device_error||'';
     if(st.profiles)renderProfiles(st.profiles,st.profile);
-    fill();renderState();
+    if(st.schedule_status)$('schedState').textContent=st.schedule_status;
+    fill();renderSchedule();renderState();
   }
+  var DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],schedSeen=null;
+  function renderSchedule(){
+    var saved=JSON.stringify(S.schedule||[]);
+    if(saved===schedSeen)return;          // leave rows that are still being filled in
+    schedSeen=saved;$('schedRows').textContent='';
+    (S.schedule||[]).forEach(addScheduleRow);
+  }
+  function addScheduleRow(entry){
+    var row=document.createElement('div');row.className='srow';
+    DAYS.forEach(function(name,i){
+      var l=document.createElement('label');l.className='sw';
+      var c=document.createElement('input');c.type='checkbox';c.value=i;c.checked=entry.days.indexOf(i)>=0;
+      c.onchange=saveSchedule;l.appendChild(c);l.appendChild(document.createTextNode(name));row.appendChild(l);
+    });
+    ['start','stop'].forEach(function(k){
+      var l=document.createElement('label');l.className='sw';l.appendChild(document.createTextNode(k));
+      var t=document.createElement('input');t.type='time';t.className=k;t.value=entry[k]||'';
+      t.onchange=saveSchedule;l.appendChild(t);row.appendChild(l);
+    });
+    var b=document.createElement('button');b.textContent='Remove';b.className='danger';
+    b.onclick=function(){row.remove();saveSchedule()};row.appendChild(b);
+    $('schedRows').appendChild(row);
+  }
+  function saveSchedule(){
+    var list=[];
+    Array.prototype.forEach.call($('schedRows').children,function(row){
+      var e={days:Array.prototype.map.call(row.querySelectorAll('input[type=checkbox]:checked'),function(c){return +c.value}),
+        start:row.querySelector('.start').value,stop:row.querySelector('.stop').value};
+      if(e.days.length&&e.start&&e.stop&&e.start!==e.stop)list.push(e);
+    });
+    var complete=list.length===$('schedRows').children.length;
+    clearTimeout(timers.schedule);
+    // a time typed digit by digit passes through other times, so wait before saving
+    timers.schedule=setTimeout(function(){
+      if(complete)schedSeen=JSON.stringify(list);
+      api('/api/settings',{schedule:list}).then(function(s){
+        msg('');if(!complete)schedSeen=JSON.stringify(s.settings.schedule);applyState(s);
+      }).catch(function(e){msg('schedule: '+e.message)});
+    },1500);
+  }
+  $('bSchedAdd').onclick=function(){addScheduleRow({days:[6],start:'',stop:''})};
   function renderProfiles(names,active){
     var sel=$('profSel'),keep=sel.value;
     sel.innerHTML='';
@@ -1915,7 +1998,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   var es=new EventSource('events');
   es.onmessage=function(m){try{handle(JSON.parse(m.data))}catch(e){}};
   api('/api/state').then(applyState).catch(function(e){msg(e.message)});
-  setInterval(function(){api('/api/state').then(function(s){E=s.engine;if(s.profiles&&document.activeElement!==$('profSel'))renderProfiles(s.profiles,s.profile);renderState()}).catch(function(){})},5000);
+  setInterval(function(){api('/api/state').then(function(s){E=s.engine;$('schedState').textContent=s.schedule_status;if(s.profiles&&document.activeElement!==$('profSel'))renderProfiles(s.profiles,s.profile);renderState()}).catch(function(){})},5000);
 })();
 </script>
 </body>
@@ -1979,11 +2062,13 @@ def main():
     print("  Ctrl-C to quit.\n")
     if args.autostart:
         app.engine.start(True)
+    app.scheduler.start_thread()
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
         print("\nShutting down ...")
+        app.scheduler.close()
         app.engine.stop()
         pub.shutdown()
         op.shutdown()

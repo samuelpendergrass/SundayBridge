@@ -20,6 +20,7 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.11 A live input that delivers no audio for 10 s is an error (it used to wait forever, looking live).
   1.9.10 The added-words check can now only remove. Captions come from the same transcription as with
          the check off; word timings come from a second pass whose text is never shown (with them on,
          Whisper wrote nonsense over silence that 1.9.9 did not fully catch). Off by default.
@@ -60,7 +61,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.10"
+__version__ = "1.9.11"
 import argparse
 import json
 import re
@@ -75,6 +76,7 @@ from math import gcd
 import numpy as np
 
 SR = 16000  # Whisper's sample rate
+STALL_SECONDS = 10.0  # a live input that sends nothing for this long has failed
 
 # Reuse the church vocabulary you edited in bench.py.
 try:
@@ -164,11 +166,16 @@ def device_source(device, channels, stop=None):
 
     with sd.InputStream(device=device, channels=max(channels) + 1, samplerate=rate,
                         blocksize=rate // 10, dtype="float32", callback=cb):
+        last = time.monotonic()
         while stop is None or not stop.is_set():
             try:
-                yield to16k(q.get(timeout=0.5), rate)
+                chunk = q.get(timeout=0.5)
             except queue.Empty:
+                if time.monotonic() - last > STALL_SECONDS:
+                    raise RuntimeError(f"No audio from {info['name']} for {STALL_SECONDS:.0f} s")
                 continue
+            last = time.monotonic()
+            yield to16k(chunk, rate)
 
 
 # --------------------------------------------------------------------------
