@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.32.1 Schedule page: Add (gradient) and Refresh times sit under the plan card.
   1.32.0 Opened from the app, the operator page is "Advanced settings" and leaves out what the app's own
          screens already have. Every setting has a description.
   1.31.0 Captioning keeps going around lyrics: the sentence before a song and the first words after
@@ -105,7 +106,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.32.0"
+__version__ = "1.32.1"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64

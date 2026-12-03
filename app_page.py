@@ -38,6 +38,7 @@ h2{margin:0;font-size:11px;font-weight:600;color:var(--dim)}
 .btn{height:28px;padding:0 12px;border-radius:6px;border:1px solid #ffffff24;background:#ffffff17;color:var(--ink);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 .btn:disabled{opacity:.45;cursor:default}
 .pill{height:36px;padding:0 18px;border-radius:18px;border:1px solid transparent;background:var(--btn);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+a.pill{display:inline-flex;align-items:center;text-decoration:none}
 .big{font-size:22px;font-weight:600}
 #note{display:none;padding:8px 12px;border-radius:8px;border:1px solid var(--red);background:rgba(90,14,32,.55)}
 .hero{display:flex;flex-wrap:wrap;gap:28px;align-items:center;padding:8px 6px}
@@ -116,8 +117,8 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     <div class="row between"><h1>Schedule</h1><label class="row" style="gap:8px"><input type="checkbox" id="autoOn">Start and stop automatically</label></div>
     <div class="dim" id="schedLine"></div>
     <div id="planCard"></div>
+    <div class="row"><a class="pill" href="/#app" title="Add times from Planning Center or weekly times">Add</a><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span></div>
     <div class="box"><h2>Coming up · caption times</h2><div id="coming"></div></div>
-    <div class="row"><a class="btn" href="/#app">Add from Planning Center or weekly times</a><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span></div>
   </section>
 
   <section class="page" id="set">
