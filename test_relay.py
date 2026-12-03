@@ -5,8 +5,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import deploy_relay
 import push
 import relay
+import relay_host
 import server
 
 TOKEN = "t" * 32
@@ -54,8 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lines(r.hub)[-1] == (2, "Second line.") and app.pub_hub.count() == 1
 
     app.set_logo(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
-    p.step()
-    p.step()
+    p.step()  # one send: the logo arrives together with the status that names it
     assert get(base, "/" + r.hub.status["logo"])[1].startswith(b"\x89PNG")
 
     # the Mac goes quiet: phones are told, then the alert address fails
@@ -96,4 +97,34 @@ with tempfile.TemporaryDirectory() as tmp:
     except ValueError:
         pass
     web.shutdown()
+# campuses: each keeps its own port and token; adding one leaves the others alone
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    ran = []
+
+    def host(*argv):
+        relay_host.main(list(argv), tmp / "conf", tmp / "Caddyfile", tmp,
+                        lambda *cmd, check=True: ran.append(cmd))
+        return relay_host.campuses(tmp / "conf")
+
+    (tmp / "captions-relay.service").write_text("old")
+    one = host("add", "north", "c.example.org")
+    assert not (tmp / "captions-relay.service").exists()
+    two = host("add", "south", "c.example.org")
+    assert two["north"] == one["north"] and two["south"]["port"] != two["north"]["port"]
+    assert two["south"]["token"] != two["north"]["token"]
+    assert host("add", "north", "c.example.org") == two
+    assert ("systemctl", "restart", "captions-relay@south") in ran
+    text = (tmp / "Caddyfile").read_text()
+    assert "handle_path /north/*" in text and "handle_path /south/*" in text
+    left = host("remove", "north", "c.example.org")
+    assert list(left) == ["south"] and "/north" not in (tmp / "Caddyfile").read_text()
+    assert list(host("add", "east", "c.example.org")) == ["east", "south"]
+    for bad in ("No Spaces", "../etc", "-x", "a;b"):
+        try:
+            host("add", bad, "c.example.org")
+            raise AssertionError(bad)
+        except SystemExit:
+            pass
+assert deploy_relay.parse(["root@1.2.3.4", "C.Example.org", "North"])[1:3] == ("c.example.org", "north")
 print("relay ok")

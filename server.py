@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.25.0 Several campuses can share one relay server: each has its own link and token
+         (deploy_relay.py root@IP DOMAIN CAMPUS).
   1.24.0 Public relay: with a relay.json file the captions are also sent to relay.py on an internet
          server (push.py), which serves the phones.
   1.23.1 The weekly schedule has a Save button and says whether it saved; it used to save silently and
@@ -88,7 +90,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.24.0"
+__version__ = "1.25.0"
 MIN_LIVE = (1, 9, 11)  # oldest live.py this server can work with
 import argparse
 import base64

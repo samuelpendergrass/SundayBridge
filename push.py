@@ -1,7 +1,8 @@
 """
 Sends the Mac's caption feed to the public relay (relay.py).
 
-Settings are in relay.json next to server.py: {"url": "https://captions.example.org", "token": "..."}
+Settings are in relay.json next to server.py:
+{"url": "https://captions.example.org/north", "token": "..."}
 (deploy_relay.py writes it). Without that file nothing is sent. If the connection drops, captions
 carry on locally and everything the phones need is sent again when it returns.
 """
@@ -49,6 +50,7 @@ class Pusher:
         self.q = None
         self.session = ""
         self.need_logo = False
+        self.logo_sent = None  # logo address (from the status) the relay already has
         self._quit = threading.Event()
 
     def _post(self, body):
@@ -56,7 +58,7 @@ class Pusher:
             cls = (http.client.HTTPSConnection if self.url.scheme == "https"
                    else http.client.HTTPConnection)
             self.conn = cls(self.url.netloc, timeout=10)
-        self.conn.request("POST", "/ingest", json.dumps(body).encode("utf-8"),
+        self.conn.request("POST", self.url.path.rstrip("/") + "/ingest", json.dumps(body).encode("utf-8"),
                           {"Authorization": f"Bearer {self.token}",
                            "Content-Type": "application/json"})
         r = self.conn.getresponse()
@@ -74,6 +76,7 @@ class Pusher:
         if reset:  # a new subscription begins with the status and recent lines
             self.q = hub.subscribe(internal=True)
             self.session = secrets.token_hex(8)
+            self.logo_sent = None
         events = []
         try:
             events.append(self.q.get(timeout=0.01 if reset else self.heartbeat))
@@ -85,16 +88,20 @@ class Pusher:
         body = {"session": self.session, "reset": reset, "events": newest_partial_only(events),
                 "health": {"running": engine.state == "running",
                            "expected": self.app.scheduler.expected()}}
-        if self.need_logo:
-            logo, status = self.app.logo(), hub.status
-            if logo and status:
-                body["logo"] = {"url": status["logo"], "mime": logo[1],
+        # the logo goes with (never after) the status that names it, or phones ask too early
+        wanted = (hub.status or {}).get("logo")
+        if wanted and (self.need_logo or wanted != self.logo_sent):
+            logo = self.app.logo()
+            if logo:
+                body["logo"] = {"url": wanted, "mime": logo[1],
                                 "data": base64.b64encode(logo[0]).decode("ascii")}
         reply = self._post(body)
         if reply.get("resync"):
             self._drop()
             return
         self.need_logo = bool(reply.get("need_logo"))
+        if "logo" in body:
+            self.logo_sent = body["logo"]["url"]
         hub.remote = int(reply.get("viewers", 0))
         self.status = "connected"
 
