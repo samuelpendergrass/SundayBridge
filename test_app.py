@@ -75,7 +75,7 @@ def state(engine="stopped", error="", window=None, paused=False, held=False):
 acts = lambda m: [i[1] for i in m[2] if i]
 live = sb.menu_model(state("running"), "The Light")
 assert live[0] == "circle.fill" and live[1] == "Live · The Light · 1 phone"
-assert acts(live) == ["open", "pause", "stop", "copy", "login", "quit"]
+assert acts(live) == ["open", "pause", "copy", "login", "quit"]
 assert sb.menu_model(state("running", paused=True), "")[1].startswith("Muted · Captions")
 ready = sb.menu_model(state(), "")
 assert ready[0] == "circle" and acts(ready) == ["open", "start", "copy", "login", "quit"]

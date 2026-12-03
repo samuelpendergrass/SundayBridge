@@ -221,6 +221,10 @@ The same server with a menu bar icon and its own window. In the project folder, 
 
 - Menu bar icon: filled circle is live, ring is ready, triangle is a problem.
 - Closing the window keeps captions running. Quit from the menu bar; it asks first while live.
+- The dashboard shows Spanish beside the English when translation is on. Stop is there only for captions
+  started by hand; scheduled captions end on their own.
+- Finished captions, their Spanish and anything filtered out are kept in `transcript.jsonl` for
+  debugging. Song lyrics are not logged.
 - "Start at login" is in the menu bar and takes effect at the next login.
 - Operator controls work on this Mac only. To use the operator page from another computer, run
   `server.py` instead.

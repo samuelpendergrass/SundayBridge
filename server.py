@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.33.0 The app's dashboard shows Spanish beside the English (60/40). Stop appears there only for captions
+         started by hand, and nowhere else in the app or its menu. Filtered text is logged.
   1.32.1 Schedule page: Add (gradient) and Refresh times sit under the plan card.
   1.32.0 Opened from the app, the operator page is "Advanced settings" and leaves out what the app's own
          screens already have. Every setting has a description.
@@ -106,7 +108,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.32.1"
+__version__ = "1.33.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -519,6 +521,7 @@ class Engine:
         self.lyric_line = False # and a lyric line is up right now
         self._said_out = False  # the sentence before this song has been sent out
         self._song_t = 0.0
+        self._lyric_op = None  # the number this Mac's window knows the lyric line by
         self.lags = deque(maxlen=20)
         self._last_level_t = 0.0
         self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
@@ -694,8 +697,11 @@ class Engine:
         """
         if self.state != "running" or self.s.d["paused"] or not self.lyric_ready():
             return None
-        self.op_hub.publish({"type": "final", "text": line, "lag": 0.0, "lyric": True})
+        mine = {"type": "final", "text": line, "lag": 0.0, "lyric": True}
+        self.op_hub.publish(mine)
+        self._lyric_op = mine.get("seq")
         if not self.s.d["publish"]:
+            self.show_spanish(0, spanish or line)
             return 0
         ev = {"type": "final", "text": line}
         self.pub_hub.publish(ev)  # fills in ev["seq"]
@@ -703,7 +709,10 @@ class Engine:
         return ev["seq"]
 
     def show_spanish(self, seq, text):
-        """What phones reading Spanish see for lyric line `seq`."""
+        """The Spanish for lyric line `seq` (0: not sent to phones), here and on Spanish phones."""
+        if not self.s.d["paused"] and self.s.d["translate"] != "off" and self._lyric_op:
+            self.op_hub.publish({"type": "translation", "text": "", "es": text, "lag": 0.0,
+                                 "seq": self._lyric_op, "keys": [self._lyric_op]})
         if seq and self.s.d["publish"] and not self.s.d["paused"] and self.s.d["translate"] != "off":
             self.pub_hub.publish({"type": "translation", "seq": seq, "keys": [seq], "text": text})
 
@@ -748,8 +757,10 @@ class Engine:
         tx = self.tx
         if tx is not None and getattr(tx, "kind", "final") != "final":
             return  # report what happens to finished sentences, not to previews
-        self.op_hub.publish({"type": "dropped", "text": text[:200], "reason": reason,
-                             "t": time.time()})
+        ev = {"type": "dropped", "text": text[:200], "reason": reason, "t": time.time()}
+        self.logf.write(json.dumps(ev, ensure_ascii=False) + "\n")  # kept for debugging
+        self.logf.flush()
+        self.op_hub.publish(ev)
 
     def _fix(self, text):
         src = self.s.d["corrections"]
@@ -790,9 +801,10 @@ class Engine:
                                     "revised": revised, "lag": round(secs, 2),
                                     "t": time.time()}, ensure_ascii=False) + "\n")
         self.logf.flush()
-        self.op_hub.publish({"type": "translation", "text": en, "es": es,
+        ops = [o for _, o in keys]
+        self.op_hub.publish({"type": "translation", "text": en, "es": es, "seq": ops[0], "keys": ops,
                              "revised": revised, "lag": round(secs, 2)})
-        ks = [k for k in keys if k is not None]
+        ks = [k for k, _ in keys if k is not None]
         if ks and self.s.d["publish"]:
             self.pub_hub.publish({"type": "translation", "seq": ks[0], "keys": ks,
                                   "text": es})
@@ -812,7 +824,8 @@ class Engine:
             self.logf.write(json.dumps({**ev, "published": publish},
                                        ensure_ascii=False) + "\n")
             self.logf.flush()
-        self.op_hub.publish(dict(ev))
+        opev = dict(ev)
+        self.op_hub.publish(opev)  # fills in opev["seq"] for finals
         worker, groups = self.trans, self.groups
         pev, grp = None, None
         if publish:
@@ -824,7 +837,7 @@ class Engine:
         if pev is not None:
             self.pub_hub.publish(pev)  # fills in pev["seq"] for finals
         if grp is not None:
-            grp["keys"].append(pev.get("seq") if pev else None)
+            grp["keys"].append((pev.get("seq") if pev else None, opev.get("seq")))  # phones, this Mac
             worker.submit(grp["id"], grp["keys"],
                           translate.join_texts(grp["texts"], grp["conts"]))
 
@@ -1649,14 +1662,14 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     <span id="pill" class="pill">Stopped</span>
     <button id="bStart" class="primary dup">Start captions</button>
     <button id="bMon">Monitor input only</button>
-    <button id="bStop" class="danger">Stop</button>
+    <button id="bStop" class="danger dup">Stop</button>
     <button id="bPause" class="dup" title="Keyboard shortcut: M">&#9208; Mute captions (M)</button>
     <button id="bRestart" style="display:none">Restart to apply changes</button>
     <span style="flex:1"></span>
     <label class="sw"><input type="checkbox" data-k="publish"> Publish to viewers</label>
     <button id="bClear" class="dup">Clear viewer screen</button>
   </div>
-  <div class="note" style="margin:0 0 12px"><em>Monitor input only</em> shows the sound meters without making captions. <em>Stop</em> ends captions or monitoring. <em>Publish to viewers</em> sends captions to phones; untick it to rehearse without them seeing anything. Most changes save by themselves and apply right away.</div>
+  <div class="note" style="margin:0 0 12px"><em>Monitor input only</em> shows the sound meters without making captions. <span class="dup"><em>Stop</em> ends captions or monitoring.</span><span class="apponly">Press it again to stop monitoring.</span> <em>Publish to viewers</em> sends captions to phones; untick it to rehearse without them seeing anything. Most changes save by themselves and apply right away.</div>
   <div id="err"></div><div id="warn"></div><div id="msg"></div>
 
   <div class="grid">
@@ -1720,7 +1733,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <h2>Weekly schedule</h2>
       <label class="sw dup"><input type="checkbox" data-k="schedule_on"> Start and stop captions at these times</label>
       <div class="note apponly">These times are used while <em>Start and stop automatically</em> is ticked on the Schedule page.</div>
-      <div class="note">Uses this computer's clock. Start a few minutes early so the models can load. If captions fail during a scheduled time they are started again. Pressing Stop keeps them off until the next scheduled time. The computer must be on and awake with this program running.</div>
+      <div class="note">Uses this computer's clock. Start a few minutes early so the models can load. If captions fail during a scheduled time they are started again. <span class="dup">Pressing Stop keeps them off until the next scheduled time.</span> The computer must be on and awake with this program running.</div>
       <div id="schedRows"></div>
       <div class="row" style="justify-content:flex-start;margin-top:10px">
         <button id="bSchedAdd">Add a time</button>
@@ -1961,7 +1974,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <div id="dropped"></div>
     </div>
 
-    <div class="card span">
+    <div class="card span dup">
       <div class="row"><h2>Captions with Spanish and delay</h2><span id="lagv" class="note"></span></div>
       <div class="note">For checking quality: each line with its delay in seconds, and the Spanish when translation is on.</div>
       <div id="lines"></div>
@@ -2321,6 +2334,10 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     pill.className='pill'+(st==='running'?' run':st==='monitoring'||st==='loading'?' mon':'');
     var idle=st==='stopped';
     $('bStart').disabled=!idle;$('bMon').disabled=!idle;$('bStop').disabled=idle;
+    if(inApp){
+      var mon=st==='monitoring';
+      $('bMon').disabled=!(idle||mon);$('bMon').textContent=mon?'Stop monitoring':'Monitor input only';
+    }
     $('bRestart').style.display=(E.pending_restart&&!idle)?'inline-block':'none';
     $('err').textContent=E.error||'';
     $('warn').textContent=E.warning||'';
@@ -2331,7 +2348,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     if(idle){$('fill').style.width='0';$('fill').className='';$('db').textContent='— dBFS'}
   }
   function act(path){return function(){msg('');api(path,{}).then(applyState).catch(function(e){msg(e.message)})}}
-  $('bStart').onclick=act('/api/start');$('bMon').onclick=act('/api/monitor');
+  $('bStart').onclick=act('/api/start');
+  $('bMon').onclick=function(){act(inApp&&E.state==='monitoring'?'/api/stop':'/api/monitor')()};
   $('bStop').onclick=act('/api/stop');$('bRestart').onclick=act('/api/restart');
   $('bClear').onclick=function(){$('lines').textContent='';act('/api/clear')()};
 
