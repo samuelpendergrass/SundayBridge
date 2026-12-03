@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.29.0 Song lyrics from AbleSet (lyrics.py): while a line is up they are shown instead of captions.
   1.28.1 SundayBridge dashboard: the ring glows with the sound level, the watching count replaces the
          waveform and cards, a church name is shown above the campus, and one Mute captions button replaces
          Pause for music and Hide from phones. Phones no longer show "♪ Music" while muted.
@@ -99,7 +100,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.28.1"
+__version__ = "1.29.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -122,6 +123,7 @@ import numpy as np
 
 import live
 import app_page
+import lyrics
 import planning
 import push
 import schedule
@@ -188,6 +190,7 @@ DEFAULTS = {
     "prompt_names": "",  # worked out by planning.py; never saved
     # viewers
     "show_guess": False,
+    "lyrics_host": "", "lyrics_track": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
     "church_name": "", "campus_name": "",  # shown at the top of the app's window
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
@@ -224,7 +227,7 @@ SPEC = {
     "show_guess": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
-    "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
+    "lyrics_host": ("str",), "lyrics_track": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }
@@ -385,10 +388,12 @@ class Settings:
 class Cfg:
     """Live attribute view of the settings dict, for live.run()."""
 
-    def __init__(self, d):
-        self._d = d
+    def __init__(self, d, hold=lambda: False):
+        self._d, self._hold = d, hold
 
     def __getattr__(self, k):
+        if k == "paused" and self._hold():
+            return True  # lyrics are up: transcribe nothing
         try:
             return self._d[k]
         except KeyError:
@@ -499,6 +504,7 @@ class Engine:
         self.thread, self.stop_evt = None, None
         self.state, self.error, self.pending_restart = "stopped", "", False
         self.transcribing = True
+        self.lyrics_on = False  # a song lyric is up (lyrics.py)
         self.lags = deque(maxlen=20)
         self._last_level_t = 0.0
         self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
@@ -632,7 +638,7 @@ class Engine:
                 self.tx = tx
             source = self._make_source(stop)
             self._set_state("running" if transcribe else "monitoring")
-            live.run(source, Cfg(self.s.d), tx or live.NullTranscriber(),
+            live.run(source, Cfg(self.s.d, lambda: self.lyrics_on), tx or live.NullTranscriber(),
                      on_level=self._on_level, detector=self._detect)
         except Exception as e:  # noqa: BLE001
             error = f"{type(e).__name__}: {e}"
@@ -646,6 +652,26 @@ class Engine:
                 self.trans = None
             self.groups = None
             self._set_state("stopped", error)
+
+    # ---- lyrics -----------------------------------------------------------
+    def set_lyrics(self, on):
+        self.lyrics_on = on
+        if on:  # an unfinished guess at what was being said goes away
+            self.op_hub.publish({"type": "partial", "text": ""})
+        self.op_hub.publish({"type": "lyrics", "live": on})
+
+    def show_lyric(self, line):
+        """Put one lyric line on the screens, like a caption. It is not logged or translated."""
+        if self.state != "running" or self.s.d["paused"]:
+            return False
+        self.op_hub.publish({"type": "final", "text": line, "lag": 0.0, "lyric": True})
+        if self.s.d["publish"]:
+            ev = {"type": "final", "text": line}
+            self.pub_hub.publish(ev)  # fills in ev["seq"]
+            if self.s.d["translate"] != "off":  # phones reading Spanish get the words as written
+                self.pub_hub.publish({"type": "translation", "seq": ev["seq"], "keys": [ev["seq"]],
+                                      "text": line})
+        return True
 
     # ---- events -----------------------------------------------------------
     def _on_level(self, db, loud, in_speech, prob=None):
@@ -738,6 +764,8 @@ class Engine:
                                   "text": es})
 
     def _emit(self, ev):
+        if self.lyrics_on and ev["type"] == "partial":
+            return  # a late guess must not sit under the lyrics
         text, led = strip_ellipses(self._fix(ev["text"]))
         ev = {**ev, "text": text}
         if led and ev["type"] == "final":
@@ -796,6 +824,7 @@ class App:
         self.pin = settings.d["operator_pin"]
         self.logo_path = Path(logo_path or HERE / "logo.dat")
         self.scheduler = schedule.Scheduler(settings, engine)
+        self.lyrics = lyrics.Lyrics(settings, engine)
         self.relay = None  # push.Pusher when relay.json exists
         self.relay_url = ""  # the public link, when there is a relay
         self.viewer_url = ""  # the link on this network
@@ -849,7 +878,7 @@ class App:
                 "schedule_status": self.scheduler.status(),
                 "relay_status": self.relay.status if self.relay else "not set up",
                 "public_url": self.relay_url, "viewer_url": self.viewer_url,
-                "schedule": self.scheduler.info(),
+                "schedule": self.scheduler.info(), "lyrics": self.lyrics.status(),
                 "devices": devices, "device_error": dev_err,
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
 
@@ -2356,6 +2385,7 @@ def start_services(app):
     """The schedule, Planning Center and the public relay (used by server.py and the Mac app)."""
     app.planning.start_thread()
     app.scheduler.start_thread()
+    app.lyrics.start_thread()
     try:
         cfg = push.load_config(HERE / "relay.json")
         if cfg:
@@ -2400,6 +2430,7 @@ def main():
         print("\nShutting down ...")
         app.scheduler.close()
         app.planning.close()
+        app.lyrics.close()
         app.engine.stop()
         pub.shutdown()
         op.shutdown()
