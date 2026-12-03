@@ -20,7 +20,8 @@ saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
   1.28.1 SundayBridge dashboard: the ring glows with the sound level, the watching count replaces the
-         waveform and cards, and a church name is shown before the campus.
+         waveform and cards, a church name is shown above the campus, and one Mute captions button replaces
+         Pause for music and Hide from phones.
   1.28.0 SundayBridge: a Mac app (sundaybridge.py) with a menu bar icon and a window (app_page.py).
          deploy_relay.py now warns before it could harm another campus.
   1.27.0 Up to five people per service time, picked from those scheduled in Planning Center, are added
@@ -169,7 +170,7 @@ DEFAULTS = {
     # output filters (change live)
     "max_no_speech": 0.6, "min_logprob": -1.0, "max_compression": 2.4,
     "drop_annotations": True, "min_words": 1,
-    # pause for music (never saved: a restart always begins un-paused)
+    # mute captions (never saved: a restart always begins unmuted)
     "paused": False, "pause_label": "♪ Music",
     # transcription
     "model": "mlx-community/whisper-large-v3-turbo", "language": "en",
@@ -1581,7 +1582,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     <button id="bStart" class="primary">Start captions</button>
     <button id="bMon">Monitor input only</button>
     <button id="bStop" class="danger">Stop</button>
-    <button id="bPause" title="Keyboard shortcut: M">&#9208; Pause for music (M)</button>
+    <button id="bPause" title="Keyboard shortcut: M">&#9208; Mute captions (M)</button>
     <button id="bRestart" style="display:none">Restart to apply changes</button>
     <span style="flex:1"></span>
     <label class="sw"><input type="checkbox" data-k="publish"> Publish to viewers</label>
@@ -1834,7 +1835,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <h2>Viewer page</h2>
       <label>Title</label><input type="text" data-k="title">
       <label>Announcement banner (blank = none)</label><input type="text" data-k="banner" placeholder="Welcome! Service starts at 10:00">
-      <label>Text shown to viewers while paused</label><input type="text" data-k="pause_label">
+      <label>Text shown to viewers while muted</label><input type="text" data-k="pause_label">
       <div class="note" id="viewers"></div>
       <div class="note" id="relayState"></div>
     </div>
@@ -2249,7 +2250,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   function updatePause(){
     var b=$('bPause'),p=!!S.paused;
     b.className=p?'on':'';
-    b.innerHTML=p?'&#9654; Resume captions (M)':'&#9208; Pause for music (M)';
+    b.innerHTML=p?'&#9654; Unmute captions (M)':'&#9208; Mute captions (M)';
   }
   $('bPause').onclick=function(){
     S.paused=!S.paused;updatePause();   // instant feedback; the server confirms

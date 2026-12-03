@@ -42,7 +42,7 @@ def menu_model(state, title):
     k = kind(state)
     paused = bool(state["settings"].get("paused"))
     icon = {"live": "circle.fill", "problem": "exclamationmark.triangle.fill"}.get(k, "circle")
-    word = {"live": "Paused" if paused else "Live", "ready": "Ready", "problem": "Problem",
+    word = {"live": "Muted" if paused else "Live", "ready": "Ready", "problem": "Problem",
             "loading": "Starting", "monitoring": "Monitoring"}[k]
     phones = state["engine"].get("viewers") or 0
     header = [word, title or "Captions"]
@@ -50,7 +50,7 @@ def menu_model(state, title):
         header.append(f"{phones} phone" + ("" if phones == 1 else "s"))
     items = [(f"Open {NAME}", "open")]
     if k == "live":
-        items += [("Resume captions" if paused else "Pause for music", "pause"),
+        items += [("Unmute captions" if paused else "Mute captions", "pause"),
                   ("Stop captions…", "stop")]
     elif k == "problem":
         items.append(("Retry now", "start"))

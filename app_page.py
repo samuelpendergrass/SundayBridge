@@ -108,7 +108,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     <div class="box" id="onPhones" style="flex:1 1 160px">
       <h2 id="onPhonesTitle">On phones now</h2>
       <div id="captions"></div>
-      <div class="row" style="justify-content:flex-end"><button class="btn" id="bPause">Pause for music</button><button class="btn" id="bClear">Clear screen</button><button class="btn" id="bHide">Hide from phones</button></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn" id="bPause">Mute captions</button><button class="btn" id="bClear">Clear screen</button></div>
     </div>
   </section>
 
@@ -215,7 +215,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     var now=Date.now(),running=S.engine.state==='running';
     musicAt=level.music?(musicAt||now):0;
     if(level.speaking)spokeAt=now;
-    if(running&&S.settings.paused)return 'Paused for music · captions off';
+    if(running&&S.settings.paused)return 'Muted · captions off';
     var what=musicAt&&now-musicAt>3000?'Hearing music':(now-spokeAt<2000?'Hearing speech':'Hearing silence');
     if(!running)return what+' · captions off';
     return what+(what==='Hearing speech'?'':' · captions still on');
@@ -228,7 +228,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     return null;
   }
   function renderHero(){
-    var k=kind(),sc=S.schedule,word={live:S.settings.paused?'Paused':'Live',ready:'Ready',problem:'',loading:'Starting',monitoring:'Monitor'}[k];
+    var k=kind(),sc=S.schedule,word={live:S.settings.paused?'Muted':'Live',ready:'Ready',problem:'',loading:'Starting',monitoring:'Monitor'}[k];
     var small='',sub='',frac=0,now=when(sc.now);
     if(k==='live'&&sc.on&&sc.window){var a=when(sc.window[0]),b=when(sc.window[1]);frac=Math.max(0,Math.min(1,(now-a)/(b-a)));small=left(b-now)}
     if(k==='ready'){
@@ -405,6 +405,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     $('campus').textContent=S.settings.campus_name||'';
     ['church','campus'].forEach(function(k){var i=$(k+'Name');if(document.activeElement!==i)i.value=S.settings[k+'_name']||''});
     var bad=[];
+    if(!S.settings.publish)bad.push('Captions are not being sent to phones. Turn on Publish to viewers under Settings, All settings.');
     if(S.public_url&&relay.indexOf('not connected')===0)bad.push('The public link is offline.');
     if(P&&P.error)bad.push('Planning Center: '+P.error);
     else if(P&&!P.signed_in&&P.links.length)bad.push('Planning Center is signed out.');
@@ -415,10 +416,9 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     $('versions').textContent='server '+S.versions.server+' · live '+S.versions.live;
     var shown=!!S.settings.publish,paused=!!S.settings.paused;
     $('bPause').style.display=kind()==='live'?'':'none';
-    $('bPause').textContent=paused?'Resume captions':'Pause for music';
-    $('bPause').className=paused?'pill':'btn';  // stands out while paused, so it isn't forgotten
-    $('bHide').textContent=shown?'Hide from phones':'Show on phones';
-    $('onPhonesTitle').textContent=shown?'On phones now':'Hidden from phones · captions heard';
+    $('bPause').textContent=paused?'Unmute captions':'Mute captions';
+    $('bPause').className=paused?'pill':'btn';  // stands out while muted, so it isn't forgotten
+    $('onPhonesTitle').textContent=shown?'On phones now':'Not sent to phones · captions heard';
     $('onPhones').style.display=(kind()==='ready')?'none':'flex';
     $('vFull').setAttribute('aria-pressed',view==='full');$('vSlim').setAttribute('aria-pressed',view==='slim');
   }
@@ -446,10 +446,6 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   });
   $('bPause').onclick=function(){setting('paused',!S.settings.paused)};
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
-  $('bHide').onclick=function(){
-    var hide=!!S.settings.publish;
-    setting('publish',!hide).then(function(){if(hide)act('/api/clear')});
-  };
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};
   $('churchName').onchange=function(){setting('church_name',this.value.trim())};
