@@ -17,5 +17,8 @@ __pycache__/
 # Server log (holds the operator PIN)
 server.log
 
+# Relay address and secret token (written by deploy_relay.py)
+relay.json
+
 # macOS
 .DS_Store

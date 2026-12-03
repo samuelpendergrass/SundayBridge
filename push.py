@@ -1,0 +1,125 @@
+"""
+Sends the Mac's caption feed to the public relay (relay.py).
+
+Settings are in relay.json next to server.py: {"url": "https://captions.example.org", "token": "..."}
+(deploy_relay.py writes it). Without that file nothing is sent. If the connection drops, captions
+carry on locally and everything the phones need is sent again when it returns.
+"""
+import base64
+import http.client
+import json
+import queue
+import secrets
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+HEARTBEAT = 3.0
+RETRY = 5.0
+
+
+def load_config(path):
+    """(url, token) from relay.json, or None when there is none."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    d = json.loads(path.read_text(encoding="utf-8"))
+    url, token = str(d["url"]), str(d["token"])
+    u = urlsplit(url)
+    if u.scheme != "https" and not (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost")):
+        raise ValueError("the relay url must start with https://")
+    return url, token
+
+
+def newest_partial_only(events):
+    """Older previews are worthless once a newer one is waiting."""
+    last = max((i for i, e in enumerate(events) if e.get("type") == "partial"), default=None)
+    return [e for i, e in enumerate(events) if e.get("type") != "partial" or i == last]
+
+
+class Pusher:
+    def __init__(self, app, url, token, heartbeat=HEARTBEAT, retry=RETRY):
+        self.app, self.token = app, token
+        self.url = urlsplit(url)
+        self.heartbeat, self.retry = heartbeat, retry
+        self.status = "connecting"
+        self.conn = None
+        self.q = None
+        self.session = ""
+        self.need_logo = False
+        self._quit = threading.Event()
+
+    def _post(self, body):
+        if self.conn is None:
+            cls = (http.client.HTTPSConnection if self.url.scheme == "https"
+                   else http.client.HTTPConnection)
+            self.conn = cls(self.url.netloc, timeout=10)
+        self.conn.request("POST", "/ingest", json.dumps(body).encode("utf-8"),
+                          {"Authorization": f"Bearer {self.token}",
+                           "Content-Type": "application/json"})
+        r = self.conn.getresponse()
+        data = r.read()
+        if r.status == 403:
+            raise ConnectionError("the relay refused the token")
+        if r.status != 200:
+            raise ConnectionError(f"the relay answered {r.status}")
+        return json.loads(data)
+
+    def step(self):
+        """Send whatever is waiting (or just a heartbeat)."""
+        hub = self.app.pub_hub
+        reset = self.q is None
+        if reset:  # a new subscription begins with the status and recent lines
+            self.q = hub.subscribe(internal=True)
+            self.session = secrets.token_hex(8)
+        events = []
+        try:
+            events.append(self.q.get(timeout=0.01 if reset else self.heartbeat))
+            while True:
+                events.append(self.q.get_nowait())
+        except queue.Empty:
+            pass
+        engine = self.app.engine
+        body = {"session": self.session, "reset": reset, "events": newest_partial_only(events),
+                "health": {"running": engine.state == "running",
+                           "expected": self.app.scheduler.expected()}}
+        if self.need_logo:
+            logo, status = self.app.logo(), hub.status
+            if logo and status:
+                body["logo"] = {"url": status["logo"], "mime": logo[1],
+                                "data": base64.b64encode(logo[0]).decode("ascii")}
+        reply = self._post(body)
+        if reply.get("resync"):
+            self._drop()
+            return
+        self.need_logo = bool(reply.get("need_logo"))
+        hub.remote = int(reply.get("viewers", 0))
+        self.status = "connected"
+
+    def _drop(self):
+        if self.q is not None:
+            self.app.pub_hub.unsubscribe(self.q)
+            self.q = None
+        self.app.pub_hub.remote = 0
+
+    def run_forever(self):
+        while not self._quit.is_set():
+            try:
+                self.step()
+            except Exception as e:  # noqa: BLE001  (keep trying whatever happens)
+                if self.status == "connected" or self.status == "connecting":
+                    print(f"[relay] {type(e).__name__}: {e}", file=sys.stderr)
+                self.status = f"not connected ({e})"
+                if self.conn:
+                    self.conn.close()
+                    self.conn = None
+                self._drop()
+                self._quit.wait(self.retry)
+
+    def start_thread(self):
+        threading.Thread(target=self.run_forever, daemon=True).start()
+
+    def close(self):
+        self._quit.set()

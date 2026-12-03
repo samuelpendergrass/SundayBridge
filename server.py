@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.24.0 Public relay: with a relay.json file the captions are also sent to relay.py on an internet
+         server (push.py), which serves the phones.
   1.23.1 The weekly schedule has a Save button and says whether it saved; it used to save silently and
          dropped unfinished rows without a word.
   1.23.0 Weekly schedule (schedule.py): captions start and stop at set times and start again after a
@@ -86,7 +88,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.23.1"
+__version__ = "1.24.0"
 MIN_LIVE = (1, 9, 11)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -106,6 +108,7 @@ from pathlib import Path
 import numpy as np
 
 import live
+import push
 import schedule
 import translate
 
@@ -375,16 +378,20 @@ class Hub:
     def __init__(self, backlog=40):
         self.lock = threading.Lock()
         self.clients = set()
+        self.internal = set()  # subscribers that are not phones (the relay feed)
+        self.remote = 0        # phones connected to the public relay
         self.backlog = deque(maxlen=backlog)
         self.tbacklog = deque(maxlen=backlog)  # Spanish for the sentences above
         self.status = None
         self.seq = 0
         self.boot = secrets.token_hex(4)
 
-    def subscribe(self):
+    def subscribe(self, internal=False):
         q = queue.Queue(maxsize=300)
         with self.lock:
             self.clients.add(q)
+            if internal:
+                self.internal.add(q)
             if self.status:
                 q.put_nowait(self.status)
             for ev in self.backlog:
@@ -396,6 +403,7 @@ class Hub:
     def unsubscribe(self, q):
         with self.lock:
             self.clients.discard(q)
+            self.internal.discard(q)
 
     def publish(self, ev):
         with self.lock:
@@ -423,7 +431,7 @@ class Hub:
 
     def count(self):
         with self.lock:
-            return len(self.clients)
+            return len(self.clients - self.internal) + self.remote
 
 
 # --------------------------------------------------------------------------
@@ -764,6 +772,7 @@ class App:
         self.pin = settings.d["operator_pin"]
         self.logo_path = Path(logo_path or HERE / "logo.dat")
         self.scheduler = schedule.Scheduler(settings, engine)
+        self.relay = None  # push.Pusher when relay.json exists
 
     def logo(self):
         """(bytes, mime) of the current logo, or None."""
@@ -803,6 +812,7 @@ class App:
         return {"versions": {"server": __version__, "live": LIVE_VERSION},
                 "settings": self.s.public(), "engine": self.engine.snapshot(),
                 "schedule_status": self.scheduler.status(),
+                "relay_status": self.relay.status if self.relay else "not set up",
                 "devices": devices, "device_error": dev_err,
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
 
@@ -1700,6 +1710,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>Announcement banner (blank = none)</label><input type="text" data-k="banner" placeholder="Welcome! Service starts at 10:00">
       <label>Text shown to viewers while paused</label><input type="text" data-k="pause_label">
       <div class="note" id="viewers"></div>
+      <div class="note" id="relayState"></div>
     </div>
 
     <div class="card">
@@ -1755,6 +1766,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     $('devErr').textContent=st.device_error||'';
     if(st.profiles)renderProfiles(st.profiles,st.profile);
     if(st.schedule_status)$('schedState').textContent=st.schedule_status;
+    if(st.relay_status)$('relayState').textContent='Public relay: '+st.relay_status;
     fill();renderSchedule();renderState();
   }
   var DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],schedSeen=null,schedDirty=false;
@@ -2009,7 +2021,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   var es=new EventSource('events');
   es.onmessage=function(m){try{handle(JSON.parse(m.data))}catch(e){}};
   api('/api/state').then(applyState).catch(function(e){msg(e.message)});
-  setInterval(function(){api('/api/state').then(function(s){E=s.engine;$('schedState').textContent=s.schedule_status;if(s.profiles&&document.activeElement!==$('profSel'))renderProfiles(s.profiles,s.profile);renderState()}).catch(function(){})},5000);
+  setInterval(function(){api('/api/state').then(function(s){E=s.engine;$('schedState').textContent=s.schedule_status;$('relayState').textContent='Public relay: '+s.relay_status;if(s.profiles&&document.activeElement!==$('profSel'))renderProfiles(s.profiles,s.profile);renderState()}).catch(function(){})},5000);
 })();
 </script>
 </body>
@@ -2074,6 +2086,14 @@ def main():
     if args.autostart:
         app.engine.start(True)
     app.scheduler.start_thread()
+    try:
+        cfg = push.load_config(HERE / "relay.json")
+        if cfg:
+            app.relay = push.Pusher(app, *cfg)
+            app.relay.start_thread()
+            print(f"  Public   : {cfg[0]}\n")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"relay.json can't be used ({e}); captions stay on this network.", file=sys.stderr)
     try:
         while True:
             time.sleep(1)

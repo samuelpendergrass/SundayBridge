@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""
+Public caption relay, for a server on the internet (a DigitalOcean droplet).
+
+The Mac sends one caption feed here (push.py); phones connect here. Nothing connects in to the Mac.
+
+  CAPTIONS_TOKEN=... python3 relay.py        listens on 127.0.0.1:8080, behind an HTTPS proxy
+
+  /            phone page          /healthz      the relay itself is up
+  /events      live captions       /mac-health   200 when the Mac is connected and, during a
+  /ingest      the Mac's feed                    scheduled time, captioning; otherwise 503
+"""
+import argparse
+import base64
+import hmac
+import json
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import server
+
+STALE = 20.0       # seconds without the Mac before phones are told captions are not live
+OFFLINE = 60.0     # ... before /mac-health reports it
+NOT_RUNNING = 180.0  # scheduled but not captioning for this long (model loading fits well inside)
+MAX_BODY = 5 * 1024 * 1024
+
+
+class RelayHub(server.Hub):
+    """Same as the Mac's hub, but keeps the line numbers the Mac assigned."""
+
+    def publish(self, ev):
+        with self.lock:
+            kind = ev.get("type")
+            if kind == "final" and ev.get("text"):
+                kept = [e for e in self.backlog if e.get("seq") != ev.get("seq")]
+                self.backlog.clear()
+                self.backlog.extend(kept + [ev])
+            elif kind == "translation":
+                newer = set(ev.get("keys") or [ev.get("seq")])
+                kept = [e for e in self.tbacklog if e.get("seq") not in newer]
+                self.tbacklog.clear()
+                self.tbacklog.extend(kept + [ev])
+            elif kind == "status":
+                self.status = ev
+            elif kind == "clear":
+                self.backlog.clear()
+                self.tbacklog.clear()
+            targets = list(self.clients)
+        for q in targets:
+            try:
+                q.put_nowait(ev)
+            except server.queue.Full:
+                pass
+
+    def forget_lines(self):
+        with self.lock:
+            self.backlog.clear()
+            self.tbacklog.clear()
+
+
+class Relay:
+    def __init__(self, token, clock=time.monotonic):
+        if len(token) < 20:
+            raise ValueError("CAPTIONS_TOKEN must be at least 20 characters")
+        self.token, self.clock = token, clock
+        self.hub = RelayHub(40)
+        self.lock = threading.Lock()
+        self.session = None
+        self.seen = None
+        self.expected_since = None
+        self.logo = None  # (url in the status event, bytes, mime)
+
+    def authorized(self, header):
+        return hmac.compare_digest(header.encode(), f"Bearer {self.token}".encode())
+
+    def ingest(self, body):
+        with self.lock:
+            if body.get("session") != self.session:
+                if not body.get("reset"):
+                    return {"resync": True}  # we restarted: ask for everything again
+                self.session = body.get("session")
+            if body.get("reset"):
+                self.hub.forget_lines()
+            self.seen = self.clock()
+            logo = body.get("logo")
+            if logo:
+                self.logo = (str(logo["url"]), base64.b64decode(logo["data"]), str(logo["mime"]))
+            for ev in body.get("events") or []:
+                self.hub.publish(ev)
+            health = body.get("health") or {}
+            if health.get("expected") and not health.get("running"):
+                if self.expected_since is None:
+                    self.expected_since = self.clock()
+            else:
+                self.expected_since = None
+            wanted = (self.hub.status or {}).get("logo")
+            return {"viewers": self.hub.count(),
+                    "need_logo": bool(wanted) and (not self.logo or self.logo[0] != wanted)}
+
+    def watch(self):
+        """Tell phones captions stopped being live when the Mac goes quiet."""
+        with self.lock:
+            st = self.hub.status
+            if st and st.get("live") and self.clock() - self.seen > STALE:
+                self.session = None  # the Mac must resend everything when it returns
+                self.hub.publish({**st, "live": False, "paused": False})
+
+    def problem(self):
+        """Why the Mac needs attention, or ""."""
+        now = self.clock()
+        if self.seen is None or now - self.seen > OFFLINE:
+            return "the Mac is not connected"
+        if self.expected_since is not None and now - self.expected_since > NOT_RUNNING:
+            return "captions are scheduled but not running"
+        return ""
+
+
+def make_handler(relay):
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # lets the Mac reuse one connection
+        timeout = 60
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            try:
+                if path in ("/", "/index.html"):
+                    server.send(self, 200, server.VIEWER_HTML)
+                elif path == "/events":
+                    self.close_connection = True
+                    server.sse_loop(self, relay.hub)
+                    self.close_connection = True
+                elif path == "/logo" and relay.logo:
+                    server.send(self, 200, relay.logo[1], relay.logo[2],
+                                {"Cache-Control": "public, max-age=86400",
+                                 "X-Content-Type-Options": "nosniff",
+                                 "Content-Security-Policy": "sandbox"})
+                elif path == "/healthz":
+                    server.send(self, 200, "ok", "text/plain")
+                elif path == "/mac-health":
+                    why = relay.problem()
+                    server.send(self, 503 if why else 200, why or "ok", "text/plain")
+                else:
+                    server.send(self, 404, "Not found", "text/plain")
+            except OSError:
+                pass
+
+        def do_POST(self):
+            try:
+                ok = self.path == "/ingest" and relay.authorized(self.headers.get("Authorization", ""))
+                n = int(self.headers.get("Content-Length") or 0)
+                if not ok or not 0 <= n <= MAX_BODY:
+                    self.close_connection = True  # the body is left unread
+                    return server.send(self, 403, "Forbidden", "text/plain")
+                server.send_json(self, 200, relay.ingest(json.loads(self.rfile.read(n))))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                self.close_connection = True
+                server.send(self, 400, "Bad request", "text/plain")
+            except OSError:
+                pass
+
+    return H
+
+
+class Web(ThreadingHTTPServer):
+    request_queue_size = 256  # a whole room opens the page at once
+
+
+def serve(relay, addr):
+    web = Web(addr, make_handler(relay))
+
+    def watchdog():
+        while True:
+            time.sleep(2)
+            relay.watch()
+
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    threading.Thread(target=watchdog, daemon=True).start()
+    return web
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8080)
+    args = ap.parse_args()
+    try:
+        relay = Relay(os.environ.get("CAPTIONS_TOKEN", ""))
+    except ValueError as e:
+        sys.exit(str(e))
+    serve(relay, (args.host, args.port))
+    print(f"Relay listening on {args.host}:{args.port}", flush=True)
+    while True:
+        time.sleep(3600)
+
+
+if __name__ == "__main__":
+    main()
