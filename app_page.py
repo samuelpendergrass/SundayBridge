@@ -22,6 +22,7 @@ body{background:var(--bg);color:var(--ink);font:13px/1.35 -apple-system,BlinkMac
 header{display:flex;gap:10px;align-items:center;padding:10px 16px;background:rgba(30,22,46,.82);border-bottom:1px solid #0009}
 header>div{flex:1 1 90px;min-width:0}
 header strong{display:block;text-align:right;text-wrap:balance}
+#campus{display:block;text-align:right}
 nav{display:flex;gap:2px;padding:2px;border-radius:8px;background:#0006}
 .seg button{height:28px;padding:0 18px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
 .seg button[aria-pressed=true]{background:#ffffff2e;font-weight:600}
@@ -94,7 +95,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     <button data-tab="sched" aria-pressed="false">Schedule</button>
     <button data-tab="set" aria-pressed="false">Settings</button>
   </nav>
-  <div><strong id="campus"></strong></div>
+  <div><strong id="church"></strong><span class="dim" id="campus"></span></div>
 </header>
 <main>
   <div id="note" role="alert"></div>
@@ -123,7 +124,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     <div class="box"><h2>Appearance</h2>
       <div class="item"><span class="k">Live view</span><span class="v">Full shows the ring; Slim is one row</span><span class="seg" role="group" aria-label="Live view" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006"><button id="vFull">Full</button><button id="vSlim">Slim</button></span></div>
       <div class="item"><label class="k" for="churchName">Church name</label><span class="v">Shown at the top of this window</span><input type="text" id="churchName" maxlength="60"></div>
-      <div class="item"><label class="k" for="campusName">Campus name</label><span class="v">Shown after the church name</span><input type="text" id="campusName" maxlength="40"></div>
+      <div class="item"><label class="k" for="campusName">Campus name</label><span class="v">Shown under the church name</span><input type="text" id="campusName" maxlength="40"></div>
     </div>
     <div class="box"><h2>Public link and relay</h2>
       <div class="item"><span class="k">Public link</span><span class="v" id="linkText"></span><button class="btn" data-act="copy">Copy link</button></div>
@@ -390,7 +391,8 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   function link(){return S.public_url||(S.viewer_url?S.viewer_url+'/':'')}
   function renderRest(){
     var e=S.engine,relay=S.relay_status;
-    $('campus').textContent=[S.settings.church_name,S.settings.campus_name].filter(Boolean).join(' - ');
+    $('church').textContent=S.settings.church_name||'';
+    $('campus').textContent=S.settings.campus_name||'';
     ['church','campus'].forEach(function(k){var i=$(k+'Name');if(document.activeElement!==i)i.value=S.settings[k+'_name']||''});
     var bad=[];
     if(S.public_url&&relay.indexOf('not connected')===0)bad.push('The public link is offline.');
