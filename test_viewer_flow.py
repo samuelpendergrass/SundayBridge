@@ -93,6 +93,25 @@ var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringif
 </script>"""
 
 
+CUT_DRIVE = """<script>
+setTimeout(function(){
+function send(o){window.__es.onmessage({data:JSON.stringify(o)})}
+send({type:'status',live:true,show_guess:false});
+var w='one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen';
+send({type:'partial',id:1,text:w});
+var hidden=document.getElementById('partial').textContent;
+send({type:'partial',id:1,text:w});
+// the line is then cut after "eight": the second row of white words belongs to the next line
+send({type:'final',id:1,seq:1,text:'One two three four five six seven eight.'});
+send({type:'partial',id:2,text:'nine ten eleven'});
+send({type:'final',id:2,seq:2,text:'Nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen.'});
+var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify({hidden:hidden,
+  text:Array.prototype.map.call(document.querySelectorAll('#log .ln'),function(l){return l.textContent}).join(' ')});
+document.body.appendChild(pre);
+},50);
+</script>"""
+
+
 ES_DRIVE = """<script>
 setTimeout(function(){
 var out=[];
@@ -169,6 +188,21 @@ def main():
     assert q[2] == {"rows": q[1]["rows"], "marked": len(first)}, q[2]                  # refreshes rebuild nothing
     assert q[3]["cur"] == q[1]["rows"], q[3]                                       # the bar covers every white row of the line
     assert abs(q[3]["top_off"]) <= 2 and abs(q[3]["bottom_off"]) <= 2, q[3]            # and sits exactly on it
+    # Guesses hidden, and words that turned white past the cut are not written again by the next line
+    h5 = server.VIEWER_HTML.replace("<script>", STUB + "<script>", 1).replace("</body>", CUT_DRIVE + "</body>", 1)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "cut.html")
+        open(path, "w", encoding="utf-8").write(h5)
+        dom = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=430,880",
+                              "--virtual-time-budget=4000", "--dump-dom", "file://" + path],
+                             capture_output=True, text=True, timeout=90).stdout
+    m = re.search(r'<pre id="res">(.*?)</pre>', dom, re.S)
+    assert m, "the cut page did not run: " + dom[-300:]
+    c = json.loads(html.unescape(m.group(1)))
+    assert c["hidden"] == "", c
+    got = [w.strip(".").lower() for w in c["text"].split()]
+    assert got == ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+                   "fifteen sixteen seventeen eighteen").split(), c
     # Animation (reduced motion off): a new row rises in as one block, and an older line never animates
     h3 = server.VIEWER_HTML.replace("<script>", STUB_ANIM + "<script>", 1).replace("</body>", ANIM_DRIVE + "</body>", 1)
     with tempfile.TemporaryDirectory() as d:

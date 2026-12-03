@@ -20,6 +20,8 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.7  The silent scrap left after a forced cut in a long pause is no longer transcribed
+         (Whisper had nothing to hear and could repeat the context).
   1.9.6  steadiness() helper shared with the operator page's music meter.
   1.9.5  Shorter lines (band_max_utt) while a band plays under the speaker: no pause ever comes, so they ran long.
   1.9.4  Music filter compares a line's floor with its own level (band_gap_db), not a fixed dB.
@@ -51,7 +53,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.6"
+__version__ = "1.9.7"
 import argparse
 import json
 import re
@@ -686,7 +688,11 @@ def run(source, args, tx, on_level=None, detector=None):
         audio = np.concatenate(buf)
         cut = int(max(0.0, trim_silence - 0.3) * SR)  # keep 0.3 s of tail
         audio = audio[: len(audio) - cut] if cut < len(audio) else audio
-        if len(audio) >= 0.5 * SR:  # ignore blips
+        # A forced cut that lands in a pause leaves only silence behind. Given silence,
+        # Whisper can write the context again, so that piece is not transcribed.
+        silent_tail = cont and sum(len(c) for c in buf if dbfs(c) > args.threshold_db) \
+            < args.min_speech * SR
+        if len(audio) >= 0.5 * SR and not silent_tail:  # ignore blips
             tx.submit_final(uid, audio, cont)
         buf, n_buf, in_speech, silence = [], 0, False, 0.0
 
