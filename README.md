@@ -182,7 +182,25 @@ service times. If the domain changes, run it again for every campus.
 with a downtime alert by email or Slack. It fails when that Mac has not been heard from for a minute,
 or when captions are scheduled but have not run for three minutes.
 
+`python test_planning.py` checks Planning Center against a stand-in.
+
 `python test_relay.py` checks the Mac-to-relay path and the campus setup on one computer.
+
+## Planning Center (server 1.26.0)
+
+Captions can be scheduled from the service times in Planning Center Services. The app only reads.
+
+1. In Planning Center's developer page, register an OAuth application with the redirect address
+   `http://localhost:8081/pco/callback`. Sign-in uses PKCE, so only the **Client ID** is needed.
+2. On each campus Mac, open the operator page **on that Mac** (`http://localhost:8081`), paste the
+   Client ID, press **Connect** and sign in.
+3. **Add service type or folder.** A folder takes in every service type inside it, now and later.
+4. Tick *Start and stop captions at these times*.
+
+Plan times of type "service" are used (rehearsals are not), starting and stopping the chosen minutes
+before and after. A one-off plan with no service time uses all its times. Times are read again every
+3 hours and saved on the Mac, so an internet outage does not cancel a service. *Skip* leaves one
+time out. Weekly times added by hand work alongside these.
 
 ## Next phases
 

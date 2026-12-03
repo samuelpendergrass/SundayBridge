@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.26.0 Planning Center: sign in, link service types or folders (and one-off plans), and their service
+         times are scheduled (pco.py, planning.py).
   1.25.0 Several campuses can share one relay server: each has its own link and token
          (deploy_relay.py root@IP DOMAIN CAMPUS).
   1.24.0 Public relay: with a relay.json file the captions are also sent to relay.py on an internet
@@ -90,7 +92,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.25.0"
+__version__ = "1.26.0"
 MIN_LIVE = (1, 9, 11)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -103,6 +105,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -110,6 +113,7 @@ from pathlib import Path
 import numpy as np
 
 import live
+import planning
 import push
 import schedule
 import translate
@@ -168,6 +172,9 @@ DEFAULTS = {
     "translate_group": True,
     # weekly start/stop times (see schedule.py)
     "schedule_on": False, "schedule": [],
+    # Planning Center (see planning.py); the sign-in itself is kept in the Keychain, not here
+    "pco_client_id": "", "pco_before": 15.0, "pco_after": 15.0,
+    "pco_links": [], "pco_plans": [], "pco_skip": [],  # edited only through /api/pco
     # viewers
     "show_guess": False,
     "publish": True, "title": "Live Captions", "banner": "",
@@ -204,6 +211,7 @@ SPEC = {
     "translate_group": ("bool",),
     "show_guess": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
+    "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
     "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
@@ -768,13 +776,16 @@ def sniff_image(b):
 
 
 class App:
-    def __init__(self, settings, engine, op_hub, pub_hub, logo_path=None):
+    def __init__(self, settings, engine, op_hub, pub_hub, logo_path=None, pco_cache=None):
         self.s, self.engine = settings, engine
         self.op_hub, self.pub_hub = op_hub, pub_hub
         self.pin = settings.d["operator_pin"]
         self.logo_path = Path(logo_path or HERE / "logo.dat")
         self.scheduler = schedule.Scheduler(settings, engine)
         self.relay = None  # push.Pusher when relay.json exists
+        self.planning = planning.Planning(
+            settings, pco_cache or Path(settings.path).with_name("pco_times.json"))
+        self.scheduler.dated = self.planning.windows
 
     def logo(self):
         """(bytes, mime) of the current logo, or None."""
@@ -918,7 +929,24 @@ def make_operator_handler(app):
             send(self, 401, "Operator login required", "text/plain",
                  {"WWW-Authenticate": 'Basic realm="Captions operator"'})
 
+        def _local(self):
+            return self.client_address[0] in ("127.0.0.1", "::1")
+
+        def _redirect_uri(self):
+            return f"http://localhost:{self.server.server_address[1]}/pco/callback"
+
+        def _pco_page(self, text):
+            send(self, 200, f"<!doctype html><meta charset=utf-8><title>Planning Center</title>"
+                            f"<p>{text}</p><p><a href='/'>Back to the operator page</a></p>")
+
         def do_GET(self):
+            # Planning Center sends the browser back here. No PIN: it is accepted only from this
+            # computer and only with the one-time state of a sign-in started behind the PIN.
+            if self.path.split("?")[0] == "/pco/callback" and self._local():
+                query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+                why = app.planning.finish_login(query)
+                return self._pco_page(f"Sign-in didn't finish. {why}" if why else
+                                      "Connected to Planning Center.")
             if not self._authed():
                 return self._deny()
             path = self.path.split("?")[0]
@@ -929,6 +957,25 @@ def make_operator_handler(app):
                     sse_loop(self, app.op_hub)
                 elif path == "/api/state":
                     send_json(self, 200, app.state())
+                elif path == "/pco/login":
+                    if not self._local():
+                        return self._pco_page("Connect from the Mac that runs the captions: open "
+                                              "the operator page there as http://localhost.")
+                    try:
+                        url = app.planning.login_url(self._redirect_uri())
+                    except ValueError as e:
+                        return self._pco_page(str(e))
+                    send(self, 302, "", extra={"Location": url})
+                elif path == "/api/pco":
+                    send_json(self, 200, app.planning.status())
+                elif path in ("/api/pco/tree", "/api/pco/plans"):
+                    query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+                    try:
+                        send_json(self, 200, app.planning.tree() if path.endswith("tree")
+                                  else {"plans": app.planning.plans(query.get("type", ""))})
+                    except (ValueError, KeyError, RuntimeError, ConnectionError,
+                            planning.pco.NotSignedIn) as e:
+                        send_json(self, 400, {"error": str(e)})
                 elif path == "/logo":
                     send_logo(self, app)
                 else:
@@ -962,6 +1009,11 @@ def make_operator_handler(app):
                     if not isinstance(body, dict):
                         raise ValueError("expected an object")
                     eng.after_settings(app.s.profile_action(body.get("action"), body.get("name")))
+                elif path == "/api/pco":
+                    if not isinstance(body, dict):
+                        raise ValueError("expected an object")
+                    app.planning.action(body)
+                    return send_json(self, 200, app.planning.status())
                 elif path == "/api/start":
                     app.scheduler.operator("start")
                     eng.start(True)
@@ -1567,6 +1619,33 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <div class="note" id="schedState" style="margin-top:8px"></div>
     </div>
 
+    <div class="card span">
+      <h2>Planning Center <span id="pcoState" class="tag"></span></h2>
+      <div class="note">Schedules captions from the service times in your plans. Nothing is ever changed in Planning Center. The times are used while <em>Start and stop captions at these times</em> is ticked above.</div>
+      <label>Client ID</label>
+      <input type="text" data-k="pco_client_id" autocomplete="off">
+      <div class="note">From the app registered in Planning Center, with the redirect address <code id="pcoRedirect"></code></div>
+      <div class="row" style="justify-content:flex-start;margin-top:10px">
+        <a id="pcoConnect" href="/pco/login"><button class="primary">Connect</button></a>
+        <button id="pcoSync">Refresh times</button>
+        <button id="pcoOff" class="danger">Disconnect</button>
+        <span id="pcoMsg" class="note" role="status"></span>
+      </div>
+      <div class="two">
+        <div><label>Start this many minutes before</label><input type="number" data-k="pco_before" min="0" max="180" step="5"></div>
+        <div><label>Stop this many minutes after</label><input type="number" data-k="pco_after" min="0" max="180" step="5"></div>
+      </div>
+      <label>Linked service types and folders, and one-off plans</label>
+      <div id="pcoLinks"></div>
+      <div class="row" style="justify-content:flex-start;margin-top:8px">
+        <button id="pcoAdd">Add service type or folder</button>
+        <button id="pcoOne">Add a one-off plan</button>
+      </div>
+      <div id="pcoPick"></div>
+      <label>Upcoming times from Planning Center</label>
+      <div id="pcoEvents"></div>
+    </div>
+
     <div class="card">
       <h2>Input</h2>
       <label>Source</label>
@@ -1927,6 +2006,73 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   });
   function moveMark(v){$('mark').style.left=Math.max(0,Math.min(100,(v+80)/80*100))+'%'}
 
+  // ---- Planning Center ----------------------------------------------------------
+  $('pcoRedirect').textContent='http://localhost:'+(location.port||80)+'/pco/callback';
+  function pcoNote(t,bad){var n=$('pcoMsg');n.textContent=t||'';n.style.color=bad?'var(--bad)':''}
+  function line(parent,text,button,onclick,depth){
+    var row=document.createElement('div');row.className='row';row.style.cssText='margin-top:4px;padding-left:'+(depth||0)*18+'px';
+    var s=document.createElement('span');s.textContent=text;row.appendChild(s);
+    if(button){var b=document.createElement('button');b.textContent=button;b.onclick=onclick;row.appendChild(b)}
+    parent.appendChild(row);return s;
+  }
+  function showPco(p){
+    $('pcoState').textContent=p.signed_in?'connected':'not connected';
+    $('pcoSync').disabled=$('pcoOff').disabled=$('pcoAdd').disabled=$('pcoOne').disabled=!p.signed_in;
+    pcoNote(p.error&&p.signed_in?p.error:(p.synced?'Times read '+p.synced:''),!!(p.error&&p.signed_in));
+    var l=$('pcoLinks');l.textContent='';
+    p.links.forEach(function(x){line(l,(x.id.indexOf('folder:')===0?'Folder: ':'Service type: ')+x.name,'Remove',function(){pcoDo({action:'unlink',id:x.id})})});
+    p.plans.forEach(function(x){line(l,'One-off: '+x.name,'Remove',function(){pcoDo({action:'remove_plan',id:x.id})})});
+    if(!l.children.length)line(l,'Nothing linked yet.');
+    var ev=$('pcoEvents');ev.textContent='';
+    p.events.forEach(function(e){
+      var s=line(ev,e.when+' \u00b7 '+e.name+(e.skipped?' (skipped)':''),e.skipped?'Restore':'Skip',
+        function(){pcoDo({action:e.skipped?'unskip':'skip',id:e.id})});
+      if(e.skipped)s.style.opacity=.5;
+    });
+    if(!p.events.length)line(ev,'No upcoming service times.');
+  }
+  function pcoLoad(){api('/api/pco').then(showPco).catch(function(){})}
+  function pcoDo(body){
+    pcoNote('Working\u2026');
+    api('/api/pco',body).then(function(p){showPco(p);api('/api/state').then(function(s){$('schedState').textContent=s.schedule_status})})
+      .catch(function(e){pcoNote(e.message,true)});
+  }
+  $('pcoSync').onclick=function(){pcoDo({action:'sync'})};
+  $('pcoOff').onclick=function(){if(confirm('Disconnect Planning Center? Its scheduled times are removed.'))pcoDo({action:'disconnect'})};
+  function closeButton(box){line(box,'','Close',function(){box.textContent=''})}
+  function pcoTree(then){
+    var box=$('pcoPick');box.textContent='';pcoNote('Reading Planning Center\u2026');
+    api('/api/pco/tree').then(function(t){pcoNote('');closeButton(box);then(box,t)}).catch(function(e){pcoNote(e.message,true)});
+  }
+  // folders and the service types in them, indented; add(kind,item) is offered on each
+  function walk(box,t,parent,depth,folderButton,typeButton){
+    var known={};t.folders.forEach(function(f){known[f.id]=1});
+    var here=function(x){return parent?x.parent===parent:!known[x.parent]};
+    t.folders.filter(here).forEach(function(f){
+      line(box,'Folder: '+f.name,folderButton&&'Add whole folder',folderButton&&function(){folderButton(f)},depth);
+      if(depth<8)walk(box,t,f.id,depth+1,folderButton,typeButton);
+    });
+    t.types.filter(here).forEach(function(s){line(box,s.name,typeButton.label,function(){typeButton.run(s)},depth)});
+  }
+  $('pcoAdd').onclick=function(){pcoTree(function(box,t){
+    var add=function(kind,x){box.textContent='';pcoDo({action:'link',id:kind+':'+x.id,name:x.name})};
+    walk(box,t,'',0,function(f){add('folder',f)},{label:'Add',run:function(s){add('st',s)}});
+  })};
+  $('pcoOne').onclick=function(){pcoTree(function(box,t){
+    walk(box,t,'',0,null,{label:'Show plans',run:function(s){
+      pcoNote('Reading plans\u2026');
+      api('/api/pco/plans?type='+encodeURIComponent(s.id)).then(function(r){
+        pcoNote('');box.textContent='';closeButton(box);
+        r.plans.forEach(function(p){
+          var name=s.name+', '+p.dates+(p.title?' \u00b7 '+p.title:'');
+          line(box,name,'Add',function(){box.textContent='';pcoDo({action:'add_plan',id:p.id,type:s.id,name:name})});
+        });
+        if(!r.plans.length)line(box,'No upcoming plans.');
+      }).catch(function(e){pcoNote(e.message,true)});
+    }});
+  })};
+  pcoLoad();setInterval(pcoLoad,30000);
+
   var LABEL={stopped:'Stopped',loading:'Loading model…',running:'Live',monitoring:'Monitoring'};
   function renderState(){
     var st=E.state||'stopped',pill=$('pill');
@@ -2087,6 +2233,7 @@ def main():
     print("  Ctrl-C to quit.\n")
     if args.autostart:
         app.engine.start(True)
+    app.planning.start_thread()
     app.scheduler.start_thread()
     try:
         cfg = push.load_config(HERE / "relay.json")
@@ -2102,6 +2249,7 @@ def main():
     except KeyboardInterrupt:
         print("\nShutting down ...")
         app.scheduler.close()
+        app.planning.close()
         app.engine.stop()
         pub.shutdown()
         op.shutdown()
