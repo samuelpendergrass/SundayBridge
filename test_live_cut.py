@@ -173,6 +173,13 @@ def main():
     one_line = replay_lines([loud() for _ in range(65)] + [quiet() for _ in range(25)])
     assert len(one_line) == 1, one_line
 
+    # a later pass over trailing silence is dropped; a later pass over real speech is kept
+    tail_quiet = np.concatenate([loud() for _ in range(20)] + [quiet() for _ in range(10)])
+    segs = [{"text": "Hello.", "seek": 0}, {"text": "and the rest of the day.", "seek": 210}]
+    assert [s["text"] for s in live.drop_silent_redecodes(tail_quiet, segs, -45.0)] == ["Hello."]
+    segs = [{"text": "Hello.", "seek": 0}, {"text": "More words.", "seek": 100}]
+    assert len(live.drop_silent_redecodes(tail_quiet, segs, -45.0)) == 2
+
     # words added over silence: the real case from a recording ("...the lives" + pause -> "of Jesus")
     def word(t, a, b, p):
         return {"word": " " + t, "start": a, "end": b, "probability": p}

@@ -213,7 +213,7 @@ The viewer's language control shows the current language (English or Español); 
 ## Settings profiles (server 1.21.0)
 
 The operator page has a **Settings profile** card. **Recommended** is built in: the standard values, with the music
-filter and music line shortening off because music detection also fires on fast speech. Type a name and press
+filter off because music detection also fires on fast speech. Type a name and press
 **Save current settings** to keep your own. A profile holds the detection, line-cutting, music and filter
 settings, not the input, models, word lists, translation or branding.
 

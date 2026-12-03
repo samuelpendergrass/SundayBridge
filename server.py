@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.22.2 "Recommended" shortens lines over music again (band_max_utt 4); only its music filter stays off.
+         Needs live.py 1.9.9.
   1.22.1 Phone page: smoother movement. The page is placed once per new line and the text then slides there,
          instead of being scrolled a little on every frame; browser scroll anchoring is off.
   1.22.0 Switch "Remove words added over silence" (added_words). Needs live.py 1.9.8.
@@ -79,8 +81,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.22.1"
-MIN_LIVE = (1, 9, 8)  # oldest live.py this server can work with
+__version__ = "1.22.2"
+MIN_LIVE = (1, 9, 9)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -203,8 +205,9 @@ PROFILE_KEYS = (
 )
 RECOMMENDED_NAME = "Recommended"
 RECOMMENDED = {k: DEFAULTS[k] for k in PROFILE_KEYS}
-# Music detection also fires on fast speech, so until that is fixed it must not drop text or shorten lines.
-RECOMMENDED.update(band_filter=False, band_max_utt=0.0)
+# Music detection also fires on fast speech, so until that is fixed it must not drop text. It still shortens
+# lines: without that, speech over music posts in very long chunks.
+RECOMMENDED.update(band_filter=False)
 
 # Settings that are never written to settings.json.
 EPHEMERAL = {"paused"}

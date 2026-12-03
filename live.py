@@ -20,6 +20,8 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.9  With word timestamps on (1.9.8) Whisper decodes the audio after the last word again, and wrote
+         text over that silence. Those later segments are dropped when there is no sound there.
   1.9.8  Words Whisper adds at the end of a line over silence ("to change the lives of Jesus") are
          removed: the line is checked again without the vocabulary and context.
   1.9.7  The silent scrap left after a forced cut in a long pause is no longer transcribed
@@ -55,7 +57,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.8"
+__version__ = "1.9.9"
 import argparse
 import json
 import re
@@ -456,6 +458,7 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
 
         segs = whisper(prompt, word_timestamps=check).get("segments", [])
         if check:
+            segs = drop_silent_redecodes(audio, segs, float(cfg.get("threshold_db", -45.0)), collect)
             plain = (lambda: whisper(None).get("text", "")) if prompt else None
             segs = trim_added_words(audio, segs, float(cfg.get("threshold_db", -45.0)),
                                     plain, collect)
@@ -614,6 +617,34 @@ def trim_added_words(audio, segments, threshold_db, plain_fn=None, on_drop=None)
         out.append({**segments[cut], "words": left, "end": left[-1]["end"],
                     "text": "".join(w["word"] for w in left).strip()})
     return out
+
+
+def drop_silent_redecodes(audio, segments, threshold_db, on_drop=None, min_sound=0.3):
+    """
+    With word timestamps on, Whisper moves on from the last word's end, not from the
+    end of the clip, and decodes whatever is left. Over a trailing silence it invents
+    text there ("and the rest of the day."). A segment from such a later pass (its
+    "seek", in 10 ms frames, is past the first one) is dropped when the audio from
+    that point on has less than min_sound seconds above the speech threshold.
+    """
+    if not segments:
+        return segments
+    first = segments[0].get("seek", 0)
+    n = SR // 10
+    kept = []
+    for s in segments:
+        seek = s.get("seek", first)
+        if seek > first:
+            rest = audio[int(seek * SR / 100):]
+            sound = sum(0.1 for i in range(0, len(rest) - n + 1, n)
+                        if dbfs(rest[i:i + n]) > threshold_db)
+            if sound < min_sound - 1e-9:
+                text = (s.get("text") or "").strip()
+                if on_drop and text:
+                    on_drop(text, "written after the speech ended")
+                continue
+        kept.append(s)
+    return kept
 
 
 def drop_unsure_over_band(audio, segments, gap_db, min_level_db, min_logprob, on_drop=None):
