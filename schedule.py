@@ -39,9 +39,12 @@ def clean_entries(value):
     return out
 
 
-def windows(entries, now):
-    """(start, end) datetimes from yesterday to a week ahead; overlapping or touching ones merged."""
-    found = []
+def windows(entries, now, dated=()):
+    """
+    (start, end) datetimes: the weekly entries from yesterday to a week ahead, plus any dated
+    (start, end) pairs. Overlapping or touching ones are merged.
+    """
+    found = [(a, b) for a, b in dated if b > now - timedelta(days=1)]
     for offset in range(-1, 9):
         day = (now + timedelta(days=offset)).date()
         for e in entries:
@@ -61,8 +64,11 @@ def windows(entries, now):
     return merged
 
 
-def _when(t):
-    return f"{DAY_NAMES[t.weekday()]} {t:%H:%M}"
+def _when(t, now):
+    day = DAY_NAMES[t.weekday()]
+    if abs((t.date() - now.date()).days) > 6:
+        day += f" {t:%b} {t.day}"
+    return f"{day} {t:%H:%M}"
 
 
 class Scheduler:
@@ -71,6 +77,7 @@ class Scheduler:
         self.s, self.engine = settings, engine
         self.now, self.clock, self.retry_delay = now, clock, retry_delay
         self.lock = threading.RLock()
+        self.dated = lambda: []  # extra (start, end) times, e.g. from Planning Center
         self.inside = False     # we were inside a scheduled time at the last tick
         self.held = False       # the operator stopped captions during this scheduled time
         self.down_since = None
@@ -80,7 +87,7 @@ class Scheduler:
     def _current(self, now):
         if not self.s.d.get("schedule_on"):
             return None, []
-        ws = windows(clean_entries(self.s.d.get("schedule") or []), now)
+        ws = windows(clean_entries(self.s.d.get("schedule") or []), now, self.dated())
         return next((w for w in ws if w[0] <= now < w[1]), None), ws
 
     def _alive(self):
@@ -154,15 +161,15 @@ class Scheduler:
             return "Schedule is off."
         if window:
             if self.held:
-                return f"Stopped by hand. The schedule resumes after {_when(window[1])}."
-            text = f"Scheduled now, until {_when(window[1])}."
+                return f"Stopped by hand. The schedule resumes after {_when(window[1], now)}."
+            text = f"Scheduled now, until {_when(window[1], now)}."
             if self.last_failure:
                 text += f" Last problem: {self.last_failure}"
             return text
         upcoming = next((w for w in ws if w[0] > now), None)
         if not upcoming:
             return "No times set yet."
-        return f"Next: {_when(upcoming[0])} to {_when(upcoming[1])}."
+        return f"Next: {_when(upcoming[0], now)} to {_when(upcoming[1], now)}."
 
     def run_forever(self, every=1.0):
         while not self._quit.wait(every):

@@ -21,5 +21,9 @@ server.log
 relay.json
 relay-*.json
 
+# Times read from Planning Center, and the local settings
+pco_times.json
+settings.json
+
 # macOS
 .DS_Store
