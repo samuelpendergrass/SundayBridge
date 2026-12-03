@@ -240,7 +240,10 @@ of the AbleSet computer (for example `playback.local` or its IP address).
   A gap of more than 2 seconds, a stopped song, or losing AbleSet brings captions back.
 - The "1 line" lyrics track is picked by itself; change it under Settings if it picks another.
 - Lyrics only appear while captions are running, and Mute captions silences them too.
-- Lyrics are plain text (no chords or styling), are not translated and are not logged.
+- Lyrics are plain text (no chords or styling), are never machine translated and are not logged.
+- Spanish: add a lyrics track in Ableton named for example `Spanish +LYRICS` (or `Español`, or `ES`),
+  with its clips lined up with the 1-line clips. Phones set to Spanish show it. Where it has no
+  line they show the English one. Spanish translation must be on, as that gives phones the switch.
 - macOS may ask to allow incoming connections the first time (UDP port 39055).
 - To see what AbleSet sends, during a rehearsal: `python lyrics.py ADDRESS`
 

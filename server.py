@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.30.0 Phones set to Spanish get lyrics from a Spanish lyrics track in Ableton, when there is one.
   1.29.0 Song lyrics from AbleSet (lyrics.py): while a line is up they are shown instead of captions.
   1.28.1 SundayBridge dashboard: the ring glows with the sound level, the watching count replaces the
          waveform and cards, a church name is shown above the campus, and one Mute captions button replaces
@@ -100,7 +101,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.29.0"
+__version__ = "1.30.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -190,7 +191,7 @@ DEFAULTS = {
     "prompt_names": "",  # worked out by planning.py; never saved
     # viewers
     "show_guess": False,
-    "lyrics_host": "", "lyrics_track": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
+    "lyrics_host": "", "lyrics_track": "", "lyrics_track_es": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
     "church_name": "", "campus_name": "",  # shown at the top of the app's window
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
@@ -227,7 +228,7 @@ SPEC = {
     "show_guess": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
-    "lyrics_host": ("str",), "lyrics_track": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
+    "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }
@@ -660,18 +661,25 @@ class Engine:
             self.op_hub.publish({"type": "partial", "text": ""})
         self.op_hub.publish({"type": "lyrics", "live": on})
 
-    def show_lyric(self, line):
-        """Put one lyric line on the screens, like a caption. It is not logged or translated."""
+    def show_lyric(self, line, spanish=""):
+        """
+        Put one lyric line on the screens, like a caption. It is not logged or machine translated.
+        Returns the number phones know it by (0 if not sent to them), or None if it was not shown.
+        """
         if self.state != "running" or self.s.d["paused"]:
-            return False
+            return None
         self.op_hub.publish({"type": "final", "text": line, "lag": 0.0, "lyric": True})
-        if self.s.d["publish"]:
-            ev = {"type": "final", "text": line}
-            self.pub_hub.publish(ev)  # fills in ev["seq"]
-            if self.s.d["translate"] != "off":  # phones reading Spanish get the words as written
-                self.pub_hub.publish({"type": "translation", "seq": ev["seq"], "keys": [ev["seq"]],
-                                      "text": line})
-        return True
+        if not self.s.d["publish"]:
+            return 0
+        ev = {"type": "final", "text": line}
+        self.pub_hub.publish(ev)  # fills in ev["seq"]
+        self.show_spanish(ev["seq"], spanish or line)  # no Spanish line: the words as written
+        return ev["seq"]
+
+    def show_spanish(self, seq, text):
+        """What phones reading Spanish see for lyric line `seq`."""
+        if seq and self.s.d["publish"] and not self.s.d["paused"] and self.s.d["translate"] != "off":
+            self.pub_hub.publish({"type": "translation", "seq": seq, "keys": [seq], "text": text})
 
     # ---- events -----------------------------------------------------------
     def _on_level(self, db, loud, in_speech, prob=None):

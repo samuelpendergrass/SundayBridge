@@ -84,7 +84,40 @@ assert got() == []
 app.s.update({"publish": True, "translate": list(server.translate.BACKENDS)[0]})
 send("spanish viewers line")
 assert got() == [("final", "spanish viewers line"), ("translation", "spanish viewers line")]
+
+# a Spanish lyrics track
+assert lyrics.pick_spanish(["1-line", "spanish"]) == "spanish" and lyrics.pick_spanish(["1-line", "2-line"]) == ""
+assert lyrics.pick_spanish(["español", "es-2-line", "es-1-line"]) == "es-1-line"
+assert lyrics.pick_track(["es-1-line", "2-line"]) == "2-line"            # never the English choice
+assert lyrics.pick_spanish(["1-line", "otro"], "otro") == "otro"
+es = lyrics.Lyrics(app.s, eng, clock=lambda: now[0])
+es.message("/global/isPlaying", [1])
+es.message("/lyrics/1-line/current", ["english one"])
+es.message("/lyrics/spanish/current", ["[C]español uno"])
+es.tick()
+assert got() == []                       # a moment for the pair to arrive
+now[0] += lyrics.PAIR + 0.01
+es.tick()
+assert got() == [("final", "english one"), ("translation", "español uno")]
+es.message("/lyrics/1-line/current", ["english two"])   # its Spanish is late
+es.tick()
+now[0] += lyrics.PAIR + 0.01
+es.tick()
+got()
+es.message("/lyrics/spanish/current", ["español dos"])
+es.tick()
+assert got() == [("translation", "español dos")]
+es.message("/lyrics/1-line/current", ["english three"])
+es.message("/lyrics/spanish/current", [""])             # no Spanish for this line
+es.tick()
+now[0] += lyrics.PAIR + 0.01
+es.tick()
+assert got() == [("final", "english three"), ("translation", "english three")]
+assert es.status()["track_es"] == "spanish" and "switch" not in es.status()["note_es"]
 app.s.update({"translate": "off"})
+assert "switch" in es.status()["note_es"]
+es.message("/global/isPlaying", [0])
+es.tick()
 eng.state = "stopped"
 send("rehearsal line")
 assert got() == []                                      # not captioning: nothing goes out

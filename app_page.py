@@ -135,6 +135,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       <div class="item"><span class="k">Sound input</span><span class="v" id="inputText"></span><a class="btn" href="/#app">Change</a></div>
       <div class="item"><label class="k" for="lyricsHost">Lyrics from AbleSet</label><span class="v" id="lyricsNote"></span><input type="text" id="lyricsHost" placeholder="AbleSet computer's address" maxlength="80"></div>
       <div class="item" id="lyricsTrackRow"><label class="k" for="lyricsTrack">Lyrics track</label><span class="v">Which version phones see</span><select id="lyricsTrack"></select></div>
+      <div class="item" id="lyricsEsRow"><label class="k" for="lyricsEs">Spanish lyrics track</label><span class="v" id="lyricsEsNote"></span><select id="lyricsEs"></select></div>
       <div class="item"><span class="k">Planning Center</span><span class="v" id="pcoText"></span><a class="btn" href="/#app">Change</a></div>
       <div class="item"><span class="k">Names in captions</span><span class="v">Up to 5 scheduled people per service; pick them on Schedule</span></div>
     </div>
@@ -425,6 +426,15 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       ly.tracks.forEach(function(t){sel.appendChild(h('option',{value:t,text:t}))});
       sel.value=ly.track;
     }
+    var es=$('lyricsEs'),esKey=ly.tracks.join()+'|'+(S.settings.lyrics_track_es||'')+'|'+ly.track_es;
+    $('lyricsEsRow').style.display=ly.tracks.length?'':'none';
+    $('lyricsEsNote').textContent=ly.note_es;
+    if(document.activeElement!==es&&es.getAttribute('data-for')!==esKey){
+      es.setAttribute('data-for',esKey);es.textContent='';
+      es.appendChild(h('option',{value:'',text:'Automatic'+(!S.settings.lyrics_track_es&&ly.track_es?' ('+ly.track_es+')':'')}));
+      ly.tracks.forEach(function(t){es.appendChild(h('option',{value:t,text:t}))});
+      es.value=S.settings.lyrics_track_es||'';
+    }
     $('versions').textContent='server '+S.versions.server+' · live '+S.versions.live;
     var shown=!!S.settings.publish,paused=!!S.settings.paused;
     $('bPause').style.display=kind()==='live'?'':'none';
@@ -462,6 +472,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};
   $('lyricsHost').onchange=function(){setting('lyrics_host',this.value.trim())};
   $('lyricsTrack').onchange=function(){setting('lyrics_track',this.value)};
+  $('lyricsEs').onchange=function(){setting('lyrics_track_es',this.value)};
   $('churchName').onchange=function(){setting('church_name',this.value.trim())};
   $('campusName').onchange=function(){setting('campus_name',this.value.trim())};
   function setView(v){view=v;try{localStorage.setItem('captionsView',v)}catch(e){}heroKey='';render()}
