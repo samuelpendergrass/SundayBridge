@@ -150,6 +150,20 @@ class Scheduler:
         """True when the schedule says captions should be running right now."""
         return bool(self.inside and not self.held and self.s.d.get("schedule_on"))
 
+    def info(self):
+        """The schedule as data, for the app: the window going on now and what comes next."""
+        iso = lambda t: t.isoformat(timespec="seconds")
+        try:
+            now = self.now()
+            window, ws = self._current(now)
+            weekly = windows(clean_entries(self.s.d.get("schedule") or []), now)
+        except (ValueError, TypeError):
+            window, ws, weekly = None, [], []
+        return {"on": bool(self.s.d.get("schedule_on")), "held": self.held, "now": iso(self.now()),
+                "window": [iso(window[0]), iso(window[1])] if window else None,
+                "next": next(([iso(a), iso(b)] for a, b in ws if a > self.now()), None),
+                "weekly": [[iso(a), iso(b)] for a, b in weekly if b > self.now()][:12]}
+
     def status(self):
         """One line for the operator page."""
         try:

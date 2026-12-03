@@ -82,6 +82,17 @@ def time_key(event):
     return local(event["start"]).strftime("%a %H:%M")
 
 
+def plan_info(plan, included=()):
+    """Title, series name and artwork address of a plan fetched with include=series."""
+    a = plan.get("attributes") or {}
+    ref = (((plan.get("relationships") or {}).get("series") or {}).get("data") or {}).get("id")
+    series = next((r.get("attributes") or {} for r in included or ()
+                   if r.get("type") == "Series" and r.get("id") == ref), {})
+    art = str(series.get("artwork_for_dashboard") or series.get("artwork_original") or "")
+    return {"title": a.get("title") or "", "series": a.get("series_title") or series.get("title") or "",
+            "art": art if art.startswith("https://") else ""}
+
+
 def types_in(links, types, folders):
     """Ids of the service types the links stand for."""
     parent = {f["id"]: f["parent"] for f in folders}
@@ -379,7 +390,7 @@ class Planning:
                                       indent=1), encoding="utf-8")
             tmp.replace(self.path)
 
-    def _plan_events(self, type_id, plan_id, label, one_off, title=""):
+    def _plan_events(self, type_id, plan_id, label, one_off, info=None):
         times = list(self._get_all(f"/service_types/{type_id}/plans/{plan_id}/plan_times"))
         services = [t for t in times if t["attributes"].get("time_type") == "service"]
         if one_off and not services:
@@ -394,7 +405,7 @@ class Planning:
             if end <= start:
                 end = start + DEFAULT_LENGTH
             name = " · ".join(x for x in (label, a.get("name")) if x)
-            out.append({"id": t["id"], "plan": plan_id, "type": type_id, "name": name, "title": title,
+            out.append({"id": t["id"], "plan": plan_id, "type": type_id, "name": name, **(info or plan_info({})),
                         "start": start.isoformat(), "end": end.isoformat()})
         return out
 
@@ -406,16 +417,22 @@ class Planning:
             names = {t["id"]: t["name"] for t in tree["types"]}
             for type_id in sorted(types_in(links, tree["types"], tree["folders"]) & set(names)):
                 page = self.session.get(self.client_id, f"/service_types/{type_id}/plans",
-                                        filter="future", order="sort_date", per_page=12)
+                                        filter="future", order="sort_date", per_page=12, include="series")
                 for plan in page.get("data", []):
                     first = plan["attributes"].get("sort_date")
                     if first and parse_time(first) > now + HORIZON:
                         break
                     for e in self._plan_events(type_id, plan["id"], names[type_id], False,
-                                               plan["attributes"].get("title") or ""):
+                                               plan_info(plan, page.get("included"))):
                         found[e["id"]] = e
         for p in extra:
-            for e in self._plan_events(p["type"], p["id"], p["name"], True):
+            try:
+                one = self.session.get(self.client_id, f"/service_types/{p['type']}/plans/{p['id']}",
+                                       include="series")
+                info = plan_info(one.get("data") or {}, one.get("included"))
+            except (ConnectionError, KeyError):
+                info = None  # the times matter more than the title
+            for e in self._plan_events(p["type"], p["id"], p["name"], True, info):
                 found[e["id"]] = e
         return sorted((e for e in found.values() if parse_time(e["end"]) > now - timedelta(days=1)),
                       key=lambda e: e["start"])
@@ -457,15 +474,31 @@ class Planning:
             return [(local(e["start"]) - before, local(e["end"]) + after)
                     for e in self.events if e["id"] not in skip]
 
+    def card(self):
+        """The service going on or coming up, for the app's screens."""
+        event = self.current_event()
+        if not event:
+            return None
+        services = self._services(event["plan"])
+        return {"plan": event["plan"], "title": event.get("title") or "", "name": event["name"],
+                "series": event.get("series") or "", "art": event.get("art") or "",
+                "date": local(event["start"]).strftime("%A, %B %d").replace(" 0", " "),
+                "times": [local(e["start"]).strftime("%I:%M %p").lstrip("0") for e in services.values()],
+                "ids": [e["id"] for e in services.values()]}
+
     def status(self):
         now, skip = self.now(), set(self.s.d["pco_skip"])
         with self.lock:
             upcoming = [e for e in self.events if parse_time(e["end"]) > now][:20]
         show = "%a %b %d %H:%M"
         return {"signed_in": bool(self.session.token()), "error": self.error, "names": self.names_status(),
+                "card": self.card(),
                 "synced": local(self.synced).strftime(show) if self.synced else "",
                 "links": self.s.d["pco_links"], "plans": self.s.d["pco_plans"],
                 "events": [{"id": e["id"], "name": e["name"], "skipped": e["id"] in skip,
+                            "plan": e["plan"], "title": e.get("title") or "",
+                            "start": local(e["start"]).isoformat(timespec="minutes"),
+                            "end": local(e["end"]).isoformat(timespec="minutes"),
                             "when": f"{local(e['start']).strftime(show)} to {local(e['end']):%H:%M}"}
                            for e in upcoming]}
 

@@ -294,4 +294,19 @@ with tempfile.TemporaryDirectory() as tmp:
     p.action({"action": "disconnect"})
     assert s.d["prompt_names"] == ""
 
+
+# ---- relay setup warns before it can harm another campus ----------------------
+seen = "applevalley\nnorth\n---\ncaptions.example.org {\n\tredir /north /north/ 308\n}\n"
+camps, dom = deploy_relay.read_droplet(seen)
+assert camps == ["applevalley", "north"] and dom == "captions.example.org"
+assert deploy_relay.read_droplet("---\n:80 {\n}\n") == ([], "")
+mine = "https://captions.example.org/applevalley"
+check = lambda name, domain=dom, flags=(), link=mine: deploy_relay.dangers(name, domain, set(flags), camps, dom, link)
+assert not check("applevalley") and not check("south")
+assert "ALREADY EXISTS" in check("north")[0] and "ALREADY EXISTS" in check("applevalley", link="")[0]
+assert "ALREADY EXISTS" in check("applevalley", flags=["--other-mac"])[0]
+assert "BREAKS" in check("south", "new.example.org")[0]
+assert "REMOVES" in check("north", flags=["--remove"])[0]
+assert deploy_relay.confirm("north", ["x"], lambda q: " north ") and not deploy_relay.confirm("north", ["x"], lambda q: "y")
+
 print("planning ok")

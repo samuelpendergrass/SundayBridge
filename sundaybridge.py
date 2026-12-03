@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""
+SundayBridge: the captions server as a Mac app, with a menu bar icon and an operator window.
+
+  python sundaybridge.py        (run inside the .venv you use for server.py)
+
+Closing the window leaves captions running; Quit is in the menu bar. The operator controls are
+reachable from this Mac only. Phones still use the viewer page, which is called Live Captions.
+Needs: pip install pyobjc-framework-Cocoa pyobjc-framework-WebKit
+"""
+import os
+import plistlib
+import secrets
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+NAME = "SundayBridge"
+HERE = Path(__file__).resolve().parent
+LABEL = "church.sundaybridge"
+OLD_LABEL = "church.captions.server"  # autostart_mac.py, which this replaces
+AGENTS = Path.home() / "Library" / "LaunchAgents"
+VIEWER_PORT, OPERATOR_PORT = 8080, 8081
+
+
+# ---- what the menu bar shows (no Mac libraries needed, so it can be tested) ---------------
+def kind(state):
+    """live, ready, problem, loading or monitoring (the same rule as the window)."""
+    engine, sched = state["engine"], state["schedule"]
+    if engine["state"] == "running":
+        return "live"
+    if engine["state"] in ("loading", "monitoring"):
+        return engine["state"]
+    if engine.get("error") or (sched["on"] and sched["window"] and not sched["held"]):
+        return "problem"
+    return "ready"
+
+
+def menu_model(state, title):
+    """(icon, header, [(label, action) or None for a divider])."""
+    k = kind(state)
+    paused = bool(state["settings"].get("paused"))
+    icon = {"live": "circle.fill", "problem": "exclamationmark.triangle.fill"}.get(k, "circle")
+    word = {"live": "Paused" if paused else "Live", "ready": "Ready", "problem": "Problem",
+            "loading": "Starting", "monitoring": "Monitoring"}[k]
+    phones = state["engine"].get("viewers") or 0
+    header = [word, title or "Captions"]
+    if k == "live":
+        header.append(f"{phones} phone" + ("" if phones == 1 else "s"))
+    items = [(f"Open {NAME}", "open")]
+    if k == "live":
+        items += [("Resume captions" if paused else "Pause for music", "pause"),
+                  ("Stop captions…", "stop")]
+    elif k == "problem":
+        items.append(("Retry now", "start"))
+    elif k == "ready":
+        items.append(("Start captions now", "start"))
+    items += [("Copy public link" if state.get("public_url") else "Copy link", "copy"), None,
+              ("Start at login", "login"), (f"Quit {NAME}…" if k == "live" else f"Quit {NAME}", "quit")]
+    return icon, " · ".join(header), items
+
+
+# ---- start at login ------------------------------------------------------------------------
+def login_plist(python=sys.executable, folder=HERE):
+    log = str(folder / "server.log")
+    return {
+        "Label": LABEL,
+        "ProgramArguments": [str(python), str(folder / "sundaybridge.py")],
+        "WorkingDirectory": str(folder),
+        "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},  # restart after a crash, not after Quit
+        "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+                                 "PYTHONUNBUFFERED": "1"},
+        "StandardOutPath": log,
+        "StandardErrorPath": log,
+    }
+
+
+def starts_at_login(agents=AGENTS):
+    return (agents / f"{LABEL}.plist").exists()
+
+
+def set_start_at_login(on, agents=AGENTS, run=subprocess.run):
+    """Takes effect at the next login. Turning it on also removes the older server-only starter."""
+    mine, old = agents / f"{LABEL}.plist", agents / f"{OLD_LABEL}.plist"
+    if not on:
+        mine.unlink(missing_ok=True)
+        return
+    agents.mkdir(parents=True, exist_ok=True)
+    mine.write_bytes(plistlib.dumps(login_plist()))
+    if old.exists():
+        run(["launchctl", "bootout", f"gui/{os.getuid()}/{OLD_LABEL}"], capture_output=True)
+        old.unlink(missing_ok=True)
+
+
+# ---- the Mac app -----------------------------------------------------------------------------
+def run():
+    try:
+        import AppKit
+        import Foundation
+        import objc
+        import WebKit
+    except ImportError:
+        sys.exit("The Mac parts are missing. Run:\n"
+                 "  pip install pyobjc-framework-Cocoa pyobjc-framework-WebKit")
+    import server
+
+    nsapp = AppKit.NSApplication.sharedApplication()
+    nsapp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+    info = Foundation.NSBundle.mainBundle().infoDictionary()
+    info["CFBundleName"] = NAME
+
+    def ask(message, yes, no="Cancel"):
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_(NAME)
+        alert.setInformativeText_(message)
+        alert.addButtonWithTitle_(yes)
+        if no:
+            alert.addButtonWithTitle_(no)
+        nsapp.activateIgnoringOtherApps_(True)
+        return alert.runModal() == AppKit.NSAlertFirstButtonReturn
+
+    app = server.build(HERE / "settings.json")
+    app.local_key = secrets.token_urlsafe(32)
+    try:
+        server.serve(app, ("0.0.0.0", VIEWER_PORT), ("127.0.0.1", OPERATOR_PORT))
+    except OSError as e:
+        ask(f"Could not start ({e}). Another copy of the captions server is probably running. "
+            "If you used autostart_mac.py, run: python autostart_mac.py uninstall", "OK", None)
+        sys.exit(1)
+    app.viewer_url = f"http://{server.lan_ip()}:{VIEWER_PORT}"
+    server.start_services(app)
+    # keeps the Mac from idle sleeping for as long as this program runs
+    subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])
+    home = f"http://localhost:{OPERATOR_PORT}"  # "localhost", as Planning Center sends people back there
+
+    def in_background(work):
+        threading.Thread(target=work, daemon=True).start()
+
+    class Controller(AppKit.NSObject, protocols=[objc.protocolNamed("WKUIDelegate")]):
+        window = None
+        item = None
+        shown = None
+
+        # -- window
+        @objc.python_method
+        def show(self):
+            if self.window is None:
+                style = (AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable
+                         | AppKit.NSWindowStyleMaskMiniaturizable | AppKit.NSWindowStyleMaskResizable)
+                self.window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+                    Foundation.NSMakeRect(0, 0, 940, 720), style, AppKit.NSBackingStoreBuffered, False)
+                self.window.setTitle_(NAME)
+                self.window.setReleasedWhenClosed_(False)
+                self.window.setContentMinSize_(Foundation.NSMakeSize(620, 560))
+                self.window.setAppearance_(AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua))
+                web = WebKit.WKWebView.alloc().initWithFrame_(Foundation.NSMakeRect(0, 0, 940, 720))
+                web.setUIDelegate_(self)
+                self.window.setContentView_(web)
+                self.window.center()
+                url = Foundation.NSURL.URLWithString_(f"{home}/app?key={app.local_key}")
+                web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(url))
+            nsapp.activateIgnoringOtherApps_(True)
+            self.window.makeKeyAndOrderFront_(None)
+
+        # -- things a web page needs from the app around it
+        def webView_runJavaScriptConfirmPanelWithMessage_initiatedByFrame_completionHandler_(
+                self, web, message, frame, done):
+            done(ask(message, "OK"))
+
+        def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(
+                self, web, params, frame, done):
+            panel = AppKit.NSOpenPanel.openPanel()
+            done(panel.URLs() if panel.runModal() == AppKit.NSModalResponseOK else None)
+
+        def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(
+                self, web, config, action, features):
+            AppKit.NSWorkspace.sharedWorkspace().openURL_(action.request().URL())  # the real browser
+            return None
+
+        # -- menu bar
+        def refresh_(self, timer):
+            state = app.state_for_menu()
+            card = app.planning.card()
+            model = menu_model(state, (card or {}).get("title") or (card or {}).get("name"))
+            seen = (model, starts_at_login())
+            if seen == self.shown:
+                return
+            self.shown = seen
+            icon, header, items = model
+            image = AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(icon, header)
+            image.setTemplate_(True)
+            self.item.button().setImage_(image)
+            self.item.button().setToolTip_(f"{NAME}: {header}")
+            menu = AppKit.NSMenu.alloc().init()
+            menu.setAutoenablesItems_(False)
+            top = menu.addItemWithTitle_action_keyEquivalent_(header, None, "")
+            top.setEnabled_(False)
+            menu.addItem_(AppKit.NSMenuItem.separatorItem())
+            for entry in items:
+                if entry is None:
+                    menu.addItem_(AppKit.NSMenuItem.separatorItem())
+                    continue
+                label, action = entry
+                row = menu.addItemWithTitle_action_keyEquivalent_(label, "pick:", "")
+                row.setTarget_(self)
+                row.setRepresentedObject_(action)
+                if action == "login":
+                    row.setState_(1 if starts_at_login() else 0)
+            self.item.setMenu_(menu)
+
+        def pick_(self, row):
+            action = str(row.representedObject())
+            engine = app.engine
+            if action == "open":
+                self.show()
+            elif action == "pause":
+                engine.after_settings(app.s.update({"paused": not app.s.d.get("paused")}))
+            elif action == "start":
+                def start():
+                    app.scheduler.operator("start")
+                    engine.start(True)
+                in_background(start)
+            elif action == "stop":
+                if ask("Stop captions? Phones will stop receiving them.", "Stop captions"):
+                    def stop():
+                        app.scheduler.operator("stop")
+                        engine.stop()
+                    in_background(stop)
+            elif action == "copy":
+                board = AppKit.NSPasteboard.generalPasteboard()
+                board.clearContents()
+                board.setString_forType_(app.relay_url or app.viewer_url + "/", AppKit.NSPasteboardTypeString)
+            elif action == "login":
+                set_start_at_login(not starts_at_login())
+            elif action == "quit":
+                nsapp.terminate_(None)
+
+        # -- app life
+        def applicationShouldTerminate_(self, sender):
+            if app.engine.state == "running" and not ask(
+                    f"Captions are live. Quitting {NAME} stops them on every phone.", "Quit"):
+                return AppKit.NSTerminateCancel
+            app.scheduler.close()
+            app.planning.close()
+            app.engine.stop()
+            return AppKit.NSTerminateNow
+
+        def applicationShouldTerminateAfterLastWindowClosed_(self, sender):
+            return False
+
+        def applicationShouldHandleReopen_hasVisibleWindows_(self, sender, visible):
+            self.show()
+            return True
+
+    # without an Edit menu, copy and paste do not work inside the window
+    bar = AppKit.NSMenu.alloc().init()
+    for title, rows in (("", [(f"Quit {NAME}", "terminate:", "q")]),
+                        ("Edit", [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
+                                  ("Select All", "selectAll:", "a")]),
+                        ("Window", [("Close", "performClose:", "w"), ("Minimize", "performMiniaturize:", "m")])):
+        holder = bar.addItemWithTitle_action_keyEquivalent_(title, None, "")
+        sub = AppKit.NSMenu.alloc().initWithTitle_(title)
+        for label, action, key in rows:
+            sub.addItemWithTitle_action_keyEquivalent_(label, action, key)
+        holder.setSubmenu_(sub)
+    nsapp.setMainMenu_(bar)
+
+    controller = Controller.alloc().init()
+    nsapp.setDelegate_(controller)
+    controller.item = AppKit.NSStatusBar.systemStatusBar().statusItemWithLength_(
+        AppKit.NSVariableStatusItemLength)
+    controller.refresh_(None)
+    Foundation.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+        1.0, controller, "refresh:", None, True)
+    controller.show()
+    nsapp.run()
+
+
+if __name__ == "__main__":
+    run()
