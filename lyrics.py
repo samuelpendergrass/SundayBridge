@@ -16,6 +16,7 @@ import time
 
 ABLESET_PORT = 39051
 LISTEN_PORT = 39055
+PAIR = 0.25     # wait this long for the Spanish line that goes with a new one
 SETTLE = 1.0    # at first, how long to wait to hear of a "1 line" track
 HOLD = 2.0      # seconds a gap between lines may last before captions come back
 LOST = 6.0      # AbleSet sends a heartbeat every 2 s; this long without anything means it is gone
@@ -93,12 +94,25 @@ def is_one_line(track):
     return bool(re.search(r"(^|-)(1|one)(-|line|$)", track))
 
 
+def is_spanish(track):
+    return bool(re.search(r"spanish|espa[nñ]ol|(^|-)es(-|$)", track))
+
+
+def pick_spanish(tracks, wanted=""):
+    """The chosen Spanish track, or on its own one named Spanish, Español or ES."""
+    if wanted:
+        return wanted
+    found = sorted((t for t in tracks if is_spanish(t)), key=lambda t: (not is_one_line(t), t))
+    return found[0] if found else ""
+
+
 def pick_track(tracks, wanted=""):
     """The chosen track, or on its own the "1 line" one."""
     if wanted:
         return wanted
-    ones = [t for t in sorted(tracks) if is_one_line(t)]
-    return (ones or sorted(tracks) or [""])[0]
+    rest = sorted(t for t in tracks if not is_spanish(t))
+    ones = [t for t in rest if is_one_line(t)]
+    return (ones or rest or [""])[0]
 
 
 class Lyrics:
@@ -110,6 +124,8 @@ class Lyrics:
         self.heard = None     # when AbleSet last sent anything
         self.stranger = ""    # another address that is sending, if the one in settings is silent
         self.shown = ""       # the line last put on screen
+        self.shown_es, self.seq = "", 0  # its Spanish, and the number phones know it by
+        self.waiting = ("", 0.0)         # a new line waiting for its Spanish
         self.up_at = None     # when a line was last up
         self.live = False
         self.error = ""
@@ -132,6 +148,10 @@ class Lyrics:
     def track(self):
         return pick_track(self.lines, self.s.d.get("lyrics_track", ""))
 
+    def track_es(self):
+        track = pick_spanish(self.lines, self.s.d.get("lyrics_track_es", ""))
+        return "" if track == self.track() else track
+
     def tick(self):
         now = self.clock()
         up = self.connected() and self.playing and bool(self.s.d.get("lyrics_host"))
@@ -147,10 +167,24 @@ class Lyrics:
             self.live = live
             self.engine.set_lyrics(live)
         if not live:
-            self.shown = ""
-        elif line and line != self.shown:
-            if self.engine.show_lyric(line):  # False while muted or not captioning
-                self.shown = line
+            self.shown, self.waiting = "", ("", 0.0)
+            return
+        if not line:
+            return
+        track_es = self.track_es()
+        es = self.lines.get(track_es, "")
+        if line != self.shown:
+            if track_es:
+                if self.waiting[0] != line:
+                    self.waiting = (line, now)
+                if now - self.waiting[1] < PAIR:
+                    return
+            seq = self.engine.show_lyric(line, es)  # None while muted or not captioning
+            if seq is not None:
+                self.shown, self.shown_es, self.seq = line, es, seq
+        elif es and es != self.shown_es:  # the Spanish came late: put it right
+            self.engine.show_spanish(self.seq, es)
+            self.shown_es = es
 
     def status(self):
         host = self.s.d.get("lyrics_host", "")
@@ -164,8 +198,14 @@ class Lyrics:
             note = f"Nothing from {host}, but {self.stranger} is sending. Use that address?"
         else:
             note = "Waiting for AbleSet"
+        track_es = self.track_es()
+        note_es = "Phones set to Spanish see this track"
+        if not track_es:
+            note_es = "No Spanish track found: Spanish phones see the English line"
+        elif self.s.d.get("translate", "off") == "off":
+            note_es = "Turn on Spanish translation under All settings, or phones have no Spanish switch"
         return {"on": bool(host), "connected": self.connected(), "live": self.live, "note": note,
-                "tracks": sorted(self.lines), "track": self.track()}
+                "tracks": sorted(self.lines), "track": self.track(), "track_es": track_es, "note_es": note_es}
 
     # ---- the network -----------------------------------------------------------------------
     def run_forever(self, port=LISTEN_PORT, ableset_port=ABLESET_PORT):
