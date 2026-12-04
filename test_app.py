@@ -114,6 +114,9 @@ assert {"app_page.py", "app_settings.py", "updates.py"} <= set(deploy_relay.FILE
 # nothing that WebKit waits on an answer for: not answering ends the app (it crashed on Cancel)
 mac = Path(sb.__file__).read_text()
 assert "completionHandler" not in mac
+# quitting while live is asked by the page whenever the window is showing it
+assert sb.page_can_ask("/app", False) and not sb.page_can_ask("/app", True) and not sb.page_can_ask("/oauth", False)
+assert "ask_quit" in mac and "ask_quit" in app_page.APP_HTML
 for page in (app_page.APP_HTML,):
     assert not re.search(r"(?<![\w.])(confirm|alert|prompt)\(", page.split("<script>")[1])
 
