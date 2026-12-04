@@ -245,6 +245,8 @@ it looks at the droplet, shows what the run could break, asks for the campus nam
 something could, and then sets it up. It uses this Mac's SSH key and never asks for a password.
 For another Mac it makes `relay-CAMPUS.json`; on that Mac choose "Use a campus file on this Mac".
 It will not run while captions are live. Removing a campus is still done with `deploy_relay.py`.
+**SSH key** beside it uses or creates this Mac's key, gives the one line to paste in the droplet's
+console, and tests the connection (server 1.38.0).
 
 ## Song lyrics from AbleSet (server 1.29.0)
 
@@ -257,6 +259,8 @@ of the AbleSet computer (for example `playback.local` or its IP address).
   A gap of more than 2 seconds, a stopped song, or losing AbleSet brings captions back.
 - The "1 line" lyrics track is picked by itself; change it there, from the tracks AbleSet sends, if it picks another.
 - Lyrics only appear while captions are running, and Mute captions silences them too.
+- The "Live lyrics" switch on the dashboard turns them off (captions carry on through songs). It
+  stays off until switched on again.
 - Lyrics are plain text (no chords or styling), are never machine translated and are not logged.
 - Spanish: add a lyrics track in Ableton named for example `Spanish +LYRICS` (or `Español`, or `ES`),
   with its clips lined up with the 1-line clips. Phones set to Spanish show it. Where it has no

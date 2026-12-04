@@ -163,7 +163,8 @@ class Lyrics:
 
     def tick(self):
         now = self.clock()
-        up = self.connected() and self.playing and bool(self.s.d.get("lyrics_host"))
+        up = (self.connected() and self.playing and bool(self.s.d.get("lyrics_host"))
+              and self.s.d.get("lyrics_on", True))  # switched off: keep listening, show captions
         track = self.track()
         line = self.lines.get(track, "") if up else ""
         # picking on its own: give a "1 line" track a moment to be heard before showing another

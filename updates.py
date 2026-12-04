@@ -19,7 +19,11 @@ def check(folder=HERE, run=subprocess.run):
         done = run(["git", "-C", str(folder), *args], capture_output=True, text=True, timeout=30, env=env)
         if done.returncode != 0:
             lines = (done.stderr or "").strip().splitlines()
-            raise RuntimeError(lines[-1][:200] if lines else "git failed")
+            said = lines[-1][:200] if lines else "git failed"
+            if re.search("could not read|Authentication failed|Permission denied|prompts disabled|"
+                         "Repository not found", done.stderr or ""):
+                said = f"this Mac's GitHub sign-in can't be used without typing it ({said})"
+            raise RuntimeError(said)
         return done.stdout
 
     try:

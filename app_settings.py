@@ -45,6 +45,11 @@ main>section#set.page{flex-direction:row;align-items:flex-start;gap:16px}
 .field small,.check small,.hint{color:var(--dim);font-size:12px}
 .field input[type=text],.field textarea,.field select{width:100%;max-width:520px}
 .field input[type=range]{width:100%}
+.stack{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.stack textarea,.stack .field,.stack .field input{width:100%}
+.stack textarea{min-height:118px}
+#keyResult code{display:block;margin-bottom:10px}
+#keyResult code{overflow-wrap:anywhere}
 textarea{min-height:70px;resize:vertical;padding:7px 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
 input[type=range]{accent-color:#7b2ff0}
 .check{display:flex;gap:9px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #ffffff14}
@@ -131,7 +136,7 @@ CAMPUS = _box(
     "Campuses",
     '<div class="hint">Adds a campus to your relay server, or updates one, using this Mac\'s SSH key for the server. '
     'It also updates and restarts every campus, so do it outside service times.</div>'
-    '<div class="row"><button class="btn" id="bCampus">Add campus</button>'
+    '<div class="row"><button class="btn" id="bCampus">Add campus</button><button class="btn" id="bKey">SSH key</button>'
     '<label class="btn" for="campusFile">Use a campus file on this Mac</label>'
     '<input type="file" id="campusFile" accept=".json,application/json" style="position:absolute;width:1px;height:1px;opacity:0"></div>'
     '<div id="campusState" role="status"></div>', ident="campusBox")
@@ -561,6 +566,58 @@ JS = r"""
       }).catch(function(e){next.disabled=false;out.textContent=e.message});
     };
     name.focus();
+  };
+  // this Mac's key for the relay server
+  $('bKey').onclick=function(){
+    var d=open('SSH key for the relay server'),body=h('div',{class:'stack'});d.appendChild(body);
+    var url=null;try{url=S.public_url?new URL(S.public_url):null}catch(e){}
+    var ip=url&&url.hostname.match(/^(\d+\.\d+\.\d+\.\d+)\.sslip\.io$/);
+    function show(k){
+      body.textContent='';
+      if(!k.key){
+        body.appendChild(h('div',{text:'This Mac has no SSH key yet. The key is how it signs in to your server without a password.'}));
+        var make=h('button',{class:'pill',id:'bKeyMake',text:'Create a key',on:function(){
+          make.disabled=true;api('/api/campus',{action:'make_key'}).then(show).catch(function(e){make.disabled=false;said.textContent=e.message});
+        }}),said=h('div',{style:'color:var(--red)'});
+        body.appendChild(make);body.appendChild(said);return;
+      }
+      body.appendChild(h('div',{text:'This Mac has a key. If the server does not know it yet, open your droplet on DigitalOcean, go to Access, launch the Droplet Console, then paste this and press Return:'}));
+      var cmd=h('textarea',{id:'keyCommand',readonly:'','aria-label':'Command for the server console'});cmd.value=k.command;body.appendChild(cmd);
+      var copy=h('button',{class:'btn',text:'Copy command',on:function(){
+        cmd.select();var ok=function(){copy.textContent='Copied'};
+        if(navigator.clipboard)navigator.clipboard.writeText(cmd.value).then(ok,function(){if(document.execCommand('copy'))ok()});
+        else if(document.execCommand('copy'))ok();
+      }});
+      body.appendChild(copy);
+      body.appendChild(h('div',{class:'dim',text:'It ends by showing the server’s fingerprint (starts SHA256:). Keep the console open until the test below passes.'}));
+      var host=h('input',{type:'text',id:'keyHost',autocomplete:'off',autocapitalize:'off',spellcheck:'false'});
+      host.value=S.settings.droplet||(ip?'root@'+ip[1]:'');
+      body.appendChild(h('label',{class:'field'},h('b',{text:'Relay server'}),host));
+      var out=h('div',{id:'keyResult',role:'status'});
+      var test=h('button',{class:'pill',id:'bKeyTest',text:'Test the connection',on:function(){
+        test.disabled=true;out.textContent='Connecting…';
+        api('/api/campus',{action:'test',host:host.value}).then(function(){
+          test.disabled=false;out.textContent='Connected. This Mac can set up campuses.';
+        }).catch(function(e){
+          test.disabled=false;out.textContent=e.message;
+          if(/recognise the server/.test(e.message))ask(out,host.value);
+        });
+      }});
+      body.appendChild(test);body.appendChild(out);
+    }
+    // a server this Mac has never seen: the person compares fingerprints before it is trusted
+    function ask(out,host){
+      out.textContent='This Mac has not connected to that server before.';
+      api('/api/campus',{action:'fingerprint',host:host}).then(function(r){
+        out.appendChild(h('p',{text:'It shows this fingerprint. Does it match the one in the droplet console?'}));
+        out.appendChild(h('code',{text:r.fingerprint}));
+        out.appendChild(h('div',{class:'row'},h('button',{class:'btn',id:'bTrust',text:'It matches: trust this server',on:function(){
+          api('/api/campus',{action:'trust',host:host,fingerprint:r.fingerprint}).then(function(){$('bKeyTest').click()})
+            .catch(function(e){out.textContent=e.message});
+        }})));
+      }).catch(function(e){out.textContent=e.message});
+    }
+    api('/api/campus',{action:'key'}).then(show).catch(function(e){body.textContent=e.message});
   };
   function watchCampus(){
     clearTimeout(campusTimer);

@@ -50,6 +50,12 @@ a.pill{display:inline-flex;align-items:center;text-decoration:none}
 .ring>div{width:132px;height:132px;border-radius:50%;background:#0b0715;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px}
 .ring b{font-size:27px;line-height:1.1}
 .heroText{flex:1 1 260px;display:flex;flex-direction:column;gap:12px}
+.aside{flex:none;margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:14px}
+.switch{display:flex;align-items:center;gap:9px;cursor:pointer;font-size:13px;color:var(--dim)}
+.switch input[type=checkbox]{appearance:none;-webkit-appearance:none;width:36px;height:20px;margin:0;border-radius:10px;background:#ffffff2e;position:relative;cursor:pointer}
+.switch input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.switch input[type=checkbox]:checked{background:var(--btn)}
+.switch input[type=checkbox]:checked::after{left:18px}
 .watch{flex:none;margin-left:auto;text-align:right;font-size:13px;color:var(--dim)}
 .watch b{display:block;font-size:44px;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
 .slim{background:var(--panel);border-radius:14px;overflow:hidden;border-top:3px solid transparent;border-image:var(--grad) 1}
@@ -185,6 +191,13 @@ __SETTINGS__
     return 'rgb('+s[k].map(function(a,i){return Math.round(a+(s[k+1][i]-a)*f)}).join(',')+')';
   }
   function watching(){return h('div',{class:'watch'},h('b',{id:'phones'}),h('span',{id:'phonesWord'}))}
+  // only where AbleSet is set up
+  function lyricsSwitch(){
+    if(!S.lyrics.on)return null;
+    var c=h('input',{type:'checkbox',role:'switch',id:'lyricsOn'});c.checked=S.settings.lyrics_on!==false;
+    c.onchange=function(){setting('lyrics_on',c.checked)};
+    return h('label',{class:'switch',title:'Off: phones keep showing captions during songs'},h('span',{text:'Live lyrics'}),c);
+  }
   function paintWatching(){
     var n=S.engine.viewers||0;
     if($('phones')){$('phones').textContent=n;$('phonesWord').textContent=(n===1?'phone':'phones')+' watching'}
@@ -231,7 +244,7 @@ __SETTINGS__
     if(k==='loading')sub='Loading the models…';
     if(k==='problem')sub=S.engine.error||'Captions should be running but are not. They will be tried again shortly.';
     if(k==='live')sub=S.engine.warning||'';
-    var key=[view,k,word,small,sub,Math.round(frac*100),planTitle(),!!S.settings.paused].join('|');
+    var key=[view,k,word,small,sub,Math.round(frac*100),planTitle(),!!S.settings.paused,S.lyrics.on,S.settings.lyrics_on].join('|');
     if(key===heroKey){paintWatching();return}
     heroKey=key;
     var box=$('heroBox');box.textContent='';
@@ -239,7 +252,7 @@ __SETTINGS__
     if(view==='slim'){
       var d=h('span',{class:'dot'});if(k==='problem'){d.style.cssText='background:var(--red);width:16px;height:16px';d.setAttribute('role','img');d.setAttribute('aria-label','Problem')}
       hero=h('section',{class:'slim'},h('div',{},h('span',{class:'row',style:'gap:10px'},d,h('h1',{style:'font-size:22px',text:word,id:'word'})),
-        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),h('span',{class:'dim',id:'soundText'}),mainButton(k),watching()));
+        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),h('span',{class:'dim',id:'soundText'}),mainButton(k),lyricsSwitch(),watching()));
     }else{
       var ring=h('div',{class:'ring'},h('div',{},h('b',{text:word,id:'word'}),h('span',{class:'dim',text:small})));
       var pct=Math.round(frac*100);
@@ -250,7 +263,7 @@ __SETTINGS__
         sub?h('div',{style:'font-size:14px',text:sub}):null,
         h('div',{id:'soundText'}),
         mainButton(k));
-      hero=h('section',{class:'hero'},ring,text,watching());
+      hero=h('section',{class:'hero'},ring,text,h('div',{class:'aside'},watching(),lyricsSwitch()));
     }
     box.appendChild(k==='problem'?h('div',{role:'alert'},hero):hero);
     paintWatching();paintLevel();
@@ -574,13 +587,77 @@ __SETTINGS__
   };
   window.addEventListener('beforeunload',function(e){if(weekDirty){e.preventDefault();e.returnValue=''}});
   $('bAdd').onclick=function(){
-    var d=open('Add caption times');
-    [['From Planning Center','Link a service type, folder or one-off plan','planning'],
-     ['A weekly time','For a service that is not in Planning Center','schedule']].forEach(function(c){
-      d.appendChild(h('div',{class:'item'},h('span',{style:'flex:1 1 220px'},h('strong',{text:c[0]}),h('div',{class:'dim',text:c[1]})),
-        h('button',{class:'btn',text:'Choose','aria-label':'Choose: '+c[0],on:function(){close();go(c[2])}})));
-    });
+    var d=open('Add caption times'),list=h('div',{id:'addList'});
+    d.appendChild(list);
+    var weekly=h('button',{class:'btn',id:'bAddWeekly',text:'Add a weekly time instead',on:function(){addWeekly()}});
+    d.appendChild(weekly);
+    if(!(P&&P.signed_in)){
+      list.appendChild(h('div',{class:'dim',text:'Planning Center is not connected.'}));
+      list.appendChild(h('a',{class:'btn',href:'/pco/login',text:'Connect Planning Center'}));
+      return;
+    }
+    function add(body,button){
+      button.disabled=true;button.textContent='Adding…';
+      pco(body).then(function(ok){if(ok)close();else{button.disabled=false;button.textContent='Add'}});
+    }
+    function line(box,text,depth){
+      var row=h('div',{class:'item',style:'padding-left:'+(depth||0)*18+'px'},h('span',{style:'flex:1 1 140px',text:text}));
+      box.appendChild(row);return row;
+    }
+    function button(row,text,label,run){var b=h('button',{class:'btn',text:text,'aria-label':label});b.onclick=function(){run(b)};row.appendChild(b)}
+    function plans(t,type){
+      list.textContent='Reading plans…';
+      api('/api/pco/plans?type='+encodeURIComponent(type.id)).then(function(r){
+        list.textContent='';
+        list.appendChild(h('div',{class:'row between'},h('strong',{text:type.name}),h('button',{class:'btn',text:'Back',on:function(){tree(t)}})));
+        r.plans.forEach(function(p){
+          var name=type.name+', '+p.dates+(p.title?' · '+p.title:'');
+          button(line(list,p.dates+(p.title?' · '+p.title:'')),'Add','Add '+name,function(b){add({action:'add_plan',id:p.id,type:type.id,name:name},b)});
+        });
+        if(!r.plans.length)line(list,'No upcoming plans.');
+      }).catch(function(e){list.textContent=e.message});
+    }
+    function tree(t){
+      list.textContent='';
+      var known={};t.folders.forEach(function(f){known[f.id]=1});
+      list.appendChild(h('div',{class:'dim',text:'Pick one plan, or add every future plan of a service type or folder.'}));
+      (function level(parent,depth){
+        var here=function(x){return parent?x.parent===parent:!known[x.parent]};
+        t.folders.filter(here).forEach(function(f){
+          button(line(list,'Folder: '+f.name,depth),'Add all','Add all of folder '+f.name,function(b){add({action:'link',id:'folder:'+f.id,name:f.name},b)});
+          if(depth<8)level(f.id,depth+1);
+        });
+        t.types.filter(here).forEach(function(s){
+          var row=line(list,s.name,depth);
+          button(row,'Pick a plan','Pick a plan from '+s.name,function(){plans(t,s)});
+          button(row,'Add all','Add all of '+s.name,function(b){add({action:'link',id:'st:'+s.id,name:s.name},b)});
+        });
+      })('',0);
+      if(!t.types.length)line(list,'No service types found.');
+    }
+    list.textContent='Reading Planning Center…';
+    api('/api/pco/tree').then(tree).catch(function(e){list.textContent=e.message});
   };
+  function addWeekly(){
+    var d=open('Add a weekly time');
+    if(weekDirty){d.appendChild(h('div',{text:'There are unsaved weekly times under Settings, Schedule. Save them there first.'}));return}
+    var days=h('div',{class:'row week'});
+    DAYS.forEach(function(name,i){var c=h('input',{type:'checkbox',value:i});c.checked=i===6;days.appendChild(h('label',{},c,name))});
+    var start=h('input',{type:'time',id:'addStart'}),stop=h('input',{type:'time',id:'addStop'}),said=h('div',{style:'color:var(--red)',role:'status'});
+    d.appendChild(days);
+    d.appendChild(h('div',{class:'row week'},h('label',{},'start',start),h('label',{},'stop',stop)));
+    d.appendChild(h('div',{class:'dim',text:'Uses this Mac’s clock, so start a few minutes early.'}));
+    d.appendChild(said);
+    var save=h('button',{class:'pill',id:'bAddSave',text:'Save',on:function(){
+      var e={days:Array.prototype.map.call(days.querySelectorAll('input:checked'),function(c){return +c.value}),start:start.value,stop:stop.value};
+      var why=!e.days.length?'Choose a day.':(!e.start||!e.stop)?'Fill in both times, including AM/PM.':e.start===e.stop?'Start and stop must differ.':'';
+      if(why){said.textContent=why;return}
+      save.disabled=true;
+      api('/api/settings',{schedule:(S.settings.schedule||[]).concat([e])}).then(function(s){S=s;weekSeen=null;close();render()})
+        .catch(function(err){save.disabled=false;said.textContent=err.message});
+    }});
+    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},save));
+  }
   $('bToSchedule').onclick=function(){tabTo('sched')};
 
 __SETTINGS_JS__

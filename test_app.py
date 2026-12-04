@@ -15,6 +15,7 @@ import deploy_relay
 import pco
 import planning
 import server
+import ssh_key
 import sundaybridge as sb
 import updates
 
@@ -108,6 +109,74 @@ assert all(f'data-area="{k}"' in app_page.APP_HTML for k, _ in app_settings.AREA
 assert {"app_page.py", "app_settings.py", "updates.py"} <= set(deploy_relay.FILES)
 
 
+# a failing file chooser or confirm box must never escape into the Mac (it would end the app)
+got = []
+sb.answer_once(got.append, lambda: ["a"], None)
+sb.answer_once(got.append, lambda: 1 / 0, None)
+
+
+def flaky(value, calls=[]):
+    calls.append(value)
+    if len(calls) == 1:
+        raise TypeError("boom")
+
+
+sb.answer_once(flaky, lambda: "picked", None)
+sb.answer_once(lambda v: 1 / 0, lambda: 1, None)
+assert got == [["a"], None]
+
+# this Mac's SSH key: made once, never replaced, only the public half shown
+keys = tmp / "ssh"
+
+
+def keygen(cmd, **kw):  # stands in for the Mac's ssh tools
+    if cmd[0] == "ssh-keyscan":
+        return subprocess.CompletedProcess(cmd, 0, "203.0.113.5 ssh-ed25519 AAAAserver\n", "")
+    if cmd[:2] == ["ssh-keygen", "-lf"]:
+        return subprocess.CompletedProcess(cmd, 0, "256 SHA256:abc/DEF+1 203.0.113.5 (ED25519)\n", "")
+    if cmd[:2] == ["ssh-keygen", "-F"]:
+        return subprocess.CompletedProcess(cmd, 0 if cmd[2] in Path(cmd[-1]).read_text() else 1, "", "")
+    assert cmd[cmd.index("-N") + 1] == "" and cmd[cmd.index("-t") + 1] == "ed25519"
+    target = Path(cmd[-1])
+    target.write_text("PRIVATE KEY")
+    target.with_name(target.name + ".pub").write_text(f"ssh-ed25519 AAAAmine {cmd[cmd.index('-C') + 1]}\n")
+    return subprocess.CompletedProcess(cmd, 0, "", "")
+
+
+assert ssh_key.status(keys) == {"key": "", "command": ""}
+made = ssh_key.create(keys, keygen)
+assert made["key"].startswith("ssh-ed25519 ") and made["key"] in made["command"] and "PRIVATE" not in str(made)
+private = (keys / "id_ed25519").read_bytes()
+assert ssh_key.create(keys, keygen) == made and (keys / "id_ed25519").read_bytes() == private
+(keys / "id_ed25519.pub").write_text("ssh-ed25519 AAAA evil';reboot;'\n")
+assert "'" not in ssh_key.public_key(keys)
+(keys / "id_ed25519.pub").unlink()
+try:
+    ssh_key.create(keys, keygen)
+    raise AssertionError("replaced a key")
+except ValueError:
+    assert (keys / "id_ed25519").read_bytes() == private
+
+# a new server is trusted only with the fingerprint the person saw
+host_key = "203.0.113.5 ssh-ed25519 AAAAserver"
+
+
+seen = ssh_key.fingerprint("root@203.0.113.5", keygen)
+assert seen.startswith("SHA256:")
+try:
+    ssh_key.trust("root@203.0.113.5", "SHA256:other", keys, keygen)
+    raise AssertionError("trusted the wrong fingerprint")
+except ValueError:
+    assert not (keys / "known_hosts").exists()
+ssh_key.trust("root@203.0.113.5", seen, keys, keygen)
+assert (keys / "known_hosts").read_text() == host_key + "\n"
+for bad in ("root@203.0.113.5", "-oX", "a b"):  # known already, or not an address
+    try:
+        ssh_key.trust(bad, seen, keys, keygen)
+        raise AssertionError(bad)
+    except ValueError:
+        pass
+
 # checking for updates only reads
 def git(behind, fail=""):
     asked = []
@@ -125,6 +194,9 @@ assert updates.check(tmp, run) == {"latest": "9.0.0", "behind": 2, "error": ""}
 assert asked == ["fetch", "rev-list", "show"]
 assert updates.check(tmp, git(0)[0])["behind"] == 0
 assert updates.check(tmp, git(0, "fatal: no access")[0])["error"] == "fatal: no access"
+
+
+assert "sign-in" in updates.check(tmp, git(0, "fatal: could not read Username")[0])["error"]
 
 
 # who is signed in to Planning Center, for the Settings screen
