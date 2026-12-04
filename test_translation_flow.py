@@ -68,6 +68,15 @@ def main():
     types = [e["type"] for e in drain(q2) if e["type"] != "status"]
     assert types == ["final", "final", "translation", "translation"], types
 
+    # latency is for this Mac only: English as measured, Spanish from the same moment until translated
+    drain(oq), drain(q)
+    eng._emit({"type": "final", "id": 4, "text": "Grace to you.", "t": 0, "lag": 0.5, "delay": 2.0})
+    got = []
+    assert wait_for(lambda: got.extend(drain(oq)) or any(e["type"] == "translation" for e in got))
+    assert [e["delay"] for e in got if e["type"] == "final"] == [2.0], got
+    assert [e for e in got if e["type"] == "translation"][0]["delay"] >= 2.0, got
+    assert wait_for(lambda: q.qsize() >= 2) and not any("delay" in e for e in drain(q))
+
     # publish off: nothing reaches viewers, operator still sees Spanish
     app.s.update({"publish": False})
     eng._emit({"type": "final", "id": 3, "text": "Amen.", "t": 0, "lag": 0.1})

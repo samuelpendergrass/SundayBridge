@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.47.0 The app's captions card shows latency beside English and Spanish: from when a line's last words
+         were heard to when it was posted, averaged over the last 5 lines. Needs live.py 1.9.13.
   1.46.1 Spanish phones: a line no longer rises in as English and then swaps to Spanish. It rises once, when
          the Spanish arrives (English is shown only if none comes in 3.5s). Spanish already on screen is
          replaced where it is; only new rows rise.
@@ -145,7 +147,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.46.1"
+__version__ = "1.47.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -569,6 +571,7 @@ class Engine:
         self._song_t = 0.0
         self._lyric_op = None  # the number this Mac's window knows the lyric line by
         self.lags = deque(maxlen=20)
+        self._heard = {}  # this Mac's line number -> when its last words were heard
         self._last_level_t = 0.0
         self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
         self._corr_src, self._corr = None, []
@@ -849,8 +852,12 @@ class Engine:
                                     "t": time.time()}, ensure_ascii=False) + "\n")
         self.logf.flush()
         ops = [o for _, o in keys]
-        self.op_hub.publish({"type": "translation", "text": en, "es": es, "seq": ops[0], "keys": ops,
-                             "revised": revised, "lag": round(secs, 2)})
+        ev = {"type": "translation", "text": en, "es": es, "seq": ops[0], "keys": ops,
+              "revised": revised, "lag": round(secs, 2)}
+        heard = self._heard.get(ops[-1])  # for a sentence over several lines, its newest one
+        if heard is not None:
+            ev["delay"] = round(time.time() - heard, 2)
+        self.op_hub.publish(ev)
         ks = [k for k, _ in keys if k is not None]
         if ks and self.s.d["publish"]:
             self.pub_hub.publish({"type": "translation", "seq": ks[0], "keys": ks,
@@ -873,6 +880,10 @@ class Engine:
             self.logf.flush()
         opev = dict(ev)
         self.op_hub.publish(opev)  # fills in opev["seq"] for finals
+        if ev["type"] == "final" and text and "delay" in ev:
+            self._heard[opev["seq"]] = time.time() - ev["delay"]
+            while len(self._heard) > 50:
+                del self._heard[next(iter(self._heard))]
         worker, groups = self.trans, self.groups
         pev, grp = None, None
         if publish:

@@ -20,6 +20,7 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.13 Each finished line carries "delay": seconds from when its last words were heard until it was ready.
   1.9.12 Names of scheduled people (cfg "prompt_names") are added to the end of the vocabulary hint.
   1.9.11 A live input that delivers no audio for 10 s is an error (it used to wait forever, looking live).
   1.9.10 The added-words check can now only remove. Captions come from the same transcription as with
@@ -62,7 +63,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.12"
+__version__ = "1.9.13"
 import argparse
 import json
 import re
@@ -194,19 +195,22 @@ class Transcriber(threading.Thread):
         self.cv = threading.Condition()
         self.finals, self.partial, self.busy = deque(), None, False
         self.closed = False
+        self.tail = 0.0  # audio heard after the end of the next line submitted, in seconds
         self.start()
 
     def submit_final(self, uid, audio, cont=False):
         with self.cv:
+            heard = time.time() - self.tail  # when its last words arrived
+            self.tail = 0.0
             if self.partial and self.partial[0] == uid:
                 self.partial = None
-            self.finals.append((uid, audio, time.time(), cont))
+            self.finals.append((uid, audio, time.time(), cont, heard))
             self.cv.notify_all()
 
     def submit_mark(self, done):
         """Call done() once every line submitted before this has been sent out."""
         with self.cv:
-            self.finals.append((None, done, 0.0, False))
+            self.finals.append((None, done, 0.0, False, 0.0))
             self.cv.notify_all()
 
     def submit_partial(self, uid, audio):
@@ -235,7 +239,7 @@ class Transcriber(threading.Thread):
                     return  # closed and nothing left to do
                 if self.finals:
                     kind = "final"
-                    uid, audio, t0, cont = self.finals.popleft()
+                    uid, audio, t0, cont, heard = self.finals.popleft()
                 else:
                     kind = "partial"
                     uid, audio, t0 = self.partial
@@ -259,6 +263,8 @@ class Transcriber(threading.Thread):
             if kind == "final" or text:
                 ev = {"type": kind, "id": uid, "text": text,
                       "t": time.time(), "lag": time.time() - t0}
+                if kind == "final":
+                    ev["delay"] = time.time() - heard  # includes the wait for a pause
                 if cont:
                     ev["cont"] = True  # continues the sentence of the line before
                 self.emit(ev)
@@ -825,6 +831,7 @@ def run(source, args, tx, on_level=None, detector=None):
         silent_tail = cont and sum(len(c) for c in buf if dbfs(c) > args.threshold_db) \
             < args.min_speech * SR
         if len(audio) >= 0.5 * SR and not silent_tail:  # ignore blips
+            tx.tail = trim_silence
             tx.submit_final(uid, audio, cont)
         buf, n_buf, in_speech, silence = [], 0, False, 0.0
 
@@ -857,6 +864,7 @@ def run(source, args, tx, on_level=None, detector=None):
         head, tail = buf[:j], buf[j:]
         audio = np.concatenate(head)
         if len(audio) >= 0.5 * SR:
+            tx.tail = sum(len(c) for c in tail) / SR
             tx.submit_final(uid, audio, cont)
         uid += 1  # the rest carries on the same sentence
         cont = True

@@ -71,6 +71,7 @@ button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
 .feed{flex:6 1 0;min-width:0;display:flex;flex-direction:column}
 .feed+.feed{flex-grow:4;border-left:1px solid #ffffff1f;margin-left:8px;padding-left:8px}
 .feed h3{margin:0;padding:2px 0 0 16px;font-size:11px;font-weight:600;color:var(--dim)}
+.feed h3 span{font-weight:400;font-variant-numeric:tabular-nums;opacity:.8}
 .feed iframe{flex:1;width:100%;border:0;-webkit-mask-image:linear-gradient(transparent,#000 40px);mask-image:linear-gradient(transparent,#000 40px)}
 #heard{flex:1 1 120px;min-height:0;display:flex;flex-direction:column;gap:6px}
 .slim{background:var(--panel);border-radius:14px;overflow:hidden;border-top:3px solid transparent;border-image:var(--grad) 1}
@@ -159,8 +160,8 @@ __SETTINGS_CSS__</style>
     <div class="box" id="onPhones" style="flex:1 1 160px">
       <div class="head"><h2><span id="onPhonesTitle">On phones now</span><span id="watchCount"> · <b id="phones">0</b> watching</span></h2><button class="btn" id="bClear">Clear screen</button></div>
       <div id="feeds">
-        <div class="feed"><h3>English</h3><iframe id="feedEn" title="English, as phones show it"></iframe></div>
-        <div class="feed" id="feedEsBox"><h3>Spanish</h3><iframe id="feedEs" title="Spanish, as phones show it"></iframe></div>
+        <div class="feed"><h3>English<span id="lagEn"></span></h3><iframe id="feedEn" title="English, as phones show it"></iframe></div>
+        <div class="feed" id="feedEsBox"><h3>Spanish<span id="lagEs"></span></h3><iframe id="feedEs" title="Spanish, as phones show it"></iframe></div>
       </div>
       <div id="heard">
         <div class="line" id="langs" aria-hidden="true"><time></time><span class="en">English</span><span class="es">Spanish</span></div>
@@ -536,6 +537,19 @@ __SETTINGS__
     if(!$('feedEn').getAttribute('src'))$('feedEn').src='phone?embed=en';
     if(two&&!$('feedEs').getAttribute('src'))$('feedEs').src='phone?embed=es';
   }
+  // latency: from a line's last words being heard to it being posted, over the last few lines
+  var delays={en:[],es:[]};
+  function addDelay(k,v){
+    if(typeof v!=='number')return;
+    delays[k].push(v);while(delays[k].length>5)delays[k].shift();
+    showDelays();
+  }
+  function showDelays(){
+    ['en','es'].forEach(function(k){
+      var d=delays[k],n=d.length;
+      $(k==='en'?'lagEn':'lagEs').textContent=n?' · Latency '+(d.reduce(function(a,b){return a+b},0)/n).toFixed(1)+'s':'';
+    });
+  }
   function renderLines(){
     var box=$('captions'),two=!!(S&&S.settings.translate!=='off');
     var key=JSON.stringify([two,lines]);
@@ -787,13 +801,15 @@ __SETTINGS_JS__
     else if(ev.type==='dropped'){dropped(ev)}
     else if(ev.type==='lyrics'){lyricsUp=ev.live}
     else if(ev.type==='ask_quit'){askQuit()}
-    else if(ev.type==='state'&&S){var was=S.engine.state;S.engine=ev;if(was!==ev.state)load();render()}
+    else if(ev.type==='state'&&S){var was=S.engine.state;S.engine=ev;if(was!==ev.state){load();if(ev.state!=='running'){delays={en:[],es:[]};showDelays()}}render()}
     else if(ev.type==='final'&&ev.text){
       // the same line again means the page reconnected: don't list it twice
       if(lines.some(function(l){return l.seq===ev.seq&&l.text===ev.text}))return;
+      addDelay('en',ev.delay);
       lines.push({seq:ev.seq,text:ev.text,es:'',t:new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'}).replace(/\s?[AP]M$/i,'')});
       while(lines.length>40)lines.shift();renderLines();
     }else if(ev.type==='translation'&&ev.keys){
+      addDelay('es',ev.delay);
       // one sentence over several lines is translated as a whole: it sits beside the first
       ev.keys.forEach(function(k,i){lines.forEach(function(l){if(l.seq===k)l.es=i?'':ev.es})});
       renderLines();
