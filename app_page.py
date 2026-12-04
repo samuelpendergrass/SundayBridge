@@ -196,7 +196,7 @@ __SETTINGS__
     if(!S.lyrics.on)return null;
     var c=h('input',{type:'checkbox',role:'switch',id:'lyricsOn'});c.checked=S.settings.lyrics_on!==false;
     c.onchange=function(){setting('lyrics_on',c.checked)};
-    return h('label',{class:'switch',title:'Off: phones keep showing captions during songs'},h('span',{text:'Song lyrics'}),c);
+    return h('label',{class:'switch',title:'Off: phones keep showing captions during songs'},h('span',{text:'Live lyrics'}),c);
   }
   function paintWatching(){
     var n=S.engine.viewers||0;

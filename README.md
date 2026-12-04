@@ -259,7 +259,7 @@ of the AbleSet computer (for example `playback.local` or its IP address).
   A gap of more than 2 seconds, a stopped song, or losing AbleSet brings captions back.
 - The "1 line" lyrics track is picked by itself; change it there, from the tracks AbleSet sends, if it picks another.
 - Lyrics only appear while captions are running, and Mute captions silences them too.
-- The "Song lyrics" switch on the dashboard turns them off (captions carry on through songs). It
+- The "Live lyrics" switch on the dashboard turns them off (captions carry on through songs). It
   stays off until switched on again.
 - Lyrics are plain text (no chords or styling), are never machine translated and are not logged.
 - Spanish: add a lyrics track in Ableton named for example `Spanish +LYRICS` (or `Español`, or `ES`),

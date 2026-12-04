@@ -19,7 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
-  1.38.0 Song lyrics can be switched off from the dashboard. Add on Schedule opens a chooser that adds
+  1.38.0 A "Live lyrics" switch on the dashboard turns song lyrics off. Add on Schedule opens a chooser that adds
          straight away. SSH key setup in the app. A problem in the file chooser or a confirm box can
          no longer close the app.
   1.37.0 Add campus under Public link and relay sets up a campus on the droplet without Terminal, and
