@@ -1,0 +1,54 @@
+name: Build SundayBridge app
+
+# Run by hand (Actions tab, "Run workflow"), and on pull requests that change what goes into the app.
+# Mac build minutes are costly on a private repository, so not on every push.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["*.py", "packaging/**", "requirements-app.txt", ".github/workflows/build-app.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-14  # Apple silicon
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-app.txt
+      - name: Install
+        run: pip install -r requirements-app.txt
+      - name: Tests
+        env:
+          SUNDAYBRIDGE_DATA: ${{ runner.temp }}/test-data
+        run: |
+          mkdir -p "$SUNDAYBRIDGE_DATA"
+          for t in test_app test_lyrics test_planning test_profiles test_relay test_schedule \
+                   test_translation_flow test_live_cut test_viewer_split test_paths; do
+            echo "== $t"; python "$t.py"
+          done
+      - name: Build
+        run: pyinstaller --noconfirm packaging/SundayBridge.spec
+      - name: Check the built app
+        run: dist/SundayBridge.app/Contents/MacOS/SundayBridge --self-test --models
+      - name: Zip
+        run: |
+          codesign --verify --deep dist/SundayBridge.app
+          ditto -c -k --keepParent dist/SundayBridge.app SundayBridge.zip
+          pip freeze > build-versions.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SundayBridge-unsigned
+          path: |
+            SundayBridge.zip
+            build-versions.txt
+          retention-days: 30

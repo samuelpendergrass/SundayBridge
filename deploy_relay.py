@@ -25,11 +25,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import paths
 import relay_host
 
 HERE = Path(__file__).resolve().parent
 FILES = ["relay.py", "relay_host.py", "server.py", "live.py", "translate.py", "schedule.py",
-         "push.py", "pco.py", "planning.py", "bench.py", "app_page.py", "app_settings.py", "updates.py", "lyrics.py", "relay_setup.py", "deploy_relay.py", "ssh_key.py", "guide.py"]
+         "push.py", "pco.py", "planning.py", "bench.py", "app_page.py", "app_settings.py", "updates.py", "lyrics.py", "relay_setup.py", "deploy_relay.py", "ssh_key.py", "guide.py", "paths.py"]
 
 # everything but the final answer goes to stderr, so stdout is just the JSON
 SETUP = """set -eu
@@ -72,10 +73,10 @@ def read_droplet(text):
     return names.split(), domain
 
 
-def my_link(folder=HERE):
+def my_link(folder=None):
     """The campus link this Mac publishes to now, or ""."""
     try:
-        return json.loads((Path(folder) / "relay.json").read_text(encoding="utf-8"))["url"].rstrip("/")
+        return json.loads((Path(folder or paths.data_dir()) / "relay.json").read_text(encoding="utf-8"))["url"].rstrip("/")
     except (OSError, ValueError, KeyError, AttributeError):
         return ""
 
@@ -110,6 +111,7 @@ def confirm(name, problems, ask=input):
 def main():
     host, domain, name, flags = parse(sys.argv[1:])
     remove = "--remove" in flags
+    paths.prepare()  # relay.json goes in the data folder
     seen = subprocess.run(["ssh", host, LOOK], check=True, text=True, stdout=subprocess.PIPE).stdout
     problems = dangers(name, domain, flags, *read_droplet(seen), my_link())
     if problems and not confirm(name, problems):
@@ -122,12 +124,12 @@ def main():
     if "--other-mac" in flags:
         print(f"Wrote {done['file']}. Copy it to the {name} Mac, rename it relay.json and restart server.py.")
     else:
-        print("Wrote relay.json. Restart server.py on this Mac.")
+        print(f"Wrote {done['file']}. Restart SundayBridge or server.py on this Mac.")
     print(f"Public link : {done['link']}")
     print(f"Uptime check: {done['health']}")
 
 
-def install(host, domain, name, flags, run=subprocess.run, folder=HERE):
+def install(host, domain, name, flags, run=subprocess.run, folder=None):
     """Copies the code to the droplet, adds or removes the campus, and writes this campus's file."""
     remove = "--remove" in flags
     run(["ssh", host, "mkdir -p /opt/captions"], check=True)
@@ -139,7 +141,7 @@ def install(host, domain, name, flags, run=subprocess.run, folder=HERE):
            "health": f"https://{domain}/{name}/mac-health"}
     if remove:
         return out
-    cfg = Path(folder) / (f"relay-{name}.json" if "--other-mac" in flags else "relay.json")
+    cfg = Path(folder or paths.data_dir()) / (f"relay-{name}.json" if "--other-mac" in flags else "relay.json")
     cfg.touch(mode=0o600)
     cfg.write_text(json.dumps({"url": f"https://{domain}/{name}", "token": answer["token"]}, indent=2))
     out["file"] = cfg.name

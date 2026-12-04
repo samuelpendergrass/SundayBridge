@@ -793,6 +793,10 @@ JS = r"""
     $('versions').textContent='server '+S.versions.server+' · live '+S.versions.live;
     $('loginRow').style.display=S.login===null||S.login===undefined?'none':'';
     $('loginOn').checked=!!S.login;
+    if(S.packaged){
+      $('bUpdate').style.display='none';
+      $('updateText').textContent='Download the newest build from GitHub.';
+    }
   }
   $('loginOn').onchange=function(){api('/api/login',{on:this.checked}).then(function(s){S=s;render()}).catch(fail)};
   $('bUpdate').onclick=function(){

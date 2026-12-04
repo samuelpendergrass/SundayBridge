@@ -252,6 +252,28 @@ It will not run while captions are live. Removing a campus is still done with `d
 **SSH key** beside it uses or creates this Mac's key, gives the one line to paste in the droplet's
 console, and tests the connection (server 1.38.0).
 
+## Where the data is (server 1.52.0)
+
+On a Mac, `settings.json`, `relay.json`, the pictures, `pco_times.json` and `transcript.jsonl` are in
+`~/Library/Application Support/SundayBridge`. The first start copies them there from the project folder
+and leaves the originals alone. Where this file says they are beside the code, look there instead;
+a `relay-CAMPUS.json` written for another Mac is there too.
+
+## The packaged app (unsigned test build)
+
+GitHub builds it: Actions, **Build SundayBridge app**, then download **SundayBridge-unsigned** from the
+finished run. It needs an Apple silicon Mac with macOS 14 or later.
+
+1. On a Mac that already runs captions from this folder, first `git pull` and run `python sundaybridge.py`
+   once (this moves the data), then quit it.
+2. Unzip until you have `SundayBridge.app` and move it to Applications.
+3. Open it. macOS blocks it because it is unsigned: System Settings, Privacy & Security, **Open Anyway**.
+4. Allow the microphone. A new build may ask again.
+5. To have it start at login, tick **Start at login** (this replaces the project folder's entry).
+
+Its log is `server.log` in the data folder. Replaying a recording still needs `brew install ffmpeg`.
+To update, quit and replace the app with a newer build.
+
 ## Song lyrics from AbleSet (server 1.29.0)
 
 Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, Lyrics, type the address

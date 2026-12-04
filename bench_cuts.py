@@ -35,6 +35,7 @@ import numpy as np
 
 import bench
 import live
+import paths
 
 KEYS = ["model", "language", "prompt", "threshold_db", "hangover", "preroll",
         "min_speech", "max_utt", "cut_search", "cut_grace", "max_no_speech", "min_logprob",
@@ -114,7 +115,7 @@ def main():
     ap.add_argument("--start", type=float, default=0)
     ap.add_argument("--duration", type=float, default=300)
     ap.add_argument("--reference", help="hand-corrected transcript .txt")
-    ap.add_argument("--settings", default="settings.json")
+    ap.add_argument("--settings", default=str(paths.data_dir() / "settings.json"))
     ap.add_argument("--context-words", type=int, nargs="*", default=[0, 30])
     ap.add_argument("--max-utt", type=float)
     ap.add_argument("--hangover", type=float)

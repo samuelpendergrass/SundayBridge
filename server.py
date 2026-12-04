@@ -16,9 +16,13 @@ Run:
   python server.py --autostart          # start captions immediately on launch
 
 The operator login is user "operator" and the PIN printed at startup (also
-saved in settings.json). All settings are saved to settings.json.
+saved in settings.json). All settings are saved to settings.json (on a Mac, in
+~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.52.0 Groundwork for the downloaded app: on a Mac, settings and other local data live in
+         ~/Library/Application Support/SundayBridge, copied there once from the project folder.
+         The app can be packaged (packaging/, built on GitHub).
   1.51.0 Phone page: the accent is the app's gradient or a color of your own, and the background is the soft
          gradient or plain.
   1.50.0 A second picture, the submark, and "Phone view logo/title": full logo with the language, or submark,
@@ -155,7 +159,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.51.0"
+__version__ = "1.52.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -178,6 +182,7 @@ import numpy as np
 
 import live
 import app_page
+import paths
 import guide
 import relay_setup
 import ssh_key
@@ -600,7 +605,7 @@ class Engine:
         self._last_level_t = 0.0
         self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
         self._corr_src, self._corr = None, []
-        self.logf = open(logpath or HERE / "transcript.jsonl", "a", encoding="utf-8")
+        self.logf = open(logpath or paths.data_dir() / "transcript.jsonl", "a", encoding="utf-8")
 
     # ---- status -----------------------------------------------------------
     def snapshot(self):
@@ -958,7 +963,7 @@ class App:
         self.s, self.engine = settings, engine
         self.op_hub, self.pub_hub = op_hub, pub_hub
         self.pin = settings.d["operator_pin"]
-        self.logo_path = Path(logo_path or HERE / "logo.dat")
+        self.logo_path = Path(logo_path or paths.data_dir() / "logo.dat")
         self.scheduler = schedule.Scheduler(settings, engine)
         self.lyrics = lyrics.Lyrics(settings, engine)
         self.relay = None  # push.Pusher when relay.json exists
@@ -1022,7 +1027,7 @@ class App:
                 "schedule_status": self.scheduler.status(),
                 "relay_status": self.relay.status if self.relay else "not set up",
                 "public_url": self.relay_url, "viewer_url": self.viewer_url,
-                "can_quit": bool(self.on_quit), "login": self.login[0]() if self.login else None,
+                "can_quit": bool(self.on_quit), "packaged": paths.PACKAGED, "login": self.login[0]() if self.login else None,
                 "schedule": self.scheduler.info(), "lyrics": self.lyrics.status(),
                 "devices": devices, "device_error": dev_err,
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
@@ -2752,10 +2757,10 @@ def disconnect_relay(app):
     app.relay_url = ""
 
 
-def connect_relay(app, folder=HERE):
+def connect_relay(app, folder=None):
     """Starts sending to the public relay in relay.json, or switches to it if it has changed."""
     try:
-        cfg = push.load_config(folder / "relay.json")
+        cfg = push.load_config((folder or paths.data_dir()) / "relay.json")
         if cfg:
             if app.relay:
                 app.relay.close()
@@ -2778,7 +2783,7 @@ def main():
     ap.add_argument("--autostart", action="store_true")
     args = ap.parse_args()
 
-    app = build(HERE / "settings.json")
+    app = build(paths.prepare() / "settings.json")
     try:
         pub, op = serve(app, ("0.0.0.0", args.viewer_port),
                         (args.operator_host, args.operator_port))
