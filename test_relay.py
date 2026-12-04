@@ -54,6 +54,17 @@ with tempfile.TemporaryDirectory() as tmp:
         got.append(phone.get())
     assert [e["text"] for e in got if e["type"] == "partial"] == ["new"]
     assert lines(r.hub)[-1] == (2, "Second line.") and app.pub_hub.count() == 1
+    assert app.pub_hub.count_es() == 0
+    spanish = r.hub.subscribe(spanish=True)  # a phone on the public link showing Spanish
+    local = app.pub_hub.subscribe(spanish=True)  # and one on the church network
+    p.step()
+    assert (app.pub_hub.count(), app.pub_hub.count_es()) == (3, 2)
+    app.pub_hub.remote_es = None  # an older relay does not say: the split is not known
+    assert app.pub_hub.count_es() is None
+    r.hub.unsubscribe(spanish)
+    app.pub_hub.unsubscribe(local)
+    p.step()
+    assert (app.pub_hub.count(), app.pub_hub.count_es()) == (1, 0)
 
     app.set_logo(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
     p.step()  # one send: the logo arrives together with the status that names it

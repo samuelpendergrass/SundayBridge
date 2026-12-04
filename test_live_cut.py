@@ -324,10 +324,12 @@ def main():
     tx.submit_partial(1, np.zeros(SR, dtype=np.float32))
     tx.wait_idle()
     assert told == [], told
+    tx.tail = 0.7  # the pause that ended the line was heard after its last words
     tx.submit_final(1, np.zeros(SR, dtype=np.float32))
     tx.wait_idle()
-    tx.close()
     assert told == ["text"], told
+    assert 0.7 <= out[-1]["delay"] < out[-1]["lag"] + 0.8 and tx.tail == 0, out[-1]
+    tx.close()
 
     # bench_cuts.replay: the same pipeline over a (fake) file, one fresh function per run
     import bench_cuts
