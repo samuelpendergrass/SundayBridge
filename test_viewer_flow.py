@@ -127,12 +127,23 @@ send({type:'status',live:true,translate:true,spanish_breaks:'rows'});
 var en='This morning we are going to read from the first chapter of John, where the light shines.';
 send({type:'final',id:3,seq:3,text:en});
 var count=function(){var p=document.querySelectorAll('#log p');return Array.prototype.map.call(p[p.length-1].children,function(d){return d.textContent})};
-var enRows=count();
 send({type:'translation',keys:[3],seq:3,text:'Esta ma\u00f1ana vamos a leer del primer cap\u00edtulo de Juan, donde la luz brilla en las tinieblas.'});
 var matched=count();
 send({type:'status',live:true,translate:true,spanish_breaks:'natural'});
-out.push({en:enRows,matched:matched,natural:count()});
-var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify(out);document.body.appendChild(pre);
+out.push({matched:matched,natural:count()});
+var all=function(){return document.querySelectorAll('#log p')};
+send({type:'final',id:4,seq:4,text:'A line whose Spanish never comes.'});
+setTimeout(function(){
+  var p=all()[all().length-1];
+  out.push({late:p.className+'|'+p.textContent+'|'+p.style.display,guess:document.getElementById('partial').textContent});
+  send({type:'final',id:5,seq:5,text:'we begin'});
+  send({type:'translation',keys:[5],seq:5,text:'Uno dos tres cuatro cinco seis siete ocho.'});
+  var q=all()[all().length-1],first=q.children[0];
+  send({type:'final',id:6,seq:6,text:'and go on.',cont:true});
+  send({type:'translation',keys:[5,6],seq:5,text:'Uno dos tres cuatro cinco seis siete ocho. Nueve diez once.'});
+  out.push({same:q.children[0]===first,rows:Array.prototype.map.call(q.children,function(d){return d.textContent}),batches:Array.prototype.map.call(q.children,function(d){return +d.dataset.b}),shown:q.style.display});
+  var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify(out);document.body.appendChild(pre);
+},3700);
 },50);
 </script>"""
 
@@ -172,18 +183,22 @@ def main():
         path = os.path.join(d, "es.html")
         open(path, "w", encoding="utf-8").write(h2)
         dom = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=430,880",
-                              "--virtual-time-budget=4000", "--dump-dom", "file://" + path],
+                              "--virtual-time-budget=9000", "--dump-dom", "file://" + path],
                              capture_output=True, text=True, timeout=90).stdout
     m = re.search(r'<pre id="res">(.*?)</pre>', dom, re.S)
     assert m, "the Spanish page did not run: " + dom[-300:]
     e = json.loads(html.unescape(m.group(1)))
     assert e[0]["guess"] == "\u2026" and e[0]["log"] == [], e[0]
-    assert e[1]["log"][0].startswith("wait|Hello there everyone today.") and e[1]["guess"] == "", e[1]
+    # no English first: the line is held back, with the "\u2026" standing in, until the Spanish is here
+    assert e[1]["log"] == ["||none"] and e[1]["guess"] == "\u2026", e[1]
+    assert e[2]["guess"] == "", e[2]
     assert e[2]["log"][0].startswith("|Hola a todos hoy."), e[2]
     assert e[3]["guess"] == "", e[3]   # the Spanish "…" has its own setting
     m = e[4]  # "Match English rows": as many rows as the English, no words lost, and back again
-    assert len(m["matched"]) == len(m["en"]) > 1, m
+    assert len(m["matched"]) == 3 != len(m["natural"]), m   # the English of this line makes 3 rows
     assert " ".join(m["matched"]) == " ".join(m["natural"]) and m["matched"] != m["natural"], m
+    assert e[5] == {"late": "wait|A line whose Spanish never comes.|", "guess": ""}, e[5]
+    assert e[6]["same"] and e[6]["shown"] == "" and len(e[6]["rows"]) == 2 and e[6]["batches"][1] > e[6]["batches"][0], e[6]   # old rows stay, new ones rise
     # A white row never changes: the final only adds what follows, refreshes leave rows alone, and the bar
     # covers exactly the newest batch of rows
     h4 = server.VIEWER_HTML.replace("<script>", STUB + "<script>", 1).replace("</body>", STABLE_DRIVE + "</body>", 1)

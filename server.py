@@ -19,6 +19,9 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.46.1 Spanish phones: a line no longer rises in as English and then swaps to Spanish. It rises once, when
+         the Spanish arrives (English is shown only if none comes in 3.5s). Spanish already on screen is
+         replaced where it is; only new rows rise.
   1.46.0 A "Spanish line breaks" setting: Natural, Match English chunks, or Match English rows.
   1.45.0 Captions started by hand are titled Live Captions, not the next plan. A Live captions switch
          replaces Mute captions, the ring turns into Stop on hover, and the captions card is headed with
@@ -142,7 +145,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.46.0"
+__version__ = "1.46.1"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -1375,6 +1378,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
   var lastSeq=0,boot=null,stick=true,live=false,size=24,curBatch=0,batchNo=0;
   var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,cw}
   var showGuess=true,showDots=true,breaks='natural',carry=null;   // carry: words already white that belong to the next line
+  var dotsFor=0,SPANISH_WAIT=3500;     // the line the Spanish "\u2026" stands for; how long before English is shown instead
   var lang='en',canTr=false,rows={};
   // inside the operator's window: one language, small text, and nothing is remembered
   var embed=((window.location&&location.search||'').match(/[?&]embed=(en|es)\b/)||[])[1]||'';
@@ -1504,8 +1508,11 @@ html.embed #idle{font-size:13px;margin-top:20vh}
   function paint(r){
     if(!r.p)return;
     var es=canTr&&lang==='es';
-    // a line that continues the one above is folded into it while the Spanish is shown
-    r.p.style.display=(es&&(r.hide||(r.cont&&!r.late)))?'none':'';
+    // Nothing is shown until the Spanish is here: English first and then a swap looked like a refresh.
+    var waiting=es&&!r.es&&!r.late;
+    // (a line that continues the one above is folded into it)
+    r.p.style.display=(es&&(r.hide||waiting||(r.cont&&!r.late)))?'none':'';
+    if(waiting){r.animFrom=null;return}
     var txt=(es&&r.es)?r.es:r.en,key=((es&&r.es)?'es|'+breaks+'|':'en|')+txt;
     if(r.key!==key){                    // rows already showing this text are left exactly as they are
       r.key=key;
@@ -1514,7 +1521,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       renderRows(r.p,words,r.animFrom==null?1e9:r.animFrom,like);
     }
     r.animFrom=null;
-    r.p.className=(es&&!r.es)?'wait':'';  // English, dimmed, until the Spanish arrives
+    r.p.className=(es&&!r.es)?'wait':'';  // English, dimmed: the Spanish did not come
   }
   // Short rows (about 8 words), cut left to right so a finished row never changes while the line grows.
   var MAXW=8,MINW=3,GUESSW=10,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
@@ -1559,6 +1566,11 @@ html.embed #idle{font-size:13px;margin-top:20vh}
     d.dataset.b=b;
     if(!reduce)d.className='ln e';
   }
+  // No later line is showing: this is the newest one, even if a line still waiting for Spanish follows it.
+  function newest(p){
+    for(var e=p.nextElementSibling;e;e=e.nextElementSibling)if(e.children.length&&e.style.display!=='none')return false;
+    return true;
+  }
   // Rebuild a whole line (Spanish, or a language switch). Rows from animFrom on rise in together.
   function renderRows(p,words,animFrom,given){
     var rs=given||rowsOf(words,true),b=0;
@@ -1566,7 +1578,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       var t=r.join(' '),old=p.children[i];
       if(old&&old.textContent===t)return;
       var d=document.createElement('div');d.className='ln';d.textContent=t;
-      if(i>=animFrom&&!p.nextElementSibling){if(!b)b=++batchNo;stamp(d,b,false)}
+      if(i>=animFrom&&newest(p)){if(!b)b=++batchNo;stamp(d,b,false)}
       if(old)p.replaceChild(d,old);else p.appendChild(d);
     });
     while(p.children.length>rs.length)p.removeChild(p.lastChild);
@@ -1682,7 +1694,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
-      if(canTr&&lang==='es'){part.textContent=ev.text&&showDots?'\u2026':'';return}
+      if(canTr&&lang==='es'){dotsFor=0;part.textContent=ev.text&&showDots?'\u2026':'';return}
       if(ev.id!=null&&ev.id<=lastFinalId)return;               // a late preview of a line already posted
       var words=unshown(ev.id,(ev.text||'').split(/\s+/).filter(Boolean));
       if(!words.length)return;
@@ -1703,10 +1715,16 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       setGuess(words.slice(pv.cw.length,pv.cw.length+GUESSW));          // the rest is still a guess: purple, no bar
     }else if(ev.type==='translation'){
       (ev.keys||[ev.seq]).forEach(function(k,i){
-        var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;if(tr.es)tr.animFrom=0;paint(tr);
+        // text already on screen is replaced where it is; only rows that were not there rise in
+        var tr=row(k);tr.done=true;tr.hide=i>0;tr.es=i>0?'':ev.text;
+        if(tr.es)tr.animFrom=tr.p?tr.p.children.length:0;
+        paint(tr);
+        if(k===dotsFor){dotsFor=0;part.textContent=''}
       });
     }else if(ev.type==='final'){
-      part.textContent='';
+      var es=canTr&&lang==='es';
+      dotsFor=es&&ev.text&&showDots?ev.seq:0;
+      part.textContent=dotsFor?'\u2026':'';        // Spanish: the dots stay until its words are here
       var pv2=null;
       if(ev.id!=null){
         lastFinalId=Math.max(lastFinalId,ev.id);
@@ -1728,9 +1746,12 @@ html.embed #idle{font-size:13px;margin-top:20vh}
         carry=over.length?{id:ev.id+1,words:over}:null;
         if(pv2)delete provs[ev.id];
         paint(r);
-        if(r.cont&&!r.done)setTimeout(function(){   // Spanish never came: show the English
-          if(!r.done){r.late=true;paint(r);markFocus()}
-        },3500);
+        if(canTr&&!r.done)setTimeout(function(){    // Spanish never came: show the English
+          if(r.done)return;
+          r.late=true;r.animFrom=0;paint(r);
+          if(dotsFor===ev.seq){dotsFor=0;part.textContent=''}
+          markFocus();if(stick)toSlot(true);
+        },SPANISH_WAIT);
         while(log.children.length>400){delete rows[log.firstChild.dataset.seq];log.removeChild(log.firstChild)}
         refreshIdle();
       }else if(pv2)dropProv(ev.id);                            // nothing left to say: the preview goes
