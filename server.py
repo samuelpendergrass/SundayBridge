@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.38.1 In the Mac app, files are chosen in a window run by a separate program: canceling the old
+         one crashed the app.
   1.38.0 A "Live lyrics" switch on the dashboard turns song lyrics off. Add on Schedule opens a chooser that adds
          straight away. SSH key setup in the app. A problem in the file chooser or a confirm box can
          no longer close the app.
@@ -121,7 +123,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.38.0"
+__version__ = "1.38.1"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -980,16 +982,32 @@ def campus_action(app, body):
         found = app.campus.check(body)
         app.s.set_internal(droplet=found["host"])
         return found
-    if act not in ("deploy", "use"):
+    if act not in ("deploy", "use", "pick"):
         raise ValueError("unknown action")
     # both interrupt captions on phones
     if app.engine.state == "running":
         raise ValueError("Captions are live on this Mac. Do this outside a service.")
+    if act == "pick":  # choose the campus file in a Mac window, then use it
+        path = relay_setup.choose_file("Choose the campus file (relay-CAMPUS.json)")
+        if path is None:
+            return {}
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return {"link": app.campus.use(f.read(2000), connect)}
     if act == "use":
         return {"link": app.campus.use(str(body.get("text") or ""), connect)}
     found = app.campus.deploy(body, connect)
     app.s.set_internal(droplet=found["host"])
     return found
+
+
+def pick_logo(app):
+    """The Mac app's logo chooser (see relay_setup.choose_file)."""
+    if not app.local_key:
+        raise ValueError("Choose the logo in the SundayBridge app.")
+    path = relay_setup.choose_file("Choose a logo image")
+    if path is not None:
+        with open(path, "rb") as f:
+            app.set_logo(f.read(MAX_LOGO + 1))
 
 
 def sse_loop(h, hub):
@@ -1221,6 +1239,8 @@ def make_operator_handler(app):
                     return send_json(self, 200, updates.check())
                 elif path == "/api/clear":
                     app.pub_hub.publish({"type": "clear"})
+                elif path == "/api/logo/pick":
+                    pick_logo(app)
                 elif path == "/api/logo/delete":
                     app.clear_logo()
                 else:

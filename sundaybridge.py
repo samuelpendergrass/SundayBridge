@@ -189,16 +189,6 @@ def run():
                 self, web, message, frame, done):
             answer_once(done, lambda: bool(ask(message, "OK")), False)
 
-        def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(
-                self, web, params, frame, done):
-            def choose():
-                panel = AppKit.NSOpenPanel.openPanel()
-                panel.setCanChooseFiles_(True)
-                panel.setCanChooseDirectories_(False)
-                nsapp.activateIgnoringOtherApps_(True)
-                return panel.URLs() if panel.runModal() == AppKit.NSModalResponseOK else None
-            answer_once(done, choose, None)
-
         def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(
                 self, web, config, action, features):
             AppKit.NSWorkspace.sharedWorkspace().openURL_(action.request().URL())  # the real browser

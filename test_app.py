@@ -14,6 +14,7 @@ import app_settings
 import deploy_relay
 import pco
 import planning
+import relay_setup
 import server
 import ssh_key
 import sundaybridge as sb
@@ -176,6 +177,19 @@ for bad in ("root@203.0.113.5", "-oX", "a b"):  # known already, or not an addre
         raise AssertionError(bad)
     except ValueError:
         pass
+
+# the Mac's file window runs apart from the app: Cancel is just "nothing chosen"
+def window(code, out="", err=""):
+    return lambda cmd, **kw: subprocess.CompletedProcess(cmd, code, out, err)
+
+
+assert relay_setup.choose_file("x", window(0, "/Users/a/relay-north.json\n")) == "/Users/a/relay-north.json"
+assert relay_setup.choose_file("x", window(1, err="execution error: User canceled. (-128)")) is None
+try:
+    relay_setup.choose_file("x", window(1, err="no display"))
+    raise AssertionError("a failure looked like Cancel")
+except ValueError:
+    pass
 
 # checking for updates only reads
 def git(behind, fail=""):

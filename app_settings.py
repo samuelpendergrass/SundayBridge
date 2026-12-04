@@ -124,6 +124,7 @@ APPEARANCE = _area(
          '<div class="field"><b>Logo</b><small>Shown at the top of the phone page. PNG, JPEG, WebP, GIF or SVG, under 2 MB.</small>'
          '<div class="row"><div class="logobox"><img id="logoPrev" alt="Logo"><span id="noLogo" class="hint">No logo</span></div>'
          '<input type="file" id="logoFile" aria-label="Choose a logo" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">'
+         '<button type="button" class="btn" id="bLogoPick" style="display:none">Choose logo</button>'
          '<button type="button" class="btn" id="bLogoDel">Remove logo</button></div></div>',
          _field('Logo height <output data-out="logo_size"></output> px', "How tall the logo is on phones.", _range("logo_size", 20, 80, 2)),
          _check("logo_plate", "White background behind the logo", "Helps a dark logo show up on the dark page."),
@@ -137,8 +138,7 @@ CAMPUS = _box(
     '<div class="hint">Adds a campus to your relay server, or updates one, using this Mac\'s SSH key for the server. '
     'It also updates and restarts every campus, so do it outside service times.</div>'
     '<div class="row"><button class="btn" id="bCampus">Add campus</button><button class="btn" id="bKey">SSH key</button>'
-    '<label class="btn" for="campusFile">Use a campus file on this Mac</label>'
-    '<input type="file" id="campusFile" accept=".json,application/json" style="position:absolute;width:1px;height:1px;opacity:0"></div>'
+    '<button class="btn" id="bCampusFile">Use a campus file on this Mac</button></div>'
     '<div id="campusState" role="status"></div>', ident="campusBox")
 
 LINK = _area(
@@ -493,7 +493,9 @@ JS = r"""
   function renderLogo(){
     var has=!!S.settings.logo_type,img=$('logoPrev'),u='logo?v='+S.settings.logo_ver;
     if(has){if(img.getAttribute('src')!==u)img.src=u}else img.removeAttribute('src');
-    img.style.display=has?'block':'none';$('noLogo').style.display=has?'none':'';$('bLogoDel').disabled=!has;
+    img.style.display=has?'block':'none';
+    // in the Mac app the logo is chosen the same way; a browser keeps its own file box
+    $('logoFile').style.display=S.can_quit?'none':'';$('bLogoPick').style.display=S.can_quit?'':'none';$('noLogo').style.display=has?'none':'';$('bLogoDel').disabled=!has;
   }
   $('logoFile').onchange=function(){
     var f=this.files[0];this.value='';
@@ -502,6 +504,10 @@ JS = r"""
     fetch('/api/logo',{method:'POST',headers:{'X-Requested-With':'operator','Content-Type':'application/octet-stream'},body:f})
       .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})
       .then(function(s){S=s;render()}).catch(fail);
+  };
+  $('bLogoPick').onclick=function(){
+    var b=this;b.disabled=true;
+    api('/api/logo/pick',{}).then(function(s){b.disabled=false;S=s;render()}).catch(function(e){b.disabled=false;fail(e)});
   };
   $('bLogoDel').onclick=function(){act('/api/logo/delete')};
 
@@ -638,17 +644,14 @@ JS = r"""
       box.appendChild(h('button',{class:'btn',text:'Show the file in Finder',on:function(){api('/api/campus',{action:'reveal',name:r.name}).catch(fail)}}));
     }
   }
-  $('campusFile').onchange=function(){
-    var f=this.files[0];this.value='';
-    if(!f)return;
-    if(S.public_url&&!confirm('This Mac publishes to '+S.public_url+' now. Replace it with the link in '+f.name+'?'))return;
-    var reader=new FileReader();
-    reader.onload=function(){
-      api('/api/campus',{action:'use',text:String(reader.result).slice(0,2000)}).then(function(r){
-        $('campusState').textContent='This Mac now sends its captions to '+r.link;load();
-      }).catch(fail);
-    };
-    reader.readAsText(f);
+  // the Mac opens the file window itself; one inside the app crashed on Cancel
+  $('bCampusFile').onclick=function(){
+    var b=this;
+    if(S.public_url&&!confirm('This Mac publishes to '+S.public_url+' now. Replace it with the link in a campus file?'))return;
+    b.disabled=true;
+    api('/api/campus',{action:'pick'}).then(function(r){
+      b.disabled=false;if(r.link){$('campusState').textContent='This Mac now sends its captions to '+r.link;load()}
+    }).catch(function(e){b.disabled=false;fail(e)});
   };
   watchCampus();
 
