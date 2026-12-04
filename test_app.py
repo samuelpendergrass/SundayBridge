@@ -88,6 +88,11 @@ def post(path, body="{}", cookie="captions_app=secret-key"):
 
 
 app.local_key = "secret-key"
+# the captions card shows the phone page itself; only for the signed-in operator
+assert get("/phone")[0] == 401 and get("/phone-events")[0] == 401
+code, _, body = get("/phone?embed=es", "captions_app=secret-key")
+assert code == 200 and "<title>Live Captions</title>" in body and "phone-events" in body
+assert "phone?embed=en" in app_page.APP_HTML and "phone?embed=es" in app_page.APP_HTML
 code, got = post("/api/login", '{"on": true}')
 assert code == 400 and post("/api/quit")[0] == 400
 state_now = app.state()

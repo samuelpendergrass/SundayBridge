@@ -64,8 +64,15 @@ button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
 .switch input[type=checkbox]:checked::after{left:18px}
 .switches{display:flex;flex-direction:column;align-items:flex-end;gap:10px;margin-left:auto}
 .pill.plain{background:#ffffff17;border-color:#ffffff38}
-.watch{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--dim)}
-.watch b{min-width:36px;text-align:center;font-size:15px;color:var(--ink);font-variant-numeric:tabular-nums}
+#onPhones .head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:8px;border-bottom:1px solid #ffffff24}
+#watchCount b{color:var(--ink);font-variant-numeric:tabular-nums}
+/* each language runs on its own, as it does on a phone */
+#feeds{flex:1 1 140px;min-height:120px;display:flex}
+.feed{flex:6 1 0;min-width:0;display:flex;flex-direction:column}
+.feed+.feed{flex-grow:4;border-left:1px solid #ffffff1f;margin-left:8px;padding-left:8px}
+.feed h3{margin:0;padding:2px 0 0 16px;font-size:11px;font-weight:600;color:var(--dim)}
+.feed iframe{flex:1;width:100%;border:0;-webkit-mask-image:linear-gradient(transparent,#000 40px);mask-image:linear-gradient(transparent,#000 40px)}
+#heard{flex:1 1 120px;min-height:0;display:flex;flex-direction:column;gap:6px}
 .slim{background:var(--panel);border-radius:14px;overflow:hidden;border-top:3px solid transparent;border-image:var(--grad) 1}
 .slim>div{display:flex;flex-wrap:wrap;gap:18px;align-items:center;padding:14px 18px}
 .ring,.dot{transition:box-shadow .12s linear}
@@ -150,9 +157,15 @@ __SETTINGS_CSS__</style>
     <div id="nextCard"></div>
     <div id="warnings" role="status"></div>
     <div class="box" id="onPhones" style="flex:1 1 160px">
-      <div class="row between" style="flex-wrap:nowrap"><h2 id="onPhonesTitle">On phones now</h2><button class="btn" id="bClear">Clear screen</button></div>
-      <div class="line" id="langs" aria-hidden="true"><time></time><span class="en">English</span><span class="es">Spanish</span></div>
-      <div id="captions"></div>
+      <div class="head"><h2><span id="onPhonesTitle">On phones now</span><span id="watchCount"> · <b id="phones">0</b> watching</span></h2><button class="btn" id="bClear">Clear screen</button></div>
+      <div id="feeds">
+        <div class="feed"><h3>English</h3><iframe id="feedEn" title="English, as phones show it"></iframe></div>
+        <div class="feed" id="feedEsBox"><h3>Spanish</h3><iframe id="feedEs" title="Spanish, as phones show it"></iframe></div>
+      </div>
+      <div id="heard">
+        <div class="line" id="langs" aria-hidden="true"><time></time><span class="en">English</span><span class="es">Spanish</span></div>
+        <div id="captions"></div>
+      </div>
     </div>
   </section>
 
@@ -217,14 +230,13 @@ __SETTINGS__
     var s=[[123,47,240],[192,72,154],[242,160,67]],k=Math.min(Math.floor(t*2),1),f=t*2-k;
     return 'rgb('+s[k].map(function(a,i){return Math.round(a+(s[k+1][i]-a)*f)}).join(',')+')';
   }
-  function watching(){return h('div',{class:'watch'},h('span',{id:'phonesWord'}),h('b',{id:'phones'}))}
   // off: nothing is captioned until it is turned on again
   function liveSwitch(){
     var c=h('input',{type:'checkbox',role:'switch',id:'liveOn'});c.checked=!S.settings.paused;
     c.onchange=function(){setting('paused',!c.checked)};
     return h('label',{class:'switch',title:'Keyboard shortcut: M'},h('span',{text:'Live captions'}),c);
   }
-  function switches(k){return h('div',{class:'switches'},watching(),k==='live'?liveSwitch():null,lyricsSwitch())}
+  function switches(k){return h('div',{class:'switches'},k==='live'?liveSwitch():null,lyricsSwitch())}
   // only where AbleSet is set up
   function lyricsSwitch(){
     if(!S.lyrics.on)return null;
@@ -234,7 +246,7 @@ __SETTINGS__
   }
   function paintWatching(){
     var n=S.engine.viewers||0;
-    if($('phones')){$('phones').textContent=n;$('phonesWord').textContent=(n===1?'Phone':'Phones')+' watching'}
+    $('phones').textContent=n;
   }
   // the ring (the dot in the slim view) glows with the sound coming in
   function paintLevel(){
@@ -474,6 +486,8 @@ __SETTINGS__
     var shown=!!S.settings.publish;
     renderLines();
     $('onPhonesTitle').textContent=shown?'On phones now':'Not sent to phones · captions heard';
+    $('watchCount').style.display=shown?'':'none';
+    renderFeeds(shown);
     $('onPhones').style.display=(kind()==='ready')?'none':'flex';
     $('vFull').setAttribute('aria-pressed',view==='full');$('vSlim').setAttribute('aria-pressed',view==='slim');
   }
@@ -513,6 +527,15 @@ __SETTINGS__
     $('lyricsEsNote').style.color=found&&missing(es)?'var(--red)':'';
   }
   function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule()}
+  // what phones show comes from the phone page itself; what is only heard is listed here instead
+  function renderFeeds(shown){
+    var two=S.settings.translate!=='off';
+    $('feeds').style.display=shown?'':'none';$('heard').style.display=shown?'none':'';
+    $('feedEsBox').style.display=two?'':'none';
+    if(!shown||kind()==='ready')return;
+    if(!$('feedEn').getAttribute('src'))$('feedEn').src='phone?embed=en';
+    if(two&&!$('feedEs').getAttribute('src'))$('feedEs').src='phone?embed=es';
+  }
   function renderLines(){
     var box=$('captions'),two=!!(S&&S.settings.translate!=='off');
     var key=JSON.stringify([two,lines]);

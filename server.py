@@ -20,8 +20,9 @@ saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
   1.45.0 Captions started by hand are titled Live Captions, not the next plan. A Live captions switch
-         replaces Mute captions, the ring turns into Stop on hover, Clear screen is in the captions
-         card, and the phones-watching count is a single line.
+         replaces Mute captions, the ring turns into Stop on hover, and the captions card is headed with
+         the watching count and Clear screen. English and Spanish each run in their own column, drawn by
+         the phone page itself, so they break and move as they do on phones.
   1.44.0 Quitting while captions are live asks with the app's own dialog, from the gear and from the
          Mac's menus.
   1.43.0 The app's background is the phone page's soft purple glow, in place of the ribbons.
@@ -1027,14 +1028,14 @@ def pick_logo(app):
             app.set_logo(f.read(MAX_LOGO + 1))
 
 
-def sse_loop(h, hub):
+def sse_loop(h, hub, internal=False):
     h.send_response(200)
     h.send_header("Content-Type", "text/event-stream; charset=utf-8")
     h.send_header("Cache-Control", "no-cache")
     h.send_header("X-Accel-Buffering", "no")
     h.send_header("Connection", "keep-alive")
     h.end_headers()
-    q = hub.subscribe()
+    q = hub.subscribe(internal)
     try:
         h.wfile.write(b"retry: 2000\n\n")
         h.wfile.flush()
@@ -1171,6 +1172,10 @@ def make_operator_handler(app):
                     send(self, 200, OPERATOR_HTML)
                 elif path == "/app":
                     send(self, 200, app_page.APP_HTML)
+                elif path == "/phone":  # the phone page, for the app to show what phones see
+                    send(self, 200, VIEWER_HTML)
+                elif path == "/phone-events":  # the same feed; not counted as a phone watching
+                    sse_loop(self, app.pub_hub, internal=True)
                 elif path == "/events":
                     sse_loop(self, app.op_hub)
                 elif path == "/api/state":
@@ -1324,6 +1329,13 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   transition:top .35s cubic-bezier(.2,.8,.2,1),height .35s cubic-bezier(.2,.8,.2,1),opacity .3s}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @media (prefers-reduced-motion:reduce){.ln.e{animation:none}}
+/* shown inside the operator's window, beside the other language (?embed=en or es) */
+html.embed{--slot:88vh;scrollbar-width:none}
+html.embed::-webkit-scrollbar{display:none}
+html.embed body{background:transparent;min-height:0}
+html.embed header,html.embed #banner{display:none}
+html.embed main{max-width:none;padding:4px 6px calc(100vh - var(--slot)) 16px}
+html.embed #idle{font-size:13px;margin-top:20vh}
 #jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(255,154,31,.35),0 2px 12px rgba(0,0,0,.5)}
 </style>
 </head>
@@ -1356,14 +1368,17 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,cw}
   var showGuess=true,carry=null;          // carry: words already white that belong to the next line
   var lang='en',canTr=false,rows={};
-  try{lang=localStorage.getItem('lang')==='es'?'es':'en'}catch(e){}
+  // inside the operator's window: one language, small text, and nothing is remembered
+  var embed=((window.location&&location.search||'').match(/[?&]embed=(en|es)\b/)||[])[1]||'';
+  if(embed)root.classList.add('embed');
+  try{lang=embed||(localStorage.getItem('lang')==='es'?'es':'en')}catch(e){}
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
-  try{size=parseInt(localStorage.getItem('fs'),10)||24}catch(e){}
+  try{size=embed?15:(parseInt(localStorage.getItem('fs'),10)||24)}catch(e){}
 
   // ---- scrolling: place the page once, then slide the text into place -----------
   // Scrolling a little on every frame stuttered on phones: some lines jumped or overshot.
   var lastSetY=-1,slides=[],SLIDE_MS=550,mainEl=document.querySelector('main');
-  var SLOT=0.75;                       // the newest row sits this far down the screen, always
+  var SLOT=embed?0.88:0.75;            // the newest row sits this far down the screen, always
   function slotPx(){return window.innerHeight*SLOT}
   // Layout position in the page, ignoring the rise animation, so scrolling and the bar never chase a moving row.
   function docTop(el){var y=0;for(;el;el=el.offsetParent)y+=el.offsetTop;return y}
@@ -1411,15 +1426,23 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     bar.style.opacity=curRow()?1:0;
   }
   window.addEventListener('resize',function(){layoutSlot();markFocus();if(stick)toSlot(false)});
+  // inside the operator's window the column is hidden while another tab shows, and loses its place
+  if(embed)setInterval(function(){
+    if(!stick||touching||!window.innerHeight||Math.abs(targetY()-window.scrollY)<=2)return;
+    layoutSlot();markFocus();toSlot(false);
+  },500);
 
   function setSize(n){
     size=Math.max(14,Math.min(64,n));
     root.style.setProperty('--fs',size+'px');
-    try{localStorage.setItem('fs',size)}catch(e){}
+    if(!embed)try{localStorage.setItem('fs',size)}catch(e){}
     markFocus();
     if(stick)toSlot(true);
   }
   setSize(size);
+  if(embed)window.addEventListener('keydown',function(e){   // M still works after a click in here
+    if((e.key==='m'||e.key==='M')&&!e.metaKey&&!e.ctrlKey)try{parent.document.getElementById('liveOn').click()}catch(x){}
+  });
   $('smaller').onclick=function(){setSize(size-2)};
   $('bigger').onclick=function(){setSize(size+2)};
 
@@ -1686,7 +1709,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     if(stick)toSlot(true);
   }
   function connect(){
-    var es=new EventSource('events');
+    var es=new EventSource(embed?'phone-events':'events');
     es.onopen=function(){$('dot').className='dot on'};
     es.onerror=function(){$('dot').className='dot'};
     es.onmessage=function(m){try{handle(JSON.parse(m.data))}catch(e){}};
