@@ -27,9 +27,11 @@ def explain(text):
     text = (text or "").strip()
     if "Permission denied" in text:
         return "The server didn't accept this Mac's SSH key. Add the key to the droplet, or run this from a Mac that has it."
-    if "Host key verification failed" in text or "IDENTIFICATION HAS CHANGED" in text:
-        return ("This Mac doesn't recognise the server. Connect once in Terminal (ssh and the server address), "
-                "check it is your droplet, then try again.")
+    if "IDENTIFICATION HAS CHANGED" in text:
+        return ("The server is not showing the key this Mac remembers. If the droplet was not rebuilt, "
+                "don't go on; ask for help first.")
+    if "Host key verification failed" in text:
+        return "This Mac doesn't recognise the server yet. Use SSH key, then Test the connection."
     if "Could not resolve" in text or "timed out" in text or "Connection refused" in text or "No route" in text:
         return "Couldn't reach the server. Check the address and that this Mac is online."
     return text.splitlines()[-1][:200] if text else "The server setup failed."
@@ -72,6 +74,20 @@ class Setup:
         except SystemExit as e:
             text = str(e).replace("The first value", "The server address").replace("The second value", "The link's domain")
             raise ValueError(text) from None
+
+    def test(self, body):
+        """Can this Mac sign in to the server? Nothing is changed. Returns the address used."""
+        host = str(body.get("host") or "").strip()
+        if "@" not in host:
+            host = "root@" + host
+        host = self.values({"host": host, "domain": "example.org", "name": "test"})[0]
+        try:
+            self.run(["ssh", host, "true"])
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ValueError(f"Couldn't reach the server: {e}") from None
+        except RuntimeError as e:
+            raise ValueError(str(e)) from None
+        return host
 
     def check(self, body):
         host, domain, name, flags = self.values(body)

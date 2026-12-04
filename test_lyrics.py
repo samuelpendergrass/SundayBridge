@@ -204,3 +204,22 @@ assert _ly.pick_spanish(have, "letras  es") == "Letras ES"
 assert _ly.pick_track(have, "1 Line") == "1 line +LYRICS"
 assert _ly.pick_track(have, "Choir") == "Choir"  # not sent yet: wait for exactly that one
 print("saved track names ok")
+
+# switched off from the dashboard: still listening, captions carry on
+class _Engine:
+    lyric_line, said = False, []
+
+    def set_lyrics(self, on):
+        self.said.append(on)
+
+
+class _Settings:
+    d = {"lyrics_host": "x", "lyrics_track": "", "lyrics_track_es": "", "lyrics_on": False}
+
+
+quiet = _ly.Lyrics(_Settings(), _Engine(), clock=lambda: 100.0)
+quiet.message("/lyrics/1 line/current", ["words"])
+quiet.message("/global/isPlaying", [1])
+quiet.tick()
+assert not quiet.live and not quiet.engine.said and not quiet.engine.lyric_line and quiet.connected()
+print("lyrics switch ok")

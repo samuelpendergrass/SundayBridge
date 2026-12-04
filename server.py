@@ -19,6 +19,9 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.38.0 Song lyrics can be switched off from the dashboard. Add on Schedule opens a chooser that adds
+         straight away. SSH key setup in the app. A problem in the file chooser or a confirm box can
+         no longer close the app.
   1.37.0 Add campus under Public link and relay sets up a campus on the droplet without Terminal, and
          another Mac can load its campus file there. Lyrics tracks are picked from the list AbleSet
          sends; a saved one still matches when its capitals or "+LYRICS" change.
@@ -118,7 +121,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.37.0"
+__version__ = "1.38.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -142,6 +145,7 @@ import numpy as np
 import live
 import app_page
 import relay_setup
+import ssh_key
 import updates
 import lyrics
 import planning
@@ -210,6 +214,7 @@ DEFAULTS = {
     "prompt_names": "",  # worked out by planning.py; never saved
     # viewers
     "show_guess": False,
+    "lyrics_on": True,  # the dashboard switch
     "lyrics_host": "", "lyrics_track": "", "lyrics_track_es": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
     "droplet": "",  # the relay server last used by Add campus (root@address)
     "church_name": "", "campus_name": "",  # shown at the top of the app's window
@@ -248,7 +253,7 @@ SPEC = {
     "show_guess": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
-    "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
+    "lyrics_on": ("bool",), "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
     "accent": ("color",), "show_title": ("bool",),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }
@@ -958,6 +963,19 @@ def campus_action(app, body):
     if act == "reveal":
         app.campus.reveal(body.get("name"))
         return {}
+    if act == "key":
+        return ssh_key.status()
+    if act == "make_key":
+        return ssh_key.create()
+    if act == "fingerprint":
+        return {"fingerprint": ssh_key.fingerprint(body.get("host"))}
+    if act == "trust":
+        ssh_key.trust(body.get("host"), str(body.get("fingerprint") or ""))
+        return {}
+    if act == "test":
+        host = app.campus.test(body)
+        app.s.set_internal(droplet=host)
+        return {"host": host}
     if act == "check":
         found = app.campus.check(body)
         app.s.set_internal(droplet=found["host"])
