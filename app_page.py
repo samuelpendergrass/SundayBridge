@@ -47,8 +47,14 @@ a.pill{display:inline-flex;align-items:center;text-decoration:none}
 #note{display:none;padding:8px 12px;border-radius:8px;border:1px solid var(--red);background:rgba(90,14,32,.55)}
 .hero{display:flex;flex-wrap:wrap;gap:28px;align-items:center;padding:8px 6px}
 .ring{flex:none;width:150px;height:150px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#ffffff1f}
-.ring>div{width:132px;height:132px;border-radius:50%;background:#0b0715;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px}
+.ring>div,.ring>.face-in{width:132px;height:132px;border-radius:50%;background:#0b0715;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px}
 .ring b{font-size:27px;line-height:1.1}
+button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
+.ring .now,.ring .then{display:flex;flex-direction:column;align-items:center;gap:2px}
+.ring .then,.ring.stop:hover .now,.ring.stop:focus-visible .now{display:none}
+.ring.stop:hover .then,.ring.stop:focus-visible .then{display:flex;gap:8px}
+.ring.stop:hover>.face-in,.ring.stop:focus-visible>.face-in{background:#1d1130}
+.ring .then i{width:22px;height:22px;border-radius:5px;background:#fff}
 .heroText{flex:1 1 260px;display:flex;flex-direction:column;gap:12px}
 .aside{flex:none;margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:14px}
 .switch{display:flex;align-items:center;gap:9px;cursor:pointer;font-size:13px;color:var(--dim)}
@@ -56,13 +62,12 @@ a.pill{display:inline-flex;align-items:center;text-decoration:none}
 .switch input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
 .switch input[type=checkbox]:checked{background:var(--btn)}
 .switch input[type=checkbox]:checked::after{left:18px}
-.switches{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+.switches{display:flex;flex-direction:column;align-items:flex-end;gap:10px;margin-left:auto}
 .pill.plain{background:#ffffff17;border-color:#ffffff38}
-.watch{flex:none;margin-left:auto;text-align:right;font-size:13px;color:var(--dim)}
-.watch b{display:block;font-size:44px;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
+.watch{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--dim)}
+.watch b{min-width:36px;text-align:center;font-size:15px;color:var(--ink);font-variant-numeric:tabular-nums}
 .slim{background:var(--panel);border-radius:14px;overflow:hidden;border-top:3px solid transparent;border-image:var(--grad) 1}
 .slim>div{display:flex;flex-wrap:wrap;gap:18px;align-items:center;padding:14px 18px}
-.slim .watch b{display:inline;font-size:22px;margin-right:6px}
 .ring,.dot{transition:box-shadow .12s linear}
 .dot{width:10px;height:10px;border-radius:50%;background:#c0489a;display:inline-block}
 #soundText{flex:1 1 auto;font-size:15px}
@@ -212,14 +217,14 @@ __SETTINGS__
     var s=[[123,47,240],[192,72,154],[242,160,67]],k=Math.min(Math.floor(t*2),1),f=t*2-k;
     return 'rgb('+s[k].map(function(a,i){return Math.round(a+(s[k+1][i]-a)*f)}).join(',')+')';
   }
-  function watching(){return h('div',{class:'watch'},h('b',{id:'phones'}),h('span',{id:'phonesWord'}))}
+  function watching(){return h('div',{class:'watch'},h('span',{id:'phonesWord'}),h('b',{id:'phones'}))}
   // off: nothing is captioned until it is turned on again
   function liveSwitch(){
     var c=h('input',{type:'checkbox',role:'switch',id:'liveOn'});c.checked=!S.settings.paused;
     c.onchange=function(){setting('paused',!c.checked)};
     return h('label',{class:'switch',title:'Keyboard shortcut: M'},h('span',{text:'Live captions'}),c);
   }
-  function switches(k){return h('div',{class:'switches'},k==='live'?liveSwitch():null,lyricsSwitch())}
+  function switches(k){return h('div',{class:'switches'},watching(),k==='live'?liveSwitch():null,lyricsSwitch())}
   // only where AbleSet is set up
   function lyricsSwitch(){
     if(!S.lyrics.on)return null;
@@ -229,7 +234,7 @@ __SETTINGS__
   }
   function paintWatching(){
     var n=S.engine.viewers||0;
-    if($('phones')){$('phones').textContent=n;$('phonesWord').textContent=(n===1?'phone':'phones')+' watching'}
+    if($('phones')){$('phones').textContent=n;$('phonesWord').textContent=(n===1?'Phone':'Phones')+' watching'}
   }
   // the ring (the dot in the slim view) glows with the sound coming in
   function paintLevel(){
@@ -238,7 +243,7 @@ __SETTINGS__
     glow=v>glow?v:glow*0.75+v*0.25;  // quick to rise, slower to fall
     var e=document.querySelector('.ring')||document.querySelector('.slim .dot');
     if(e&&kind()!=='problem'){
-      var size=e.className==='ring'?1:0.4;
+      var size=e.classList.contains('ring')?1:0.4;
       e.style.boxShadow=glow<0.03?'none':'0 0 '+Math.round((8+36*glow)*size)+'px '+Math.round((1+11*glow)*size)+'px rgba(160,72,216,'+(0.2+0.5*glow).toFixed(2)+')';
     }
     var s=$('soundText');
@@ -256,10 +261,12 @@ __SETTINGS__
     return what+(what==='Hearing speech'?'':' · captions still on');
   }
 
+  // only captions started by hand can be stopped
+  function canStop(k){return (k==='live'||k==='loading')&&!!S.schedule.by_hand}
+  function askStop(){sure('Stop captions?','Phones will stop receiving them.','Stop captions',function(){act('/api/stop')})}
   function mainButton(k){
-    // Stop is only for captions started by hand, and sits where Start now was
-    if((k==='live'||k==='loading')&&S.schedule.by_hand)return h('button',{class:'pill plain',id:'bStop',text:'Stop captions',
-      on:function(){sure('Stop captions?','Phones will stop receiving them.','Stop captions',function(){act('/api/stop')})}});
+    // the slim view has no ring, so it keeps a button
+    if(canStop(k)&&view==='slim')return h('button',{class:'pill plain',id:'bStop',text:'Stop captions',on:askStop});
     if(k==='ready')return h('button',{class:'pill',id:'bStart',text:'Start now',on:function(){act('/api/start')}});
     if(k==='monitoring')return h('button',{class:'pill',text:'Start captions',on:function(){act('/api/stop').then(function(){act('/api/start')})}});
     if(k==='problem')return h('button',{class:'pill',id:'bRetry',text:'Retry now',on:function(){act('/api/start')}});
@@ -284,9 +291,13 @@ __SETTINGS__
     if(view==='slim'){
       var d=h('span',{class:'dot'});if(k==='problem'){d.style.cssText='background:var(--red);width:16px;height:16px';d.setAttribute('role','img');d.setAttribute('aria-label','Problem')}
       hero=h('section',{class:'slim'},h('div',{},h('span',{class:'row',style:'gap:10px'},d,h('h1',{style:'font-size:22px',text:word,id:'word'})),
-        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),h('span',{class:'dim',id:'soundText'}),mainButton(k),switches(k),watching()));
+        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),h('span',{class:'dim',id:'soundText'}),mainButton(k),switches(k)));
     }else{
-      var ring=h('div',{class:'ring'},h('div',{},h('b',{text:word,id:'word'}),h('span',{class:'dim',text:small})));
+      var ring;
+      if(canStop(k))ring=h('button',{type:'button',class:'ring stop',id:'bStop','aria-label':'Stop captions',on:askStop},h('span',{class:'face-in'},
+        h('span',{class:'now'},h('b',{text:word,id:'word'}),h('span',{class:'dim',text:'Hover to stop'})),
+        h('span',{class:'then'},h('i',{'aria-hidden':'true'}),h('b',{text:'Stop'}))));
+      else ring=h('div',{class:'ring'},h('div',{},h('b',{text:word,id:'word'}),h('span',{class:'dim',text:small})));
       var pct=Math.round(frac*100);
       if(k==='live')ring.style.background=pct?'conic-gradient(#7b2ff0,#c0489a '+(pct/2)+'%,#f2a043 '+pct+'%,#ffffff1f '+pct+'%)':'conic-gradient(#7b2ff0,#c0489a,#f2a043,#7b2ff0)';
       if(k==='ready'||k==='loading'||k==='monitoring')ring.style.background='conic-gradient(#7b2ff0,#4a1a99,#7b2ff0)';
@@ -295,7 +306,7 @@ __SETTINGS__
         sub?h('div',{style:'font-size:14px',text:sub}):null,
         h('div',{id:'soundText'}),
         mainButton(k));
-      hero=h('section',{class:'hero'},ring,text,h('div',{class:'aside'},watching(),switches(k)));
+      hero=h('section',{class:'hero'},ring,text,h('div',{class:'aside'},switches(k)));
     }
     box.appendChild(k==='problem'?h('div',{role:'alert'},hero):hero);
     paintWatching();paintLevel();

@@ -20,7 +20,8 @@ saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
   1.45.0 Captions started by hand are titled Live Captions, not the next plan. A Live captions switch
-         replaces Mute captions, Stop sits where Start now was, and Clear screen is in the captions card.
+         replaces Mute captions, the ring turns into Stop on hover, Clear screen is in the captions
+         card, and the phones-watching count is a single line.
   1.44.0 Quitting while captions are live asks with the app's own dialog, from the gear and from the
          Mac's menus.
   1.43.0 The app's background is the phone page's soft purple glow, in place of the ribbons.
