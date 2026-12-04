@@ -15,12 +15,12 @@ APP_HTML = r"""<!doctype html>
 <title>SundayBridge</title>
 <link rel="icon" href="data:,">
 <style>
-:root{color-scheme:dark;--bg:#050308;--panel:rgba(14,9,24,.86);--line:#3a2a5c;--soft:rgba(255,255,255,.08);--ink:#fff;--dim:#c3b8d9;--red:#f4676b;
+:root{color-scheme:dark;--bg:#08060d;--panel:rgba(14,9,24,.86);--line:#3a2a5c;--soft:rgba(255,255,255,.08);--ink:#fff;--dim:#c3b8d9;--red:#f4676b;
 --grad:linear-gradient(90deg,#7b2ff0,#c0489a,#f2a043);--btn:linear-gradient(90deg,#6c27d9,#a8438f,#b4562c)}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
-body{background:var(--bg);color:var(--ink);font:13px/1.35 -apple-system,BlinkMacSystemFont,Inter,sans-serif;display:flex;flex-direction:column;overflow:hidden}
-.ribbons{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;opacity:.32}
+/* the soft purple glow the phone page uses */
+body{background:radial-gradient(90% 55% at 100% 0%,rgba(109,40,217,.34),transparent 62%),radial-gradient(70% 50% at 0% 100%,rgba(124,58,237,.26),transparent 60%),var(--bg);color:var(--ink);font:13px/1.35 -apple-system,BlinkMacSystemFont,Inter,sans-serif;display:flex;flex-direction:column;overflow:hidden}
 header{display:flex;gap:10px;align-items:center;padding:10px 16px;background:rgba(30,22,46,.82);border-bottom:1px solid #0009}
 header>div{flex:1 1 90px;min-width:0}
 header strong{display:block;text-align:right;text-wrap:balance}
@@ -127,13 +127,6 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 __SETTINGS_CSS__</style>
 </head>
 <body>
-<svg class="ribbons" viewBox="0 0 1100 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none">
-<path d="M-40 -20C40 220 20 520 190 800" stroke="#4a10a8" stroke-width="90" style="filter:blur(18px)"/>
-<path d="M300 800C330 560 560 520 760 400S880 120 840 -40" stroke="#4a10a8" stroke-width="54" style="filter:blur(14px)"/>
-<path d="M360 800C420 520 700 560 880 400S920 140 1010 -40" stroke="#7a1fd0" stroke-width="6" style="filter:blur(3px)"/>
-<path d="M420 800C500 560 720 620 1180 600" stroke="#4a10a8" stroke-width="60" style="filter:blur(16px)"/>
-<path d="M884 396C960 290 930 120 1020 -40" stroke="#ff8a2a" stroke-width="2" style="filter:blur(1px)"/>
-</svg>
 <header>
   <div><strong style="text-align:left">SundayBridge</strong></div>
   <nav class="seg" aria-label="Main">
