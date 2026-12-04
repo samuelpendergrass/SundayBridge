@@ -188,10 +188,8 @@ LYRICS = _area(
          '<label class="field"><b>AbleSet computer\'s address</b><small id="lyricsNote"></small>'
          + _text("lyrics_host", 'id="lyricsHost" maxlength="80" placeholder="Blank = no lyrics"') + '</label>'),
     _box("Lyrics tracks",
-         '<label class="field"><b>English track</b><small id="lyricsEnNote"></small><select id="lyricsTrack"></select>'
-         '<input type="text" id="lyricsTrackName" maxlength="80" placeholder="Track name in Ableton" aria-label="English track name" hidden></label>',
-         '<label class="field"><b>Spanish track</b><small id="lyricsEsNote"></small><select id="lyricsEs"></select>'
-         '<input type="text" id="lyricsEsName" maxlength="80" placeholder="Track name in Ableton" aria-label="Spanish track name" hidden></label>'))
+         '<label class="field"><b>English track</b><small id="lyricsEnNote"></small><select id="lyricsTrack"></select></label>',
+         '<label class="field"><b>Spanish track</b><small id="lyricsEsNote"></small><select id="lyricsEs"></select></label>'))
 
 PLANNING = _area(
     "planning",

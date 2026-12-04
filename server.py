@@ -20,8 +20,8 @@ saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
   1.37.0 Add campus under Public link and relay sets up a campus on the droplet without Terminal, and
-         another Mac can load its campus file there. Lyrics track names can be typed, and match
-         without regard to capitals or "+LYRICS".
+         another Mac can load its campus file there. Lyrics tracks are picked from the list AbleSet
+         sends; a saved one still matches when its capitals or "+LYRICS" change.
   1.36.0 Lyrics has its own Settings page: AbleSet's address and the English and Spanish tracks being
          listened to. "Audio and lyrics" is now "Audio".
   1.35.0 The app has a gear menu: Settings with a side panel (Appearance, Public link and relay, Audio

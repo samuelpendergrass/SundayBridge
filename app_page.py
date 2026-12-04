@@ -415,42 +415,39 @@ __SETTINGS__
     $('vFull').setAttribute('aria-pressed',view==='full');$('vSlim').setAttribute('aria-pressed',view==='slim');
   }
   // the track names stay listed before AbleSet answers, so it is clear what will be listened to
-  var typing={};
-  function trackList(id,box,names,saved,using){
-    var sel=$(id),name=$(box),typed=typing[id]||(saved!==''&&names.indexOf(saved)<0);
-    name.hidden=!typed;
-    if(document.activeElement!==name)name.value=saved;
-    var key=JSON.stringify([names,saved,using,!!typed]);
+  // only tracks AbleSet has sent can be picked; the saved choice stays listed when it is not among them
+  function trackList(id,names,saved,using){
+    var sel=$(id),here=names.filter(function(t){return sameTrack(t,saved)})[0];
+    var value=saved&&here?(names.indexOf(saved)>=0?saved:here):saved;
+    var key=JSON.stringify([names,saved,using]);
     // a list in use is left alone, unless it has no tracks yet (tabbing on from the address lands here)
     if(sel.getAttribute('data-for')===key||(document.activeElement===sel&&sel.options.length>2))return;
     sel.setAttribute('data-for',key);sel.textContent='';
     sel.appendChild(h('option',{value:'',text:'Automatic'+(!saved&&using?' ('+using+')':'')}));
     names.forEach(function(t){sel.appendChild(h('option',{value:t,text:t}))});
-    sel.appendChild(h('option',{value:'\n',text:'Type a name…'}));
-    sel.value=typed?'\n':saved;
+    if(saved&&!here)sel.appendChild(h('option',{value:saved,text:saved+(names.length?' (not found)':'')}));
+    sel.value=value;
   }
-  [['lyricsTrack','lyricsTrackName','lyrics_track'],['lyricsEs','lyricsEsName','lyrics_track_es']].forEach(function(x){
-    $(x[0]).onchange=function(){
-      typing[x[0]]=this.value==='\n';
-      if(typing[x[0]]){$(x[1]).hidden=false;$(x[1]).focus()}else{$(x[1]).value=this.value;setting(x[2],this.value)}
-    };
-    $(x[1]).onchange=function(){typing[x[0]]=false;setting(x[2],this.value.trim())};
-  });
+  $('lyricsTrack').onchange=function(){setting('lyrics_track',this.value)};
+  $('lyricsEs').onchange=function(){setting('lyrics_track_es',this.value)};
   function sameTrack(a,b){
     function plain(t){return t.toLowerCase().replace(/\+lyrics/g,'').replace(/\s+/g,' ').trim()}
     return plain(a)===plain(b);
   }
   function renderLyrics(){
-    var ly=S.lyrics,found=ly.tracks.length;
-    $('lyricsNote').textContent=ly.note;
+    var ly=S.lyrics,tracks=ly.connected?ly.tracks:[],found=tracks.length;
     var en=S.settings.lyrics_track||'',es=S.settings.lyrics_track_es||'';
-    trackList('lyricsTrack','lyricsTrackName',ly.tracks,en,ly.track);
-    trackList('lyricsEs','lyricsEsName',ly.tracks,es,ly.track_es);
-    var wait=ly.on?'Track names appear once AbleSet sends them.':'Enter the AbleSet address to see its tracks.';
-    function missing(want){return want&&!ly.tracks.some(function(t){return sameTrack(want,t)})}
-    function waiting(want){return 'AbleSet has not sent a track called “'+want+'”.'}
-    $('lyricsEnNote').textContent=!found?(en?'Will listen for “'+en+'”. ':'')+wait:missing(en)?waiting(en):ly.track?'Listening to: '+ly.track:'No track picked.';
-    $('lyricsEsNote').textContent=!found?(es?'Will listen for “'+es+'”. ':'')+wait:missing(es)?waiting(es):(ly.track_es?'Listening to: '+ly.track_es+'. ':'')+ly.note_es;
+    $('lyricsNote').textContent=ly.note;
+    trackList('lyricsTrack',tracks,en,found?ly.track:'');
+    trackList('lyricsEs',tracks,es,found?ly.track_es:'');
+    $('lyricsTrack').disabled=$('lyricsEs').disabled=!found&&!en&&!es;
+    var wait=!ly.on?'Enter the AbleSet address to see its tracks.':ly.connected?'Waiting for AbleSet to send its tracks.':'Connect to AbleSet to see its tracks.';
+    function missing(want){return want&&!tracks.some(function(t){return sameTrack(want,t)})}
+    function warning(want){return 'Warning: AbleSet has no track called “'+want+'”. Pick another or choose Automatic.'}
+    $('lyricsEnNote').textContent=!found?wait:missing(en)?warning(en):ly.track?'Listening to: '+ly.track:'No track picked.';
+    $('lyricsEsNote').textContent=!found?wait:missing(es)?warning(es):(ly.track_es?'Listening to: '+ly.track_es+'. ':'')+ly.note_es;
+    $('lyricsEnNote').style.color=found&&missing(en)?'var(--red)':'';
+    $('lyricsEsNote').style.color=found&&missing(es)?'var(--red)':'';
   }
   function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule()}
   function renderLines(){

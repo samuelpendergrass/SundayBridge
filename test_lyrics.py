@@ -196,11 +196,11 @@ t.join(5)
 assert lyrics.decode(ableset.recvfrom(1024)[0])[0][0] == "/unsubscribe"
 print("lyrics ok")
 
-# a typed track name: capitals, spacing and "+LYRICS" don't matter
+# a saved track name: capitals, spacing and "+LYRICS" don't matter
 import lyrics as _ly
 have = ["1 line +LYRICS", "Spanish +LYRICS", "Letras ES"]
 assert _ly.pick_track(have, "spanish") == "Spanish +LYRICS"
 assert _ly.pick_spanish(have, "letras  es") == "Letras ES"
 assert _ly.pick_track(have, "1 Line") == "1 line +LYRICS"
 assert _ly.pick_track(have, "Choir") == "Choir"  # not sent yet: wait for exactly that one
-print("typed track names ok")
+print("saved track names ok")

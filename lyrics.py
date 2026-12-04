@@ -99,7 +99,7 @@ def is_spanish(track):
 
 
 def find_track(tracks, wanted):
-    """The track a typed name means: capitals, spacing and "+LYRICS" don't matter."""
+    """The track a saved name means: changed capitals, spacing or "+LYRICS" don't lose it."""
     def plain(name):
         return " ".join(name.lower().replace("+lyrics", "").split())
     if wanted in tracks:

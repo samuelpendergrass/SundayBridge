@@ -255,7 +255,7 @@ of the AbleSet computer (for example `playback.local` or its IP address).
   said just before a song, and from the moment its last line clears, is still captioned. The first
   lyric of a song waits for that last sentence to appear (at most 4 seconds).
   A gap of more than 2 seconds, a stopped song, or losing AbleSet brings captions back.
-- The "1 line" lyrics track is picked by itself; change it there if it picks another, or type its name.
+- The "1 line" lyrics track is picked by itself; change it there, from the tracks AbleSet sends, if it picks another.
 - Lyrics only appear while captions are running, and Mute captions silences them too.
 - Lyrics are plain text (no chords or styling), are never machine translated and are not logged.
 - Spanish: add a lyrics track in Ableton named for example `Spanish +LYRICS` (or `Español`, or `ES`),
