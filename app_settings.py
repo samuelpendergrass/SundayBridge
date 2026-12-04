@@ -381,7 +381,7 @@ JS = r"""
     // while captions are live the app itself asks before closing
     var quit=function(){api('/api/quit',{}).catch(fail)};
     if(S.engine.state==='running')quit();
-    else sure('Quit SundayBridge? Scheduled captions will not start while it is closed.','Quit',quit);
+    else sure('Quit SundayBridge?','Scheduled captions will not start while it is closed.','Quit',quit);
   }});
 
   // ---- every control with data-k is one setting ----------------------------
@@ -480,12 +480,12 @@ JS = r"""
     api('/api/profile',{action:action,name:name}).then(function(s){S=s;render()}).catch(fail);
   }
   $('bProfApply').onclick=function(){profile('apply',$('profSel').value)};
-  $('bProfDel').onclick=function(){var n=$('profSel').value;sure('Delete the profile "'+n+'"?','Delete',function(){profile('delete',n)})};
+  $('bProfDel').onclick=function(){var n=$('profSel').value;sure('Delete the profile "'+n+'"?','This cannot be undone.','Delete',function(){profile('delete',n)})};
   $('bProfSave').onclick=function(){
     var n=$('profName').value.trim();
     if(!n){fail(new Error('Type a name for the profile first.'));return}
     var save=function(){profile('save',n);$('profName').value=''};
-    if((S.profiles||[]).indexOf(n)>=0)sure('Replace the profile "'+n+'"?','Replace',save);else save();
+    if((S.profiles||[]).indexOf(n)>=0)sure('Replace the profile "'+n+'"?','The current settings are saved over it.','Replace',save);else save();
   };
   $('bMon').onclick=function(){act(S.engine.state==='monitoring'?'/api/stop':'/api/monitor')};
   $('bRestart').onclick=function(){act('/api/restart')};
@@ -654,7 +654,7 @@ JS = r"""
         b.disabled=false;if(r.link){$('campusState').textContent='This Mac now sends its captions to '+r.link;load()}
       }).catch(function(e){b.disabled=false;fail(e)});
     };
-    if(S.public_url)sure('This Mac publishes to '+S.public_url+' now. Replace it with the link in a campus file?','Choose file',pick);
+    if(S.public_url)sure('Replace this Mac’s link?','It publishes to '+S.public_url+' now. The link in the campus file takes its place.','Choose file',pick);
     else pick();
   };
   watchCampus();

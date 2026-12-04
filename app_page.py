@@ -95,8 +95,15 @@ input[type=number]{width:80px}
 code{background:#00000059;padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
 .week label{display:flex;gap:4px;align-items:center}
 a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
-#veil{position:fixed;inset:0;background:#000a;display:none;align-items:flex-start;justify-content:center;padding:60px 16px;z-index:5}
+#veil{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;padding:24px 16px;z-index:5}
 #dialog{width:440px;max-width:100%;max-height:100%;overflow:auto;border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:16px;display:flex;flex-direction:column;gap:8px}
+/* a yes-or-no question: small and quiet */
+#dialog.ask{width:340px;padding:18px 20px 16px;gap:6px}
+.ask h1{font-size:14px;font-weight:600}
+.ask p{margin:0;color:var(--dim);overflow-wrap:anywhere}
+.ask .row{justify-content:flex-end;gap:8px;margin-top:12px}
+.ask .btn{min-width:78px;justify-content:center}
+.ask .btn.go{background:var(--btn);border-color:transparent;color:#fff}
 __SETTINGS_CSS__</style>
 </head>
 <body>
@@ -321,16 +328,18 @@ __SETTINGS__
   // ---- dialogs ------------------------------------------------------------
   function close(){$('veil').style.display='none';$('dialog').textContent=''}
   function open(title){
-    var d=$('dialog');d.textContent='';
+    var d=$('dialog');d.textContent='';d.className='';
     d.appendChild(h('div',{class:'row between',style:'flex-wrap:nowrap;align-items:flex-start'},h('h1',{id:'dlgTitle',text:title}),h('button',{class:'btn',text:'Close',on:close})));
     $('veil').style.display='flex';return d;
   }
   // yes-or-no questions are drawn by the page. The Mac window's own confirm box ended the app, so
   // the browser's own confirm box must not be used here.
-  function sure(question,yes,run){
-    var d=open(question);d.querySelector('button').remove();
+  function sure(title,detail,yes,run){
+    var d=open(title);d.textContent='';d.className='ask';
     var no=h('button',{class:'btn',id:'sureNo',text:'Cancel',on:close});
-    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},no,h('button',{class:'pill',id:'sureYes',text:yes,on:function(){close();run()}})));
+    d.appendChild(h('h1',{id:'dlgTitle',text:title}));
+    d.appendChild(h('p',{text:detail}));
+    d.appendChild(h('div',{class:'row'},no,h('button',{class:'btn go',id:'sureYes',text:yes,on:function(){close();run()}})));
     no.focus();
   }
   $('veil').onclick=function(e){if(e.target===$('veil'))close()};
@@ -551,7 +560,7 @@ __SETTINGS__
       }).catch(function(e){list.textContent=e.message});
     }});
   })};
-  $('pcoOff').onclick=function(){sure('Disconnect Planning Center? Its scheduled times are removed.','Disconnect',function(){pco({action:'disconnect'})})};
+  $('pcoOff').onclick=function(){sure('Disconnect Planning Center?','Its scheduled times are removed.','Disconnect',function(){pco({action:'disconnect'})})};
   $('pcoRedirect').textContent='http://localhost:'+(location.port||80)+'/pco/callback';
 
   var DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],weekSeen=null,weekDirty=false;
@@ -681,7 +690,7 @@ __SETTINGS_JS__
     };
   });
   $('bPause').onclick=function(){setting('paused',!S.settings.paused)};
-  $('bStop').onclick=function(){sure('Stop captions? Phones will stop receiving them.','Stop captions',function(){act('/api/stop')})};
+  $('bStop').onclick=function(){sure('Stop captions?','Phones will stop receiving them.','Stop captions',function(){act('/api/stop')})};
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};
