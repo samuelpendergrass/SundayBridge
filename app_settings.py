@@ -5,9 +5,9 @@ function, so it uses that page's S (state), P (Planning Center), api, h, render 
 """
 
 # (id, name) in the order of the gear menu and the side panel
-AREAS = (("appearance", "Appearance"), ("link", "Public link and relay"), ("audio", "Audio"), ("lyrics", "Lyrics"),
-         ("planning", "Planning Center"), ("schedule", "Schedule"), ("advanced", "Advanced settings"),
-         ("about", "About"))
+AREAS = (("appearance", "Appearance"), ("audio", "Audio"), ("lyrics", "Lyrics"), ("planning", "Planning Center"),
+         ("schedule", "Schedule"), ("link", "Public link and relay"), ("campuses", "Campuses"),
+         ("advanced", "Advanced settings"), ("about", "About"))
 
 
 def _menu(extra):
@@ -143,14 +143,6 @@ APPEARANCE = _area(
          _field("Accent color", 'Highlight color on the phone page: top line, banner and "Jump to live" button.',
                 '<input type="color" data-k="accent">')))
 
-CAMPUS = _box(
-    "Campuses",
-    '<div class="hint">Connects this Mac\'s campus to your relay server, using its SSH key for the server. '
-    'It also updates and restarts every campus, so do it outside service times.</div>'
-    '<div class="row"><button class="btn" id="bCampus">Set up this campus</button><button class="btn" id="bKey">SSH key</button>'
-    '<button class="textlink" id="bCampusMore">Other options</button></div>'
-    '<div id="campusState" role="status"></div>', ident="campusBox")
-
 LINK = _area(
     "link",
     _box("Public link",
@@ -160,15 +152,32 @@ LINK = _area(
          _check("publish", "Publish to viewers",
                 "Sends captions to phones. Untick to rehearse without them seeing anything.")),
     _box("DigitalOcean",
-         '<div class="item"><span class="k">Setup guide</span><span class="v">Setting up the server, step by step</span>'
-         '<a class="btn" id="guideLink" href="relay-guide" target="_blank">Open guide ↗</a></div>'
          '<div class="item"><span class="k">Dashboard</span><span class="v">Billing, droplet and alerts</span>'
          '<a class="btn" href="https://cloud.digitalocean.com/" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>'
          '<div class="item"><span class="k">Uptime check link</span><span class="v" id="healthText"></span>'
          '<button class="btn" data-copy="health">Copy link</button></div>'
          '<div class="hint">Give this address to a DigitalOcean Uptime check. It fails when this Mac stops reaching the relay, '
-         'so DigitalOcean can email you.</div>'),
-    CAMPUS)
+         'so DigitalOcean can email you.</div>'))
+
+CAMPUSES = _area(
+    "campuses",
+    '<div class="hint" id="campusNote">Campuses are set up and removed in the SundayBridge app.</div>'
+    '<div id="campusState" role="status"></div>',
+    _box("On the server", '<div id="campusList" role="status"></div>', ident="campusListBox"),
+    _box("Add a campus",
+         '<div class="hint">Adding or removing a campus also updates and restarts every campus, so do it outside service '
+         'times.</div>'
+         '<div class="item"><span class="v">Connects this Mac to the server.</span>'
+         '<button class="pill" id="bCampus">Set up this campus</button></div>'
+         '<div class="item"><span class="v">Sets up a campus from here, as a file to take to its Mac.</span>'
+         '<button class="btn" id="bCampusOther">Make a file for another Mac</button></div>'
+         '<div class="item"><span class="v">Loads the file made on another Mac.</span>'
+         '<button class="btn" id="bCampusFile">Use a campus file on this Mac</button></div>', ident="campusBox"),
+    _box("Server access",
+         '<div class="item" id="keyRow"><span class="k">SSH key</span><span class="v">How this Mac signs in to the server</span>'
+         '<button class="btn" id="bKey">SSH key</button></div>'
+         '<div class="item"><span class="k">Setup guide</span><span class="v">Setting up the server, step by step</span>'
+         '<a class="btn" id="guideLink" href="relay-guide" target="_blank">Open guide ↗</a></div>'))
 
 AUDIO = _area(
     "audio",
@@ -364,7 +373,7 @@ ABOUT = _area(
 HTML = ('<section class="page" id="set"><nav id="side" aria-label="Settings areas">' + _menu("") + '</nav><div id="panels">'
         '<div id="setError" role="alert"></div><div id="setWarn"></div>'
         '<button class="pill" id="bRestart" style="display:none;align-self:flex-start">Restart to apply changes</button>'
-        + APPEARANCE + LINK + AUDIO + LYRICS + PLANNING + SCHEDULE + ADVANCED + ABOUT + "</div></section>")
+        + APPEARANCE + AUDIO + LYRICS + PLANNING + SCHEDULE + LINK + CAMPUSES + ADVANCED + ABOUT + "</div></section>")
 
 JS = r"""
   // ---- the gear menu and the side panel -----------------------------------
@@ -382,6 +391,8 @@ JS = r"""
       if(x.getAttribute('data-go')===key)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');
     });
     document.querySelector('main').scrollTop=0;
+    campusAsked=false;
+    if(key==='campuses'&&S)loadCampuses();     // the list is read from the server each time the page opens
   }
   function menu(open){$('gearMenu').hidden=!open;$('gear').setAttribute('aria-expanded',open)}
   $('gear').onclick=function(){menu($('gearMenu').hidden)};
@@ -452,7 +463,9 @@ JS = r"""
     $('bMon').disabled=!(idle||mon);$('bMon').textContent=mon?'Stop monitoring':'Monitor input only';
     if(idle){$('fill').style.width='0';$('db').textContent='— dBFS'}
     renderDevices();renderProfiles();renderAbout();renderLogo();
-    $('campusBox').style.display=S.can_quit?'':'none';
+    ['campusListBox','campusBox','keyRow'].forEach(function(id){$(id).style.display=S.can_quit?'':'none'});
+    $('campusNote').style.display=S.can_quit?'none':'';
+    if(area==='campuses'&&!campusAsked)loadCampuses();
     $('linkText').textContent=link()+(S.public_url?'':' · this network only; no public link set up');
     $('relayText').textContent=S.public_url?S.relay_status+' · '+(e.viewers||0)+' watching':'Not set up';
     $('healthText').textContent=health()||'Appears once the public link is set up';
@@ -547,19 +560,62 @@ JS = r"""
     box.scrollTop=box.scrollHeight;
   }
 
-  // ---- add a campus --------------------------------------------------------
-  var campusTimer=null;
+  // ---- campuses ------------------------------------------------------------
+  var campusTimer=null,campusAsked=false,campusAsk=0,campusBusy=false;
   $('bCampus').onclick=function(){setUp(false)};
-  // the less common ways, for a Mac that is not the one being set up
-  $('bCampusMore').onclick=function(){
-    var d=open('Other options'),body=h('div',{class:'stack'});d.appendChild(body);
-    function choice(id,label,help,run){
-      body.appendChild(h('button',{class:'btn',id:id,text:label,on:run}));
-      body.appendChild(h('div',{class:'dim',text:help}));
+  $('bCampusOther').onclick=function(){setUp(true)};
+  $('bCampusFile').onclick=function(){useFile()};
+  function server(){
+    var url=null;try{url=S.public_url?new URL(S.public_url):null}catch(e){}
+    var ip=url&&url.hostname.match(/^(\d+\.\d+\.\d+\.\d+)\.sslip\.io$/);
+    return S.settings.droplet||(url?'root@'+(ip?ip[1]:url.hostname):'');
+  }
+  // what is on the server now; with no address yet, or no answer, the address can be typed
+  function loadCampuses(typed){
+    if(!S||!S.can_quit)return;
+    campusAsked=true;
+    var box=$('campusList'),mine=++campusAsk,host=typed||server();
+    function askFor(why){
+      box.textContent='';
+      if(why)box.appendChild(h('div',{style:'color:var(--red)',text:why}));
+      var i=h('input',{type:'text',id:'listHost',autocomplete:'off',autocapitalize:'off',spellcheck:'false'});i.value=host;
+      box.appendChild(h('label',{class:'field'},h('b',{text:'Relay server'}),h('small',{text:'The droplet, as root@ and its address.'}),i));
+      box.appendChild(h('button',{class:'btn',id:'bCampusList',text:'Show campuses',on:function(){if(i.value.trim())loadCampuses(i.value.trim())}}));
     }
-    choice('bCampusOther','Make a file for another Mac','Sets up a campus from here and makes a file to take to its Mac.',function(){setUp(true)});
-    choice('bCampusFile','Use a campus file on this Mac','Loads the file made on another Mac.',function(){close();useFile()});
-  };
+    if(!host){askFor('');return}
+    box.textContent='Looking at the server…';
+    api('/api/campus',{action:'list',host:host}).then(function(r){
+      if(mine!==campusAsk)return;
+      box.textContent='';
+      if(!r.campuses.length)box.appendChild(h('div',{class:'dim',text:'No campuses yet.'}));
+      r.campuses.forEach(function(c){
+        var b=h('button',{class:'btn campusRemove',text:'Remove','aria-label':'Remove '+c.name,on:function(){removeCampus(r,c)}});
+        b.disabled=campusBusy;
+        box.appendChild(h('div',{class:'item'},h('span',{class:'k',text:c.name}),h('span',{class:'v',text:c.mine?'This Mac':''}),b));
+      });
+    }).catch(function(e){if(mine===campusAsk)askFor(e.message)});
+  }
+  function removeCampus(list,c){
+    var d=open('Remove '+c.name),body=h('div',{class:'stack'});d.appendChild(body);
+    [list.domain?'Its public link, https://'+list.domain+'/'+c.name+'/, stops working.':'Its public link stops working.',
+     c.mine?'This Mac publishes there now. It will stop sending captions to the public link.'
+           :'The Mac using it will show the public link as offline. Captions still work on its own network.',
+     'Every other campus is updated and restarted, so do this outside service times.',
+     'If DigitalOcean has an Uptime check for it, delete that there, or it will keep alerting.'
+    ].forEach(function(t){body.appendChild(h('div',{text:t}))});
+    var typed=h('input',{type:'text',id:'removeTyped',autocomplete:'off',autocapitalize:'off',spellcheck:'false'});
+    body.appendChild(h('label',{class:'field'},h('b',{text:'To go ahead, type '+c.name}),typed));
+    var said=h('div',{style:'color:var(--red)'});
+    var go=h('button',{class:'pill',id:'bRemoveGo',text:'Remove '+c.name,on:function(){
+      go.disabled=true;said.textContent='';
+      api('/api/campus',{action:'remove',host:list.host,name:c.name,typed:typed.value})
+        .then(function(){close();campusBusy=true;watchCampus()}).catch(function(e){go.disabled=false;said.textContent=e.message});
+    }});
+    go.disabled=true;
+    typed.oninput=function(){go.disabled=typed.value.trim()!==c.name};
+    d.appendChild(said);d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},go));
+    typed.focus();
+  }
   function setUp(otherMac){
     var url=null;try{url=S.public_url?new URL(S.public_url):null}catch(e){}
     var domain=url?url.hostname:'',ip=domain.match(/^(\d+\.\d+\.\d+\.\d+)\.sslip\.io$/);
@@ -591,7 +647,7 @@ JS = r"""
         var go=h('button',{class:'pill',id:'bCampusGo',text:'Set up '+c.name,on:function(){
           go.disabled=true;
           var send={action:'deploy',name:c.name,host:c.host,domain:c.domain,other_mac:body.other_mac,typed:typed?typed.value:''};
-          api('/api/campus',send).then(function(){close();watchCampus()})
+          api('/api/campus',send).then(function(){close();campusBusy=true;watchCampus()})
             .catch(function(e){go.disabled=false;note.textContent=e.message});
         }}),note=h('div',{style:'color:var(--red)'});
         out.appendChild(note);out.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},go));
@@ -663,22 +719,31 @@ JS = r"""
   }
   function showCampus(job){
     var box=$('campusState');box.textContent='';
-    $('bCampus').disabled=$('bCampusMore').disabled=job.running;
-    if(job.running){box.appendChild(h('div',{text:'Setting up the campus. This can take a few minutes; leave the app open.'}));campusTimer=setTimeout(watchCampus,2000);return}
-    if(job.error){box.appendChild(h('div',{style:'color:var(--red)',text:'Not set up: '+job.error}));return}
+    var ended=campusBusy&&!job.running;campusBusy=job.running;
+    $('bCampus').disabled=$('bCampusOther').disabled=$('bCampusFile').disabled=job.running;
+    each('.campusRemove',function(b){b.disabled=job.running});
+    if(job.running){box.appendChild(h('div',{text:'Working on the server. This can take a few minutes; leave the app open.'}));campusTimer=setTimeout(watchCampus,2000);return}
+    if(ended){load();if(area==='campuses')loadCampuses()}
+    if(job.error){box.appendChild(h('div',{style:'color:var(--red)',text:'That didn’t work: '+job.error}));return}
     var r=job.done;if(!r)return;
+    if(r.removed){
+      box.appendChild(h('div',{},h('strong',{text:r.removed+' was removed.'})));
+      if(r.mine)box.appendChild(h('div',{text:'This Mac no longer sends captions to the public link.'}));
+      box.appendChild(h('div',{text:'If it had an Uptime check in DigitalOcean, delete it there.'}));
+      return;
+    }
     box.appendChild(h('div',{},h('strong',{text:r.name+' is set up.'})));
     box.appendChild(h('div',{text:'Link for phones: '+r.link}));
     box.appendChild(h('div',{text:'Uptime check link (add it in DigitalOcean): '+r.health}));
     if(r.file==='relay.json')box.appendChild(h('div',{text:'This Mac now sends its captions there.'}));
     else{
-      box.appendChild(h('div',{text:'Take the file '+r.file+' to that Mac (AirDrop or a USB stick), then there open Other options and choose “Use a campus file on this Mac”. It holds the campus key, so delete other copies afterwards.'}));
+      box.appendChild(h('div',{text:'Take the file '+r.file+' to that Mac (AirDrop or a USB stick), then there open Settings, Campuses and choose “Use a campus file on this Mac”. It holds the campus key, so delete other copies afterwards.'}));
       box.appendChild(h('button',{class:'btn',text:'Show the file in Finder',on:function(){api('/api/campus',{action:'reveal',name:r.name}).catch(fail)}}));
     }
   }
   // the Mac opens the file window itself, outside the app
   function useFile(){
-    var b=$('bCampusMore');
+    var b=$('bCampusFile');
     var pick=function(){
       b.disabled=true;
       api('/api/campus',{action:'pick'}).then(function(r){
