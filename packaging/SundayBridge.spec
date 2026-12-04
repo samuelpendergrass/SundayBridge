@@ -31,7 +31,8 @@ for package in ("transformers", "tokenizers", "huggingface_hub", "safetensors", 
         pass
 
 a = Analysis([str(root / "sundaybridge.py")], pathex=[str(root)], binaries=binaries, datas=datas,
-             hiddenimports=hidden, excludes=["tkinter", "matplotlib", "jiwer"])
+             hiddenimports=hidden, excludes=["tkinter", "matplotlib", "jiwer",
+                       "kernels"])  # optional extra for transformers; it cannot run from inside an app
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, exclude_binaries=True, name="SundayBridge", console=False, target_arch="arm64")
 coll = COLLECT(exe, a.binaries, a.datas, name="SundayBridge")
