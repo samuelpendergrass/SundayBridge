@@ -104,6 +104,25 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .ask .row{justify-content:flex-end;gap:8px;margin-top:12px}
 .ask .btn{min-width:78px;justify-content:center}
 .ask .btn.go{background:var(--btn);border-color:transparent;color:#fff}
+/* the plan picker: one fixed size, so opening a folder does not move the window */
+#dialog.picker{width:480px;height:520px;padding:18px 20px 16px;gap:10px}
+.picker h1{font-size:15px;font-weight:600}
+#addList{flex:1;min-height:0;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px}
+.node{display:flex;gap:8px;align-items:center;width:100%;min-height:34px;padding:6px 10px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.node:hover:not(:disabled){background:var(--soft)}
+.node:disabled{opacity:.5;cursor:default}
+.node .name{flex:1;min-width:0;overflow-wrap:anywhere}
+.node .chev{width:12px;flex:none;text-align:center;font-size:16px;line-height:1;color:var(--dim);transition:transform .12s}
+.node[aria-expanded=true] .chev{transform:rotate(90deg)}
+.node .tag{font-size:11px;color:var(--dim)}
+.node.plan b{font-weight:500;margin-right:8px}
+.node.plan[aria-pressed=true]{background:#ffffff24;box-shadow:inset 0 0 0 1px #ffffff40}
+.quiet{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:8px 10px;color:var(--dim)}
+.picker .said{color:var(--red)}
+.picker .said:empty{display:none}
+.foot{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.foot .textlink{margin:0}
+.foot .pill:disabled{opacity:.4;cursor:default}
 __SETTINGS_CSS__</style>
 </head>
 <body>
@@ -603,57 +622,76 @@ __SETTINGS__
     }).catch(function(e){$('bWeekSave').disabled=false;weekNote('Not saved: '+e.message)});
   };
   window.addEventListener('beforeunload',function(e){if(weekDirty){e.preventDefault();e.returnValue=''}});
+  // pick one plan: folders and service types open in place, everything starts closed
   $('bAdd').onclick=function(){
-    var d=open('Add caption times'),list=h('div',{id:'addList'});
-    d.appendChild(list);
-    var weekly=h('button',{class:'btn',id:'bAddWeekly',text:'Add a weekly time instead',on:function(){addWeekly()}});
-    d.appendChild(weekly);
-    if(!(P&&P.signed_in)){
-      list.appendChild(h('div',{class:'dim',text:'Planning Center is not connected.'}));
-      list.appendChild(h('a',{class:'btn',href:'/pco/login',text:'Connect Planning Center'}));
+    var d=open('Add caption times');d.className='picker';
+    var list=h('div',{id:'addList'}),said=h('div',{class:'said',role:'status'}),picked=null,pickedRow=null;
+    var weekly=h('button',{class:'textlink',id:'bAddWeekly',text:'Add a weekly time instead',on:function(){addWeekly()}});
+    var go=h('button',{class:'pill',id:'bAddPlan',text:'Add',on:function(){
+      go.disabled=true;go.textContent='Adding…';said.textContent='';
+      api('/api/pco',picked).then(function(p){P=p;close();render();load()})
+        .catch(function(e){go.disabled=false;go.textContent='Add';said.textContent=e.message});
+    }});
+    go.disabled=true;
+    var connected=!!(P&&P.signed_in);
+    if(connected)d.appendChild(h('div',{class:'dim',text:'Choose a plan from Planning Center.'}));
+    d.appendChild(list);d.appendChild(said);
+    d.appendChild(h('div',{class:'foot'},weekly,connected?go:null));
+    if(!connected){
+      list.appendChild(h('div',{class:'quiet'},h('div',{text:'Planning Center is not connected.'}),
+        h('a',{class:'btn',href:'/pco/login',text:'Connect Planning Center'})));
       return;
     }
-    function add(body,button){
-      button.disabled=true;button.textContent='Adding…';
-      pco(body).then(function(ok){if(ok)close();else{button.disabled=false;button.textContent='Add'}});
+    var have={};
+    (P.plans||[]).concat((P.events||[]).map(function(e){return {id:e.plan}})).forEach(function(x){have[x.id]=1});
+    function quiet(box,text,depth){box.appendChild(h('div',{class:'quiet',style:'padding-left:'+(depth*18+30)+'px',text:text}))}
+    // a row that opens and closes; fill(box) runs the first time it is opened
+    function branch(box,name,kind,depth,fill){
+      var inner=h('div',{}),done=false;inner.hidden=true;
+      var row=h('button',{class:'node '+kind,'aria-expanded':'false',style:'padding-left:'+(depth*18+10)+'px'},
+        h('span',{class:'chev','aria-hidden':'true',text:'›'}),h('span',{class:'name',text:name}),
+        h('span',{class:'tag',text:kind==='folder'?'Folder':''}));
+      row.onclick=function(){
+        inner.hidden=!inner.hidden;row.setAttribute('aria-expanded',String(!inner.hidden));
+        if(!done){done=true;fill(inner,function(){done=false})}
+      };
+      box.appendChild(row);box.appendChild(inner);
     }
-    function line(box,text,depth){
-      var row=h('div',{class:'item',style:'padding-left:'+(depth||0)*18+'px'},h('span',{style:'flex:1 1 140px',text:text}));
-      box.appendChild(row);return row;
-    }
-    function button(row,text,label,run){var b=h('button',{class:'btn',text:text,'aria-label':label});b.onclick=function(){run(b)};row.appendChild(b)}
-    function plans(t,type){
-      list.textContent='Reading plans…';
+    function plans(box,type,depth,again){
+      box.textContent='';quiet(box,'Reading plans…',depth);
       api('/api/pco/plans?type='+encodeURIComponent(type.id)).then(function(r){
-        list.textContent='';
-        list.appendChild(h('div',{class:'row between'},h('strong',{text:type.name}),h('button',{class:'btn',text:'Back',on:function(){tree(t)}})));
+        box.textContent='';
         r.plans.forEach(function(p){
-          var name=type.name+', '+p.dates+(p.title?' · '+p.title:'');
-          button(line(list,p.dates+(p.title?' · '+p.title:'')),'Add','Add '+name,function(b){add({action:'add_plan',id:p.id,type:type.id,name:name},b)});
+          var text=p.dates+(p.title?' · '+p.title:'');
+          var row=h('button',{class:'node plan','aria-pressed':'false',style:'padding-left:'+(depth*18+30)+'px'},
+            h('span',{class:'name'},h('b',{text:p.dates}),p.title?h('span',{class:'dim',text:p.title}):null),
+            h('span',{class:'tag',text:have[p.id]?'On schedule':''}));
+          row.disabled=!!have[p.id];
+          row.onclick=function(){
+            if(pickedRow)pickedRow.setAttribute('aria-pressed','false');
+            pickedRow=row;row.setAttribute('aria-pressed','true');
+            picked={action:'add_plan',id:p.id,type:type.id,name:type.name+', '+text};
+            go.disabled=false;said.textContent='';
+          };
+          box.appendChild(row);
         });
-        if(!r.plans.length)line(list,'No upcoming plans.');
-      }).catch(function(e){list.textContent=e.message});
+        if(!r.plans.length)quiet(box,'No upcoming plans.',depth);
+      }).catch(function(e){box.textContent='';quiet(box,e.message,depth);again()});
     }
     function tree(t){
       list.textContent='';
       var known={};t.folders.forEach(function(f){known[f.id]=1});
-      list.appendChild(h('div',{class:'dim',text:'Pick one plan, or add every future plan of a service type or folder.'}));
-      (function level(parent,depth){
+      function level(box,parent,depth){
         var here=function(x){return parent?x.parent===parent:!known[x.parent]};
-        t.folders.filter(here).forEach(function(f){
-          button(line(list,'Folder: '+f.name,depth),'Add all','Add all of folder '+f.name,function(b){add({action:'link',id:'folder:'+f.id,name:f.name},b)});
-          if(depth<8)level(f.id,depth+1);
-        });
-        t.types.filter(here).forEach(function(s){
-          var row=line(list,s.name,depth);
-          button(row,'Pick a plan','Pick a plan from '+s.name,function(){plans(t,s)});
-          button(row,'Add all','Add all of '+s.name,function(b){add({action:'link',id:'st:'+s.id,name:s.name},b)});
-        });
-      })('',0);
-      if(!t.types.length)line(list,'No service types found.');
+        var folders=t.folders.filter(here),types=t.types.filter(here);
+        folders.forEach(function(f){branch(box,f.name,'folder',depth,function(inner){if(depth<8)level(inner,f.id,depth+1)})});
+        types.forEach(function(s){branch(box,s.name,'type',depth,function(inner,again){plans(inner,s,depth+1,again)})});
+        if(!folders.length&&!types.length)quiet(box,parent?'Nothing in this folder.':'No service types found.',depth);
+      }
+      level(list,'',0);
     }
-    list.textContent='Reading Planning Center…';
-    api('/api/pco/tree').then(tree).catch(function(e){list.textContent=e.message});
+    quiet(list,'Reading Planning Center…',0);
+    api('/api/pco/tree').then(tree).catch(function(e){list.textContent='';quiet(list,e.message,0)});
   };
   function addWeekly(){
     var d=open('Add a weekly time');
