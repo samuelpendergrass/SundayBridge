@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 import app_page
+import guide
 import app_settings
 import deploy_relay
 import pco
@@ -115,6 +116,14 @@ mac = Path(sb.__file__).read_text()
 assert "completionHandler" not in mac
 for page in (app_page.APP_HTML,):
     assert not re.search(r"(?<![\w.])(confirm|alert|prompt)\(", page.split("<script>")[1])
+
+# the server setup guide names the buttons the app really has, and ships with the relay code
+assert "guide.py" in deploy_relay.FILES
+for words in ("SSH key", "Create a key", "Copy key only", "Copy command", "Test the connection",
+              "It matches: trust this server", "Add campus", "Check the server", "Use a campus file on this Mac",
+              "Publish to viewers", "Uptime check link"):
+    assert words in guide.HTML, words
+    assert words in app_page.APP_HTML, words
 
 # this Mac's SSH key: made once, never replaced, only the public half shown
 keys = tmp / "ssh"
