@@ -128,3 +128,103 @@ with tempfile.TemporaryDirectory() as tmp:
             pass
 assert deploy_relay.parse(["root@1.2.3.4", "C.Example.org", "North"])[1:3] == ("c.example.org", "north")
 print("relay ok")
+
+# ---- Add campus, from the app -----------------------------------------------------------------
+import shutil
+import subprocess
+import sys as _sys
+
+import relay_setup
+
+# the droplet gets everything the code it runs imports
+alone = Path(tempfile.mkdtemp())
+for name in deploy_relay.FILES:
+    shutil.copy(Path(__file__).resolve().parent / name, alone / name)
+got = subprocess.run([_sys.executable, "-c", "import relay"], cwd=alone, capture_output=True, text=True)
+assert got.returncode == 0, got.stderr
+
+folder = Path(tempfile.mkdtemp())
+ran, fail = [], {"text": ""}
+
+
+def droplet(cmd, **kw):
+    ran.append(cmd)
+    assert "BatchMode=yes" in cmd  # never waits for a password
+    out = ""
+    if cmd[-1] == deploy_relay.LOOK:
+        out = "south\n---\ncaptions.example.org {\n}\n"
+    elif cmd[-1] == "bash -s":
+        out = '{"campuses": ["north", "south"], "token": "tok-123"}\n'
+    return subprocess.CompletedProcess(cmd, 1 if fail["text"] else 0, out, fail["text"])
+
+
+setup = relay_setup.Setup(folder, droplet)
+ask = {"host": "203.0.113.5", "domain": "https://captions.example.org/south/", "name": "North", "other_mac": True}
+found = setup.check(ask)
+assert found["host"] == "root@203.0.113.5" and found["domain"] == "captions.example.org"
+assert found["campuses"] == ["south"] and found["warnings"] == [] and len(ran) == 1
+
+for bad in ({"host": "-oProxyCommand@x"}, {"host": "root@-x"}, {"host": "root@1.2.3.4; reboot"},
+            {"name": "no spaces"}, {"domain": "nonsense"}):
+    try:
+        setup.check({**ask, **bad})
+        raise AssertionError(bad)
+    except ValueError:
+        pass
+assert len(ran) == 1  # nothing was run for any of them
+
+# an existing campus needs its name typed, and nothing changes without it
+ran.clear()
+try:
+    setup.deploy({**ask, "name": "south"})
+    raise AssertionError("no confirmation asked")
+except ValueError as e:
+    assert "Type the campus name (south)" in str(e)
+assert [c[0] for c in ran] == ["ssh"]
+
+joined = []
+setup.deploy(ask, lambda: joined.append(1))
+setup.thread.join(10)
+job = setup.status()
+assert job["error"] == "" and job["done"]["file"] == "relay-north.json" and not joined, job
+assert job["done"]["health"] == "https://captions.example.org/north/mac-health"
+assert "tok-123" not in json.dumps(job)  # the key never goes to the screen
+made = folder / "relay-north.json"
+assert made.stat().st_mode & 0o777 == 0o600 and not (folder / "relay.json").exists()
+
+# the other Mac takes that file
+other = relay_setup.Setup(Path(tempfile.mkdtemp()), droplet)
+assert other.use(made.read_text(), lambda: joined.append(2)) == "https://captions.example.org/north/"
+assert joined == [2] and (other.folder / "relay.json").stat().st_mode & 0o777 == 0o600
+for bad in ("nonsense", '{"url": "http://evil.example/x", "token": "t"}', '{"url": "https://a.org/x"}', "[1]"):
+    try:
+        other.use(bad)
+        raise AssertionError(bad)
+    except ValueError:
+        pass
+
+# this Mac: warned that its link changes, then switched
+this = {**ask, "other_mac": False}
+(folder / "relay.json").write_text('{"url": "https://captions.example.org/south", "token": "t"}')
+assert any("This Mac publishes to" in w for w in setup.check(this)["warnings"])
+setup.deploy({**this, "typed": "north"}, lambda: joined.append(3))
+setup.thread.join(10)
+assert joined[-1] == 3 and json.loads((folder / "relay.json").read_text())["url"].endswith("/north")
+
+fail["text"] = "root@x: Permission denied (publickey)."
+try:
+    setup.check(ask)
+    raise AssertionError("failure not reported")
+except ValueError as e:
+    assert "SSH key" in str(e)
+
+# only the Mac app may, and not while captions are live
+site = server.build(Path(tempfile.mkdtemp()) / "settings.json", lambda *a: (lambda audio: ""), None)
+for key, state, why in (("", "stopped", "SundayBridge app"), ("k", "running", "live")):
+    site.local_key, site.engine.state = key, state
+    try:
+        server.campus_action(site, {"action": "deploy", **ask})
+        raise AssertionError(why)
+    except ValueError as e:
+        assert why in str(e)
+print("add campus ok")

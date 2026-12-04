@@ -240,6 +240,12 @@ another Mac, changes the server's domain, or removes a campus. To add `app_page.
 run `deploy_relay.py` again outside service times.
 (Server 1.35.0 added `app_settings.py` and `updates.py`; the next deploy copies them.)
 
+**Add campus** (Settings, Public link and relay; server 1.37.0) does what `deploy_relay.py` does:
+it looks at the droplet, shows what the run could break, asks for the campus name to be typed when
+something could, and then sets it up. It uses this Mac's SSH key and never asks for a password.
+For another Mac it makes `relay-CAMPUS.json`; on that Mac choose "Use a campus file on this Mac".
+It will not run while captions are live. Removing a campus is still done with `deploy_relay.py`.
+
 ## Song lyrics from AbleSet (server 1.29.0)
 
 Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, Lyrics, type the address
@@ -249,7 +255,7 @@ of the AbleSet computer (for example `playback.local` or its IP address).
   said just before a song, and from the moment its last line clears, is still captioned. The first
   lyric of a song waits for that last sentence to appear (at most 4 seconds).
   A gap of more than 2 seconds, a stopped song, or losing AbleSet brings captions back.
-- The "1 line" lyrics track is picked by itself; change it there if it picks another.
+- The "1 line" lyrics track is picked by itself; change it there if it picks another, or type its name.
 - Lyrics only appear while captions are running, and Mute captions silences them too.
 - Lyrics are plain text (no chords or styling), are never machine translated and are not logged.
 - Spanish: add a lyrics track in Ableton named for example `Spanish +LYRICS` (or `Español`, or `ES`),

@@ -124,6 +124,7 @@ class Pusher:
                     self.conn = None
                 self._drop()
                 self._quit.wait(self.retry)
+        self._drop()  # closed: stop collecting captions for it
 
     def start_thread(self):
         threading.Thread(target=self.run_forever, daemon=True).start()

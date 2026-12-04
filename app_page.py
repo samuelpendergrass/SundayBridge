@@ -415,24 +415,42 @@ __SETTINGS__
     $('vFull').setAttribute('aria-pressed',view==='full');$('vSlim').setAttribute('aria-pressed',view==='slim');
   }
   // the track names stay listed before AbleSet answers, so it is clear what will be listened to
-  function trackList(id,names,saved,using){
-    var sel=$(id),key=JSON.stringify([names,saved,using]);
-    // a list in use is left alone, unless it is still empty (tabbing on from the address lands here)
-    if(sel.getAttribute('data-for')===key||(document.activeElement===sel&&sel.options.length>1))return;
+  var typing={};
+  function trackList(id,box,names,saved,using){
+    var sel=$(id),name=$(box),typed=typing[id]||(saved!==''&&names.indexOf(saved)<0);
+    name.hidden=!typed;
+    if(document.activeElement!==name)name.value=saved;
+    var key=JSON.stringify([names,saved,using,!!typed]);
+    // a list in use is left alone, unless it has no tracks yet (tabbing on from the address lands here)
+    if(sel.getAttribute('data-for')===key||(document.activeElement===sel&&sel.options.length>2))return;
     sel.setAttribute('data-for',key);sel.textContent='';
     sel.appendChild(h('option',{value:'',text:'Automatic'+(!saved&&using?' ('+using+')':'')}));
     names.forEach(function(t){sel.appendChild(h('option',{value:t,text:t}))});
-    if(saved&&names.indexOf(saved)<0)sel.appendChild(h('option',{value:saved,text:saved+' (not found)'}));
-    sel.value=saved;
+    sel.appendChild(h('option',{value:'\n',text:'Type a name…'}));
+    sel.value=typed?'\n':saved;
+  }
+  [['lyricsTrack','lyricsTrackName','lyrics_track'],['lyricsEs','lyricsEsName','lyrics_track_es']].forEach(function(x){
+    $(x[0]).onchange=function(){
+      typing[x[0]]=this.value==='\n';
+      if(typing[x[0]]){$(x[1]).hidden=false;$(x[1]).focus()}else{$(x[1]).value=this.value;setting(x[2],this.value)}
+    };
+    $(x[1]).onchange=function(){typing[x[0]]=false;setting(x[2],this.value.trim())};
+  });
+  function sameTrack(a,b){
+    function plain(t){return t.toLowerCase().replace(/\+lyrics/g,'').replace(/\s+/g,' ').trim()}
+    return plain(a)===plain(b);
   }
   function renderLyrics(){
     var ly=S.lyrics,found=ly.tracks.length;
     $('lyricsNote').textContent=ly.note;
-    trackList('lyricsTrack',ly.tracks,S.settings.lyrics_track||'',ly.track);
-    trackList('lyricsEs',ly.tracks,S.settings.lyrics_track_es||'',ly.track_es);
+    var en=S.settings.lyrics_track||'',es=S.settings.lyrics_track_es||'';
+    trackList('lyricsTrack','lyricsTrackName',ly.tracks,en,ly.track);
+    trackList('lyricsEs','lyricsEsName',ly.tracks,es,ly.track_es);
     var wait=ly.on?'Track names appear once AbleSet sends them.':'Enter the AbleSet address to see its tracks.';
-    $('lyricsEnNote').textContent=!found?wait:ly.track?'Listening to: '+ly.track:'No track picked.';
-    $('lyricsEsNote').textContent=!found?wait:(ly.track_es?'Listening to: '+ly.track_es+'. ':'')+ly.note_es;
+    function missing(want){return want&&!ly.tracks.some(function(t){return sameTrack(want,t)})}
+    function waiting(want){return 'AbleSet has not sent a track called “'+want+'”.'}
+    $('lyricsEnNote').textContent=!found?(en?'Will listen for “'+en+'”. ':'')+wait:missing(en)?waiting(en):ly.track?'Listening to: '+ly.track:'No track picked.';
+    $('lyricsEsNote').textContent=!found?(es?'Will listen for “'+es+'”. ':'')+wait:missing(es)?waiting(es):(ly.track_es?'Listening to: '+ly.track_es+'. ':'')+ly.note_es;
   }
   function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule()}
   function renderLines(){
@@ -585,8 +603,6 @@ __SETTINGS_JS__
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};
-  $('lyricsTrack').onchange=function(){setting('lyrics_track',this.value)};
-  $('lyricsEs').onchange=function(){setting('lyrics_track_es',this.value)};
   function setView(v){view=v;try{localStorage.setItem('captionsView',v)}catch(e){}heroKey='';render()}
   $('vFull').onclick=function(){setView('full')};$('vSlim').onclick=function(){setView('slim')};
 
