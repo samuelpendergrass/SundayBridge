@@ -110,21 +110,11 @@ assert all(f'data-area="{k}"' in app_page.APP_HTML for k, _ in app_settings.AREA
 assert {"app_page.py", "app_settings.py", "updates.py"} <= set(deploy_relay.FILES)
 
 
-# a failing file chooser or confirm box must never escape into the Mac (it would end the app)
-got = []
-sb.answer_once(got.append, lambda: ["a"], None)
-sb.answer_once(got.append, lambda: 1 / 0, None)
-
-
-def flaky(value, calls=[]):
-    calls.append(value)
-    if len(calls) == 1:
-        raise TypeError("boom")
-
-
-sb.answer_once(flaky, lambda: "picked", None)
-sb.answer_once(lambda v: 1 / 0, lambda: 1, None)
-assert got == [["a"], None]
+# nothing that WebKit waits on an answer for: not answering ends the app (it crashed on Cancel)
+mac = Path(sb.__file__).read_text()
+assert "completionHandler" not in mac
+for page in (app_page.APP_HTML,):
+    assert not re.search(r"(?<![\w.])(confirm|alert|prompt)\(", page.split("<script>")[1])
 
 # this Mac's SSH key: made once, never replaced, only the public half shown
 keys = tmp / "ssh"

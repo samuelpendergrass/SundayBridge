@@ -325,6 +325,14 @@ __SETTINGS__
     d.appendChild(h('div',{class:'row between',style:'flex-wrap:nowrap;align-items:flex-start'},h('h1',{id:'dlgTitle',text:title}),h('button',{class:'btn',text:'Close',on:close})));
     $('veil').style.display='flex';return d;
   }
+  // yes-or-no questions are drawn by the page. The Mac window's own confirm box ended the app, so
+  // the browser's own confirm box must not be used here.
+  function sure(question,yes,run){
+    var d=open(question);d.querySelector('button').remove();
+    var no=h('button',{class:'btn',id:'sureNo',text:'Cancel',on:close});
+    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},no,h('button',{class:'pill',id:'sureYes',text:yes,on:function(){close();run()}})));
+    no.focus();
+  }
   $('veil').onclick=function(e){if(e.target===$('veil'))close()};
   document.addEventListener('keydown',function(e){
     if(e.key==='Escape')close();
@@ -543,7 +551,7 @@ __SETTINGS__
       }).catch(function(e){list.textContent=e.message});
     }});
   })};
-  $('pcoOff').onclick=function(){if(confirm('Disconnect Planning Center? Its scheduled times are removed.'))pco({action:'disconnect'})};
+  $('pcoOff').onclick=function(){sure('Disconnect Planning Center? Its scheduled times are removed.','Disconnect',function(){pco({action:'disconnect'})})};
   $('pcoRedirect').textContent='http://localhost:'+(location.port||80)+'/pco/callback';
 
   var DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],weekSeen=null,weekDirty=false;
@@ -673,7 +681,7 @@ __SETTINGS_JS__
     };
   });
   $('bPause').onclick=function(){setting('paused',!S.settings.paused)};
-  $('bStop').onclick=function(){if(confirm('Stop captions? Phones will stop receiving them.'))act('/api/stop')};
+  $('bStop').onclick=function(){sure('Stop captions? Phones will stop receiving them.','Stop captions',function(){act('/api/stop')})};
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};

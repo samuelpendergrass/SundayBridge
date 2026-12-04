@@ -25,7 +25,7 @@ API = f"https://{HOST}/services/v2"
 AUTHORIZE = f"https://{HOST}/oauth/authorize"
 TOKEN = f"https://{HOST}/oauth/token"
 KEYCHAIN = "Church Captions Planning Center sign-in"
-USER_AGENT = "ChurchCaptions (https://github.com/samuelpendergrass/RT-Transcription)"
+USER_AGENT = "ChurchCaptions (https://github.com/samuelpendergrass/SundayBridge)"
 
 
 class NotSignedIn(Exception):
