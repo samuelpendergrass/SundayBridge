@@ -19,6 +19,10 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.51.0 Phone page: the accent is the app's gradient or a color of your own, and the background is the soft
+         gradient or plain.
+  1.50.0 A second picture, the submark, and "Phone view logo/title": full logo with the language, or submark,
+         title and EN/ES. Replaces "Show the title next to the logo". Public phones need "Set up this campus".
   1.49.0 Settings has a Campuses page: the campuses on the server, with Remove, beside setup, campus files,
          the SSH key and the setup guide. It and Public link and relay sit just above Advanced settings.
   1.48.0 Phones say which language they show, and the captions card counts each. The public relay needs the
@@ -151,7 +155,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.49.0"
+__version__ = "1.51.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -253,9 +257,12 @@ DEFAULTS = {
     "church_name": "", "campus_name": "",  # shown at the top of the app's window
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
-    "accent": "#ff9a1f", "show_title": True, "logo_size": 36, "logo_plate": False,
+    "accent": "#ff9a1f", "logo_size": 36, "logo_plate": False,
+    "accent_style": "gradient",  # phone page highlights: the gradient, or "custom" (the accent color)
+    "background": "gradient",  # phone page background: the soft gradient, or "plain"
+    "phone_header": "logo",  # top of the phone page: "logo" (full logo) or "submark" (submark, title, EN/ES)
     # set by the logo upload itself (not editable through the settings API)
-    "logo_type": "", "logo_ver": 0,
+    "logo_type": "", "logo_ver": 0, "submark_type": "", "submark_ver": 0,
     # saved settings profiles: name -> {key: value} (edited only through /api/profile)
     "profiles": {},
     # private (not editable through the API)
@@ -287,7 +294,7 @@ SPEC = {
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
     "lyrics_on": ("bool",), "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
-    "accent": ("color",), "show_title": ("bool",),
+    "accent": ("color",), "accent_style": ("choice", ["gradient", "custom"]), "background": ("choice", ["gradient", "plain"]), "phone_header": ("choice", ["logo", "submark"]),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }
 
@@ -360,6 +367,8 @@ class Settings:
                         self.d[k] = v
                 if self.d.get("pause_label") == "♪ Music":
                     self.d["pause_label"] = ""  # the old default: phones no longer say "Music"
+                if "accent_style" not in saved and str(self.d["accent"]).lower() not in ("#ff9a1f", "#2458c9"):
+                    self.d["accent_style"] = "custom"  # a color picked before there was a choice stays
             except Exception as e:  # noqa: BLE001
                 print(f"Could not read {self.path.name} ({e}); using defaults.",
                       file=sys.stderr)
@@ -609,8 +618,11 @@ class Engine:
             "type": "status", "boot": self.pub_hub.boot,
             "live": self.state == "running" and bool(d["publish"]),
             "title": d["title"], "banner": d["banner"],
-            "accent": "#ff9a1f" if str(d["accent"]).lower() == "#2458c9" else d["accent"], "show_title": bool(d["show_title"]),
+            "accent": "#ff9a1f" if str(d["accent"]).lower() == "#2458c9" else d["accent"], "header": d["phone_header"],
+            "accent_style": d["accent_style"], "background": d["background"],
+            "show_title": d["phone_header"] == "submark",  # for a phone page older than "header"
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
+            "submark": f"submark?v={d['submark_ver']}" if d["submark_type"] else "",
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
             "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "show_guess_es": bool(d["show_guess_es"]), "pause_label": d["pause_label"].strip() or " ",
             "translate": d["translate"] != "off" and not self.trans_failed,
@@ -960,34 +972,39 @@ class App:
             settings, pco_cache or Path(settings.path).with_name("pco_times.json"))
         self.scheduler.dated = self.planning.windows
 
-    def logo(self):
-        """(bytes, mime) of the current logo, or None."""
-        mime = self.s.d.get("logo_type")
+    def image_path(self, kind):
+        """Where the "logo" or the "submark" is kept."""
+        return self.logo_path if kind == "logo" else self.logo_path.with_name("submark.dat")
+
+    def logo(self, kind="logo"):
+        """(bytes, mime) of the current logo or submark, or None."""
+        mime = self.s.d.get(f"{kind}_type")
         if not mime:
             return None
         try:
-            return self.logo_path.read_bytes(), mime
+            return self.image_path(kind).read_bytes(), mime
         except OSError:
             return None
 
-    def set_logo(self, data):
+    def set_logo(self, data, kind="logo"):
         if len(data) > MAX_LOGO:
-            raise ValueError("Logo must be under 2 MB.")
+            raise ValueError(f"The {kind} must be under 2 MB.")
         mime = sniff_image(data)
         if mime is None:
             raise ValueError("Please choose a PNG, JPEG, WebP, GIF or SVG image.")
-        tmp = self.logo_path.with_suffix(".tmp")
+        path = self.image_path(kind)
+        tmp = path.with_name(path.name + ".tmp")
         tmp.write_bytes(data)
-        tmp.replace(self.logo_path)
-        self.s.set_internal(logo_type=mime, logo_ver=int(time.time() * 1000))
+        tmp.replace(path)
+        self.s.set_internal(**{f"{kind}_type": mime, f"{kind}_ver": int(time.time() * 1000)})
         self.engine.after_settings({"logo"})
 
-    def clear_logo(self):
+    def clear_logo(self, kind="logo"):
         try:
-            self.logo_path.unlink()
+            self.image_path(kind).unlink()
         except OSError:
             pass
-        self.s.set_internal(logo_type="", logo_ver=int(time.time() * 1000))
+        self.s.set_internal(**{f"{kind}_type": "", f"{kind}_ver": int(time.time() * 1000)})
         self.engine.after_settings({"logo"})
 
     def state_for_menu(self):
@@ -1063,14 +1080,14 @@ def campus_action(app, body):
     return found
 
 
-def pick_logo(app):
-    """The Mac app's logo chooser (see relay_setup.choose_file)."""
+def pick_logo(app, kind="logo"):
+    """The Mac app's logo and submark chooser (see relay_setup.choose_file)."""
     if not app.local_key:
         raise ValueError("Choose the logo in the SundayBridge app.")
-    path = relay_setup.choose_file("Choose a logo image")
+    path = relay_setup.choose_file(f"Choose a {kind} image")
     if path is not None:
         with open(path, "rb") as f:
-            app.set_logo(f.read(MAX_LOGO + 1))
+            app.set_logo(f.read(MAX_LOGO + 1), kind)
 
 
 def sse_loop(h, hub, internal=False):
@@ -1119,10 +1136,10 @@ def send_json(h, code, obj):
     send(h, code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
 
 
-def send_logo(h, app):
-    lg = app.logo()
+def send_logo(h, app, kind="logo"):
+    lg = app.logo(kind)
     if not lg:
-        return send(h, 404, "No logo", "text/plain")
+        return send(h, 404, f"No {kind}", "text/plain")
     data, mime = lg
     # The URL carries a version number, so browsers and a tunnel may cache it.
     # "sandbox" stops any script in an SVG from running if opened directly.
@@ -1143,8 +1160,8 @@ def make_public_handler(app):
                     send(self, 200, VIEWER_HTML)
                 elif path == "/events":
                     sse_loop(self, app.pub_hub)
-                elif path == "/logo":
-                    send_logo(self, app)
+                elif path in ("/logo", "/submark"):
+                    send_logo(self, app, path[1:])
                 elif path == "/healthz":
                     send(self, 200, "ok", "text/plain")
                 else:
@@ -1248,8 +1265,8 @@ def make_operator_handler(app):
                     except (ValueError, KeyError, RuntimeError, ConnectionError,
                             planning.pco.NotSignedIn) as e:
                         send_json(self, 400, {"error": str(e)})
-                elif path == "/logo":
-                    send_logo(self, app)
+                elif path in ("/logo", "/submark"):
+                    send_logo(self, app, path[1:])
                 else:
                     send(self, 404, "Not found", "text/plain")
             except OSError:
@@ -1269,8 +1286,8 @@ def make_operator_handler(app):
                     return send_json(self, 413, {"error": "That file is too large (limit 2 MB)."})
                 raw = self.rfile.read(n) if n else b""
                 eng = app.engine
-                if path == "/api/logo":  # raw image bytes, not JSON
-                    app.set_logo(raw)
+                if path in ("/api/logo", "/api/submark"):  # raw image bytes, not JSON
+                    app.set_logo(raw, path[5:])
                     return send_json(self, 200, app.state())
                 body = json.loads(raw or b"{}")
                 if path == "/api/settings":
@@ -1311,10 +1328,10 @@ def make_operator_handler(app):
                     return send_json(self, 200, updates.check())
                 elif path == "/api/clear":
                     app.pub_hub.publish({"type": "clear"})
-                elif path == "/api/logo/pick":
-                    pick_logo(app)
-                elif path == "/api/logo/delete":
-                    app.clear_logo()
+                elif path in ("/api/logo/pick", "/api/submark/pick"):
+                    pick_logo(app, path.split("/")[2])
+                elif path in ("/api/logo/delete", "/api/submark/delete"):
+                    app.clear_logo(path.split("/")[2])
                 else:
                     return send(self, 404, "Not found", "text/plain")
                 send_json(self, 200, app.state())
@@ -1339,7 +1356,8 @@ VIEWER_HTML = r"""<!doctype html>
 <title>Live Captions</title>
 <link rel="icon" href="data:," id="fav">
 <style>
-:root{color-scheme:dark;--slot:75vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
+:root{color-scheme:dark;--slot:75vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed;--fill:linear-gradient(100deg,#6c27d9,#a8438f,#b4562c);--on-fill:#fff}
+html.solid{--fill:var(--accent);--on-fill:var(--on-accent)}
 *{box-sizing:border-box}
 html,body{margin:0}
 html{overflow-anchor:none}   /* only our own code moves the page */
@@ -1347,10 +1365,12 @@ body{min-height:100vh;color:var(--fg);font-family:ui-sans-serif,-apple-system,Bl
   background:radial-gradient(90% 55% at 100% 0%,rgba(109,40,217,.34),transparent 62%),radial-gradient(70% 50% at 0% 100%,rgba(124,58,237,.26),transparent 60%),var(--bg);background-attachment:fixed}
 header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:10px 12px;background:rgba(8,6,13,.72);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
 header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:linear-gradient(90deg,var(--violet),var(--accent) 70%,transparent)}
-#logo{display:none;width:auto;max-width:55vw;object-fit:contain;flex:none}
+#logo{display:none;width:auto;max-width:55vw;object-fit:contain;flex:0 1 auto;min-width:0}
+#logo.mark{flex:none;max-width:30vw}   /* the submark keeps its size; the title shortens instead */
 #logo.plate{box-sizing:content-box;background:#fff;padding:3px 8px;border-radius:8px}
 #title{font-weight:700;font-size:17px;letter-spacing:.01em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp{flex:1}
+@media (max-width:430px){header{gap:6px}header button{padding:6px 10px}}   /* room for the title beside the buttons */
 .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none;box-shadow:0 0 10px currentColor;color:var(--warn)}
 .dot.on{background:var(--ok);color:var(--ok)}
 button{font:inherit;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:6px 14px;min-width:44px;min-height:38px;cursor:pointer;transition:background .15s,border-color .15s}
@@ -1359,7 +1379,7 @@ button:hover,button:focus-visible{border-color:var(--accent);outline:none}
 .dd #lMenu{position:absolute;top:calc(100% + 6px);left:0;min-width:100%;display:flex;flex-direction:column;gap:2px;padding:4px;background:#17121f;border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 .dd #lMenu[hidden]{display:none}
 .dd #lMenu button{border:0;border-radius:10px;background:transparent;text-align:left;white-space:nowrap}
-.dd #lMenu button.on{background:var(--accent);color:#111;font-weight:600}
+.dd #lMenu button.on{background:var(--fill);color:var(--on-fill);font-weight:600}
 main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
@@ -1376,6 +1396,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   transition:top .35s cubic-bezier(.2,.8,.2,1),height .35s cubic-bezier(.2,.8,.2,1),opacity .3s}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @media (prefers-reduced-motion:reduce){.ln.e{animation:none}}
+html.plain body{background:var(--bg)}
 /* shown inside the operator's window, beside the other language (?embed=en or es) */
 html.embed{--slot:88vh;scrollbar-width:none}
 html.embed::-webkit-scrollbar{display:none}
@@ -1383,7 +1404,12 @@ html.embed body{background:transparent;min-height:0}
 html.embed header,html.embed #banner{display:none}
 html.embed main{max-width:none;padding:4px 6px calc(100vh - var(--slot)) 16px}
 html.embed #idle{font-size:13px;margin-top:20vh}
-#jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(255,154,31,.35),0 2px 12px rgba(0,0,0,.5)}
+#jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fill);color:var(--on-fill);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(124,58,237,.35),0 2px 12px rgba(0,0,0,.5)}
+/* a color of your own, in place of the gradient */
+html.solid header::after{background:linear-gradient(90deg,var(--accent) 70%,transparent)}
+html.solid #bar{background:var(--accent);box-shadow:0 0 12px var(--accent)}
+html.solid #banner{background:rgba(255,255,255,.06);border-color:var(--line);border-left-color:var(--accent)}
+html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
 </style>
 </head>
 <body>
@@ -1415,7 +1441,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
   var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,cw}
   var showGuess=true,showDots=true,breaks='natural',carry=null;   // carry: words already white that belong to the next line
   var dotsFor=0,SPANISH_WAIT=3500;     // the line the Spanish "\u2026" stands for; how long before English is shown instead
-  var lang='en',canTr=false,rows={};
+  var lang='en',canTr=false,rows={},shortLang=false;
   // inside the operator's window: one language, small text, and nothing is remembered
   var embed=((window.location&&location.search||'').match(/[?&]embed=(en|es)\b/)||[])[1]||'';
   if(embed)root.classList.add('embed');
@@ -1519,24 +1545,28 @@ html.embed #idle{font-size:13px;margin-top:20vh}
     return (0.299*r+0.587*g+0.114*b)>160?'#111111':'#ffffff';
   }
   function brand(ev){
+    // "submark": the submark, the title and EN/ES. Otherwise: the full logo and the language\u2019s name.
+    var small=ev.header==='submark',pic=small?ev.submark:ev.logo;
+    shortLang=small;langBtn();
     var t=ev.title||'';
     $('title').textContent=t;
     document.title=t||'Live Captions';
-    if(ev.logo){
-      if(logoEl.getAttribute('src')!==ev.logo){logoEl.src=ev.logo;fav.href=ev.logo}
+    var icon=ev.submark||ev.logo||'data:,';
+    if(fav.getAttribute('href')!==icon)fav.href=icon;
+    if(pic){
+      if(logoEl.getAttribute('src')!==pic)logoEl.src=pic;
       logoEl.alt=t;logoEl.style.display='block';
       logoEl.style.height=(ev.logo_size||36)+'px';
-      logoEl.className=ev.logo_plate?'plate':'';
-      $('title').style.display=(ev.show_title===false)?'none':'';
+      logoEl.className=(small?'mark':'')+(ev.logo_plate?' plate':'');
     }else{
-      logoEl.style.display='none';logoEl.removeAttribute('src');fav.href='data:,';
-      $('title').style.display='';
+      logoEl.style.display='none';logoEl.removeAttribute('src');
     }
-    if(ev.accent&&/^#[0-9a-f]{6}$/i.test(ev.accent)){
-      root.style.setProperty('--accent',ev.accent);
-      root.style.setProperty('--on-accent',onColor(ev.accent));
-      $('theme').setAttribute('content','#08060d');
-    }
+    $('title').style.display=(pic&&!small)?'none':'';   // with no picture the title stands in
+    var own=ev.accent_style==='custom'&&/^#[0-9a-f]{6}$/i.test(ev.accent||''),accent=own?ev.accent:'#ff9a1f';
+    root.classList.toggle('solid',own);
+    root.classList.toggle('plain',ev.background==='plain');
+    root.style.setProperty('--accent',accent);
+    root.style.setProperty('--on-accent',own?onColor(accent):'#1a0f00');
   }
 
   // ---- Spanish ------------------------------------------------------------------
@@ -1698,7 +1728,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
   function langBtn(){
     var b=$('lang');
     b.style.display=canTr?'':'none';
-    $('lName').textContent=lang==='es'?'Espa\u00f1ol':'English';
+    $('lName').textContent=shortLang?lang.toUpperCase():lang==='es'?'Espa\u00f1ol':'English';
     Array.prototype.forEach.call($('lMenu').children,function(o){o.className=o.getAttribute('data-l')===lang?'on':''});
     root.lang=(canTr&&lang==='es')?'es':'en';
   }
@@ -2184,13 +2214,26 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
           <button id="bLogoDel" style="margin-top:8px">Remove logo</button>
         </div>
       </div>
+      <label>Submark</label>
+      <div class="note">A small mark, used when the phone page shows submark and title.</div>
+      <div class="row" style="justify-content:flex-start;gap:12px">
+        <div class="logobox"><img id="submarkPrev" alt=""><span id="noSubmark" class="note">No submark</span></div>
+        <div>
+          <input type="file" id="submarkFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">
+          <button id="bSubmarkDel" style="margin-top:8px">Remove submark</button>
+        </div>
+      </div>
+      <label>Phone view logo/title</label>
+      <select data-k="phone_header"><option value="logo">Full logo</option><option value="submark">Submark and title</option></select>
       <label>Logo height <output id="lsv"></output> px</label>
-      <div class="note">How tall the logo is on phones.</div>
+      <div class="note">How tall the logo or submark is on phones.</div>
       <input type="range" data-k="logo_size" min="20" max="80" step="2">
       <label class="sw" style="margin-top:10px"><input type="checkbox" data-k="logo_plate"> White background behind the logo</label>
       <div class="note">Helps a dark logo show up on the dark page.</div>
-      <label class="sw" style="margin-top:8px"><input type="checkbox" data-k="show_title"> Show the title text next to the logo</label>
-      <div class="note">Untick if the logo already includes the name. The title always shows when there is no logo.</div>
+      <label>Background</label>
+      <select data-k="background"><option value="gradient">Gradient</option><option value="plain">Plain</option></select>
+      <label>Accent</label>
+      <select data-k="accent_style"><option value="gradient">Gradient</option><option value="custom">Custom color</option></select>
       <label>Accent color</label>
       <div class="note">Highlight color on the phone page: top line, banner and "Jump to live" button.</div>
       <input type="color" data-k="accent" style="width:64px;height:36px;padding:2px">
@@ -2347,6 +2390,9 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     img.style.display=has?'block':'none';
     $('noLogo').style.display=has?'none':'block';
     $('bLogoDel').disabled=!has;
+    var sm=!!S.submark_type,simg=$('submarkPrev'),su='/submark?v='+S.submark_ver;
+    if(sm){if(simg.getAttribute('src')!==su)simg.src=su}else simg.removeAttribute('src');
+    simg.style.display=sm?'block':'none';$('noSubmark').style.display=sm?'none':'block';$('bSubmarkDel').disabled=!sm;
     var isFile=S.source==='file';
     $('devBox').style.display=isFile?'none':'block';
     $('fileBox').style.display=isFile?'block':'none';
@@ -2575,17 +2621,17 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   $('bStop').onclick=act('/api/stop');$('bRestart').onclick=act('/api/restart');
   $('bClear').onclick=function(){$('lines').textContent='';act('/api/clear')()};
 
-  $('logoFile').onchange=function(){
+  ['logo','submark'].forEach(function(kind){$(kind+'File').onchange=function(){
     var f=this.files[0];this.value='';
     if(!f)return;
-    if(f.size>2*1024*1024){msg('Logo must be under 2 MB.');return}
+    if(f.size>2*1024*1024){msg('The picture must be under 2 MB.');return}
     msg('');
-    fetch('/api/logo',{method:'POST',
+    fetch('/api/'+kind,{method:'POST',
       headers:{'X-Requested-With':'operator','Content-Type':'application/octet-stream'},body:f})
       .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})
       .then(applyState).catch(function(e){msg(e.message)});
-  };
-  $('bLogoDel').onclick=act('/api/logo/delete');
+  }});
+  $('bLogoDel').onclick=act('/api/logo/delete');$('bSubmarkDel').onclick=act('/api/submark/delete');
 
   function updatePause(){
     var b=$('bPause'),p=!!S.paused;

@@ -107,7 +107,17 @@ app.local_key = ""
 
 # every setting on the operator page can be changed in the app too
 in_app = set(re.findall(r'data-k="(\w+)"', app_page.APP_HTML))
-other = {"schedule_on"}  # the tick box on the Schedule tab
+other = {"schedule_on", "phone_header", "accent_style", "background"}  # the Schedule tick box; button pairs
+for key in ("phone_header", "accent_style", "background"):
+    values = set(re.findall(f'data-set="{key}" data-val="(\\w+)"', app_page.APP_HTML))
+    assert values == set(server.SPEC[key][1]), (key, values)
+
+# a color picked before there was a choice is kept; the default becomes the gradient
+for saved, style in (('{"accent": "#00aa55"}', "custom"), ('{"accent": "#ff9a1f"}', "gradient"),
+                     ('{"accent": "#00aa55", "accent_style": "gradient"}', "gradient")):
+    p = tmp / "accent.json"
+    p.write_text(saved)
+    assert server.Settings(p).d["accent_style"] == style, saved
 assert set(re.findall(r'data-k="(\w+)"', server.OPERATOR_HTML)) - in_app <= other
 assert "__SETTINGS" not in app_page.APP_HTML and "__GEAR__" not in app_page.APP_HTML
 assert all(f'data-area="{k}"' in app_page.APP_HTML for k, _ in app_settings.AREAS)
