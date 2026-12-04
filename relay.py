@@ -97,7 +97,7 @@ class Relay:
             else:
                 self.expected_since = None
             wanted = (self.hub.status or {}).get("logo")
-            return {"viewers": self.hub.count(),
+            return {"viewers": self.hub.count(), "viewers_es": self.hub.count_es(),
                     "need_logo": bool(wanted) and (not self.logo or self.logo[0] != wanted)}
 
     def watch(self):

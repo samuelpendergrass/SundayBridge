@@ -160,8 +160,8 @@ __SETTINGS_CSS__</style>
     <div class="box" id="onPhones" style="flex:1 1 160px">
       <div class="head"><h2><span id="onPhonesTitle">On phones now</span><span id="watchCount"> · <b id="phones">0</b> watching</span></h2><button class="btn" id="bClear">Clear screen</button></div>
       <div id="feeds">
-        <div class="feed"><h3>English<span id="lagEn"></span></h3><iframe id="feedEn" title="English, as phones show it"></iframe></div>
-        <div class="feed" id="feedEsBox"><h3>Spanish<span id="lagEs"></span></h3><iframe id="feedEs" title="Spanish, as phones show it"></iframe></div>
+        <div class="feed"><h3>English<span id="countEn"></span><span id="lagEn"></span></h3><iframe id="feedEn" title="English, as phones show it"></iframe></div>
+        <div class="feed" id="feedEsBox"><h3>Spanish<span id="countEs"></span><span id="lagEs"></span></h3><iframe id="feedEs" title="Spanish, as phones show it"></iframe></div>
       </div>
       <div id="heard">
         <div class="line" id="langs" aria-hidden="true"><time></time><span class="en">English</span><span class="es">Spanish</span></div>
@@ -248,6 +248,11 @@ __SETTINGS__
   function paintWatching(){
     var n=S.engine.viewers||0;
     $('phones').textContent=n;
+    // beside each column; left out when an older public relay can't tell the languages apart
+    var es=S.engine.viewers_es,two=S.settings.translate!=='off';
+    var known=!two||typeof es==='number';
+    $('countEn').textContent=known?' · '+(two?Math.max(0,n-es):n)+' watching':'';
+    $('countEs').textContent=known&&two?' · '+es+' watching':'';
   }
   // the ring (the dot in the slim view) glows with the sound coming in
   function paintLevel(){

@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.48.0 Phones say which language they show, and the captions card counts each. The public relay needs the
+         new files first ("Set up this campus"); until then only the total is shown.
   1.47.0 The app's captions card shows latency beside English and Spanish: from when a line's last words
          were heard to when it was posted, averaged over the last 5 lines. Needs live.py 1.9.13.
   1.46.1 Spanish phones: a line no longer rises in as English and then swaps to Spanish. It rises once, when
@@ -147,7 +149,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.47.0"
+__version__ = "1.48.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -470,16 +472,20 @@ class Hub:
         self.clients = set()
         self.internal = set()  # subscribers that are not phones (the relay feed)
         self.remote = 0        # phones connected to the public relay
+        self.remote_es = 0     # ... of them showing Spanish; None when the relay is too old to say
+        self.spanish = set()   # subscribers showing Spanish
         self.backlog = deque(maxlen=backlog)
         self.tbacklog = deque(maxlen=backlog)  # Spanish for the sentences above
         self.status = None
         self.seq = 0
         self.boot = secrets.token_hex(4)
 
-    def subscribe(self, internal=False):
+    def subscribe(self, internal=False, spanish=False):
         q = queue.Queue(maxsize=300)
         with self.lock:
             self.clients.add(q)
+            if spanish:
+                self.spanish.add(q)
             if internal:
                 self.internal.add(q)
             if self.status:
@@ -494,6 +500,7 @@ class Hub:
         with self.lock:
             self.clients.discard(q)
             self.internal.discard(q)
+            self.spanish.discard(q)
 
     def publish(self, ev):
         with self.lock:
@@ -522,6 +529,13 @@ class Hub:
     def count(self):
         with self.lock:
             return len(self.clients - self.internal) + self.remote
+
+    def count_es(self):
+        """How many of count() show Spanish, or None when that is not known."""
+        with self.lock:
+            if self.remote and self.remote_es is None:
+                return None
+            return len(self.spanish - self.internal) + (self.remote_es if self.remote else 0)
 
 
 # --------------------------------------------------------------------------
@@ -584,7 +598,8 @@ class Engine:
                 "pending_restart": self.pending_restart,
                 "avg_lag": None if avg is None else round(avg, 2),
                 "warning": self.warning,
-                "viewers": self.pub_hub.count()}
+                "viewers": self.pub_hub.count(),
+                "viewers_es": self.pub_hub.count_es()}
 
     def push_status(self):
         d = self.s.d
@@ -1057,7 +1072,9 @@ def sse_loop(h, hub, internal=False):
     h.send_header("X-Accel-Buffering", "no")
     h.send_header("Connection", "keep-alive")
     h.end_headers()
-    q = hub.subscribe(internal)
+    # a phone says which language it shows, so each can be counted
+    spanish = not internal and "lang=es" in h.path.partition("?")[2].split("&")
+    q = hub.subscribe(internal, spanish)
     try:
         h.wfile.write(b"retry: 2000\n\n")
         h.wfile.flush()
@@ -1687,6 +1704,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
     lang=t;
     try{localStorage.setItem('lang',lang)}catch(e){}
     part.textContent='';dropAllProv();langBtn();paintAll();
+    if(!embed&&feed&&feed.close){feed.close();connect()}   // reconnect so this phone is counted under its language
   };
 
   function refreshIdle(){idle.style.display=(log.children.length||live)?'none':'block'}
@@ -1734,7 +1752,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       });
     }else if(ev.type==='final'){
       var es=canTr&&lang==='es';
-      dotsFor=es&&ev.text&&showDots?ev.seq:0;
+      dotsFor=es&&ev.text&&showDots&&ev.seq>lastSeq?ev.seq:0;
       part.textContent=dotsFor?'\u2026':'';        // Spanish: the dots stay until its words are here
       var pv2=null;
       if(ev.id!=null){
@@ -1772,8 +1790,9 @@ html.embed #idle{font-size:13px;margin-top:20vh}
     markFocus();
     if(stick)toSlot(true);
   }
+  var feed=null;
   function connect(){
-    var es=new EventSource(embed?'phone-events':'events');
+    var es=feed=new EventSource(embed?'phone-events':'events'+(lang==='es'?'?lang=es':''));
     es.onopen=function(){$('dot').className='dot on'};
     es.onerror=function(){$('dot').className='dot'};
     es.onmessage=function(m){try{handle(JSON.parse(m.data))}catch(e){}};

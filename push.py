@@ -102,6 +102,8 @@ class Pusher:
         self.need_logo = bool(reply.get("need_logo"))
         if "logo" in body:
             self.logo_sent = body["logo"]["url"]
+        es = reply.get("viewers_es")  # an older relay does not say
+        hub.remote_es = None if es is None else int(es)
         hub.remote = int(reply.get("viewers", 0))
         self.status = "connected"
 
@@ -110,6 +112,7 @@ class Pusher:
             self.app.pub_hub.unsubscribe(self.q)
             self.q = None
         self.app.pub_hub.remote = 0
+        self.app.pub_hub.remote_es = 0
 
     def run_forever(self):
         while not self._quit.is_set():
