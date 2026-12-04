@@ -229,7 +229,7 @@ The same server with a menu bar icon and its own window. In the project folder, 
 - Operator controls work on this Mac only. To use the operator page from another computer, run
   `server.py` instead.
 - The window has Dashboard and Schedule, and a gear menu for Settings: Appearance, Public link and
-  relay, Audio and lyrics, Planning Center, Schedule, Advanced settings, About, and Quit. Everything
+  relay, Audio, Lyrics, Planning Center, Schedule, Advanced settings, About, and Quit. Everything
   on the operator page can be set there.
 - "Check for updates" (About) asks GitHub through this Mac's own Git sign-in, the one `git pull`
   uses, so no extra key is needed. It only looks; update with `git pull`.
@@ -242,7 +242,7 @@ run `deploy_relay.py` again outside service times.
 
 ## Song lyrics from AbleSet (server 1.29.0)
 
-Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, Audio and lyrics, type the address
+Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, Lyrics, type the address
 of the AbleSet computer (for example `playback.local` or its IP address).
 
 - While a lyric line is up and the song is playing, phones show the line instead of captions. What was

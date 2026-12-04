@@ -5,7 +5,7 @@ function, so it uses that page's S (state), P (Planning Center), api, h, render 
 """
 
 # (id, name) in the order of the gear menu and the side panel
-AREAS = (("appearance", "Appearance"), ("link", "Public link and relay"), ("audio", "Audio and lyrics"),
+AREAS = (("appearance", "Appearance"), ("link", "Public link and relay"), ("audio", "Audio"), ("lyrics", "Lyrics"),
          ("planning", "Planning Center"), ("schedule", "Schedule"), ("advanced", "Advanced settings"),
          ("about", "About"))
 
@@ -169,13 +169,17 @@ AUDIO = _area(
                 _range("threshold_db", -80, -10, 1)),
          '<div class="row"><button type="button" class="btn" id="bMon">Monitor input only</button>'
          '<span class="hint">Shows the meters without making captions.</span></div>'),
-    _box("Song lyrics from AbleSet",
+    )
+
+LYRICS = _area(
+    "lyrics",
+    '<div class="hint">While a lyric line is up, phones show it instead of captions.</div>',
+    _box("AbleSet",
          '<label class="field"><b>AbleSet computer\'s address</b><small id="lyricsNote"></small>'
-         + _text("lyrics_host", 'id="lyricsHost" maxlength="80" placeholder="Blank = no lyrics"') + '</label>',
-         '<label class="field" id="lyricsTrackRow"><b>Lyrics track</b><small>Which version phones see.</small>'
-         '<select id="lyricsTrack"></select></label>',
-         '<label class="field" id="lyricsEsRow"><b>Spanish lyrics track</b><small id="lyricsEsNote"></small>'
-         '<select id="lyricsEs"></select></label>'))
+         + _text("lyrics_host", 'id="lyricsHost" maxlength="80" placeholder="Blank = no lyrics"') + '</label>'),
+    _box("Lyrics tracks",
+         '<label class="field"><b>English track</b><small id="lyricsEnNote"></small><select id="lyricsTrack"></select></label>',
+         '<label class="field"><b>Spanish track</b><small id="lyricsEsNote"></small><select id="lyricsEs"></select></label>'))
 
 PLANNING = _area(
     "planning",
@@ -332,7 +336,7 @@ ABOUT = _area(
 HTML = ('<section class="page" id="set"><nav id="side" aria-label="Settings areas">' + _menu("") + '</nav><div id="panels">'
         '<div id="setError" role="alert"></div><div id="setWarn"></div>'
         '<button class="pill" id="bRestart" style="display:none;align-self:flex-start">Restart to apply changes</button>'
-        + APPEARANCE + LINK + AUDIO + PLANNING + SCHEDULE + ADVANCED + ABOUT + "</div></section>")
+        + APPEARANCE + LINK + AUDIO + LYRICS + PLANNING + SCHEDULE + ADVANCED + ABOUT + "</div></section>")
 
 JS = r"""
   // ---- the gear menu and the side panel -----------------------------------

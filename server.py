@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.36.0 Lyrics has its own Settings page: AbleSet's address and the English and Spanish tracks being
+         listened to. "Audio and lyrics" is now "Audio".
   1.35.0 The app has a gear menu: Settings with a side panel (Appearance, Public link and relay, Audio
          and lyrics, Planning Center, Schedule, Advanced settings, About) and Quit, a gradient button. Every setting can be
          changed in the app; the operator page is for browsers only again. About checks for updates.
@@ -113,7 +115,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.35.0"
+__version__ = "1.36.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64

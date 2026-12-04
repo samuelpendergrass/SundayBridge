@@ -403,23 +403,7 @@ __SETTINGS__
     else if(P&&!P.signed_in&&P.links.length)bad.push('Planning Center is signed out.');
     $('warnings').textContent=bad.join(' ');
     renderPlanning();renderWeekly();renderSettings();
-    var ly=S.lyrics,sel=$('lyricsTrack');
-    $('lyricsNote').textContent=ly.note;
-    $('lyricsTrackRow').style.display=ly.tracks.length?'':'none';
-    if(document.activeElement!==sel&&sel.getAttribute('data-for')!==ly.tracks.join()+'|'+ly.track){
-      sel.setAttribute('data-for',ly.tracks.join()+'|'+ly.track);sel.textContent='';
-      ly.tracks.forEach(function(t){sel.appendChild(h('option',{value:t,text:t}))});
-      sel.value=ly.track;
-    }
-    var es=$('lyricsEs'),esKey=ly.tracks.join()+'|'+(S.settings.lyrics_track_es||'')+'|'+ly.track_es;
-    $('lyricsEsRow').style.display=ly.tracks.length?'':'none';
-    $('lyricsEsNote').textContent=ly.note_es;
-    if(document.activeElement!==es&&es.getAttribute('data-for')!==esKey){
-      es.setAttribute('data-for',esKey);es.textContent='';
-      es.appendChild(h('option',{value:'',text:'Automatic'+(!S.settings.lyrics_track_es&&ly.track_es?' ('+ly.track_es+')':'')}));
-      ly.tracks.forEach(function(t){es.appendChild(h('option',{value:t,text:t}))});
-      es.value=S.settings.lyrics_track_es||'';
-    }
+    renderLyrics();
     var shown=!!S.settings.publish,paused=!!S.settings.paused;
     $('bPause').style.display=kind()==='live'?'':'none';
     $('bPause').textContent=paused?'Unmute captions':'Mute captions';
@@ -429,6 +413,26 @@ __SETTINGS__
     $('onPhonesTitle').textContent=shown?'On phones now':'Not sent to phones · captions heard';
     $('onPhones').style.display=(kind()==='ready')?'none':'flex';
     $('vFull').setAttribute('aria-pressed',view==='full');$('vSlim').setAttribute('aria-pressed',view==='slim');
+  }
+  // the track names stay listed before AbleSet answers, so it is clear what will be listened to
+  function trackList(id,names,saved,using){
+    var sel=$(id),key=JSON.stringify([names,saved,using]);
+    // a list in use is left alone, unless it is still empty (tabbing on from the address lands here)
+    if(sel.getAttribute('data-for')===key||(document.activeElement===sel&&sel.options.length>1))return;
+    sel.setAttribute('data-for',key);sel.textContent='';
+    sel.appendChild(h('option',{value:'',text:'Automatic'+(!saved&&using?' ('+using+')':'')}));
+    names.forEach(function(t){sel.appendChild(h('option',{value:t,text:t}))});
+    if(saved&&names.indexOf(saved)<0)sel.appendChild(h('option',{value:saved,text:saved+' (not found)'}));
+    sel.value=saved;
+  }
+  function renderLyrics(){
+    var ly=S.lyrics,found=ly.tracks.length;
+    $('lyricsNote').textContent=ly.note;
+    trackList('lyricsTrack',ly.tracks,S.settings.lyrics_track||'',ly.track);
+    trackList('lyricsEs',ly.tracks,S.settings.lyrics_track_es||'',ly.track_es);
+    var wait=ly.on?'Track names appear once AbleSet sends them.':'Enter the AbleSet address to see its tracks.';
+    $('lyricsEnNote').textContent=!found?wait:ly.track?'Listening to: '+ly.track:'No track picked.';
+    $('lyricsEsNote').textContent=!found?wait:(ly.track_es?'Listening to: '+ly.track_es+'. ':'')+ly.note_es;
   }
   function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule()}
   function renderLines(){
