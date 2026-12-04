@@ -150,6 +150,21 @@ def main():
     assert all(len(e["keys"]) == 1 for e in evs if e["type"] == "translation"), evs
     app.s.update({"translate_group": True})
 
+    # matching the English: no grouping, and it takes effect on the next line without a restart
+    eng._load_translator()
+    for n, choice in enumerate(("chunks", "rows")):
+        app.s.update({"spanish_breaks": choice})
+        drain(q)
+        eng._emit({"type": "final", "id": 62 + 2 * n, "text": "One thing.", "t": 0, "lag": 0})
+        eng._emit({"type": "final", "id": 63 + 2 * n, "text": "and another.", "t": 0, "lag": 0})
+        assert wait_for(lambda: sum(e["type"] == "translation" for e in list(q.queue)) >= 2)
+        evs = drain(q)
+        assert not any(e.get("cont") for e in evs if e["type"] == "final"), evs
+        assert all(len(e["keys"]) == 1 for e in evs if e["type"] == "translation"), evs
+    eng.push_status()
+    assert app.pub_hub.status["spanish_breaks"] == "rows"
+    app.s.update({"spanish_breaks": "natural"})
+
     # a capitalized continuation (Whisper with context) is joined by the cut-off mark
     eng._load_translator()
     drain(q)

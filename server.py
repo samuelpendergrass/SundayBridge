@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.46.0 A "Spanish line breaks" setting: Natural, Match English chunks, or Match English rows.
   1.45.0 Captions started by hand are titled Live Captions, not the next plan. A Live captions switch
          replaces Mute captions, the ring turns into Stop on hover, and the captions card is headed with
          the watching count and Clear screen. English and Spanish each run in their own column, drawn by
@@ -141,7 +142,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.45.0"
+__version__ = "1.46.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -226,6 +227,7 @@ DEFAULTS = {
     # Spanish translation: "off", "marian" or "llm" (see translate.py)
     "translate": "off", "translate_model": "", "translate_glossary": "",
     "translate_group": True,
+    "spanish_breaks": "natural",  # or "chunks" or "rows": laid out like the English
     # weekly start/stop times (see schedule.py)
     "schedule_on": False, "schedule": [],
     # Planning Center (see planning.py); the sign-in itself is kept in the Keychain, not here
@@ -271,7 +273,7 @@ SPEC = {
     "blocklist": ("str",), "corrections": ("str",),
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_glossary": ("str",),
-    "translate_group": ("bool",),
+    "translate_group": ("bool",), "spanish_breaks": ("choice", ["natural", "chunks", "rows"]),
     "show_guess": ("bool",), "show_guess_es": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
@@ -588,7 +590,8 @@ class Engine:
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
             "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "show_guess_es": bool(d["show_guess_es"]), "pause_label": d["pause_label"].strip() or " ",
-            "translate": d["translate"] != "off" and not self.trans_failed})
+            "translate": d["translate"] != "off" and not self.trans_failed,
+            "spanish_breaks": d["spanish_breaks"]})
 
     def _set_state(self, state, error=""):
         self.state, self.error = state, error
@@ -872,6 +875,8 @@ class Engine:
         if publish:
             pev = {"type": ev["type"], "text": text, "id": ev.get("id")}
         if ev["type"] == "final" and text and worker and groups:
+            # matching the English means one piece of Spanish for each piece of English
+            groups.enabled = bool(self.s.d["translate_group"]) and self.s.d["spanish_breaks"] == "natural"
             grp, cont = groups.add(text, ev.get("cont", False))
             if pev is not None and cont:
                 pev["cont"] = True  # tells the phone this line continues the one above
@@ -1369,7 +1374,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       music=$('music'),bar=$('bar'),spacer=$('spacer'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24,curBatch=0,batchNo=0;
   var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,cw}
-  var showGuess=true,showDots=true,carry=null;   // carry: words already white that belong to the next line
+  var showGuess=true,showDots=true,breaks='natural',carry=null;   // carry: words already white that belong to the next line
   var lang='en',canTr=false,rows={};
   // inside the operator's window: one language, small text, and nothing is remembered
   var embed=((window.location&&location.search||'').match(/[?&]embed=(en|es)\b/)||[])[1]||'';
@@ -1501,10 +1506,12 @@ html.embed #idle{font-size:13px;margin-top:20vh}
     var es=canTr&&lang==='es';
     // a line that continues the one above is folded into it while the Spanish is shown
     r.p.style.display=(es&&(r.hide||(r.cont&&!r.late)))?'none':'';
-    var txt=(es&&r.es)?r.es:r.en,key=((es&&r.es)?'es|':'en|')+txt;
+    var txt=(es&&r.es)?r.es:r.en,key=((es&&r.es)?'es|'+breaks+'|':'en|')+txt;
     if(r.key!==key){                    // rows already showing this text are left exactly as they are
       r.key=key;
-      renderRows(r.p,(txt||'').split(/\s+/).filter(Boolean),r.animFrom==null?1e9:r.animFrom);
+      var words=(txt||'').split(/\s+/).filter(Boolean);
+      var like=(es&&r.es&&breaks==='rows')?matchRows(words,rowsOf((r.en||'').split(/\s+/).filter(Boolean),true)):null;
+      renderRows(r.p,words,r.animFrom==null?1e9:r.animFrom,like);
     }
     r.animFrom=null;
     r.p.className=(es&&!r.es)?'wait':'';  // English, dimmed, until the Spanish arrives
@@ -1525,6 +1532,27 @@ html.embed #idle{font-size:13px;margin-top:20vh}
     if(done&&n>1&&rows[n-1].length<MINW&&rows[n-2].length+rows[n-1].length<=MAXW+3){rows[n-2]=rows[n-2].concat(rows.pop())}
     return rows;
   }
+  // Spanish in as many rows as the English has, each taking about the same share of the sentence,
+  // and ending at a comma or full stop where one is close.
+  function matchRows(words,english){
+    var n=Math.min(english.length,words.length);
+    if(n<2)return words.length?[words]:[];
+    var lens=english.slice(0,n).map(function(r){return r.join(' ').length});
+    var total=lens.reduce(function(a,b){return a+b},0);
+    var at=[],run=0;words.forEach(function(w){run+=w.length+1;at.push(run)});
+    var out=[],start=0,acc=0;
+    for(var k=0;k<n-1;k++){
+      acc+=lens[k];
+      var want=acc/total*run,best=start,score=1e9;
+      for(var i=start;i<=words.length-(n-k);i++){
+        var s=Math.abs(at[i]-want)-(/[,.;:?!\u2026\u2014]$/.test(words[i])?6:0);
+        if(s<score){score=s;best=i}
+      }
+      out.push(words.slice(start,best+1));start=best+1;
+    }
+    out.push(words.slice(start));
+    return out;
+  }
   // A batch is a set of rows that rise in together. The newest batch is what the bar marks.
   function stamp(d,b,quiet){
     if(quiet)return;
@@ -1532,8 +1560,8 @@ html.embed #idle{font-size:13px;margin-top:20vh}
     if(!reduce)d.className='ln e';
   }
   // Rebuild a whole line (Spanish, or a language switch). Rows from animFrom on rise in together.
-  function renderRows(p,words,animFrom){
-    var rs=rowsOf(words,true),b=0;
+  function renderRows(p,words,animFrom,given){
+    var rs=given||rowsOf(words,true),b=0;
     rs.forEach(function(r,i){
       var t=r.join(' '),old=p.children[i];
       if(old&&old.textContent===t)return;
@@ -1646,7 +1674,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       showDots=ev.show_guess_es!==false;
       if(!((ev.translate&&lang==='es')?showDots:showGuess))part.textContent='';
       live=!!ev.live;
-      canTr=!!ev.translate;langBtn();paintAll();
+      canTr=!!ev.translate;breaks=ev.spanish_breaks||'natural';langBtn();paintAll();
       brand(ev);
       music.textContent=(ev.pause_label||'').trim();
       music.style.display=ev.paused&&music.textContent?'block':'none';
@@ -2022,6 +2050,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <div class="note">Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.</div>
       <textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos&#10;Pastor Jon =&gt; Pastor Jon"></textarea>
       <label class="sw"><input type="checkbox" data-k="translate_group"> Retranslate the whole sentence when a line continues (smoother Spanish)</label>
+      <label>Spanish line breaks</label>
+      <select data-k="spanish_breaks"><option value="natural">Natural</option><option value="chunks">Match English chunks</option><option value="rows">Match English rows</option></select>
       <div class="note">On: when a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish text may change.</div>
       <div class="note">With a translator on, phones get an English / Español switch. Spanish follows the English by a moment; until then it shows dimmed.</div>
     </div>

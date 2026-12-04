@@ -123,6 +123,15 @@ send({type:'final',id:1,seq:1,text:'Hello there everyone today.'});snap();
 send({type:'translation',keys:[1],seq:1,text:'Hola a todos hoy.'});snap();
 send({type:'status',live:true,translate:true,show_guess_es:false});
 send({type:'partial',id:2,text:'and more'});snap();
+send({type:'status',live:true,translate:true,spanish_breaks:'rows'});
+var en='This morning we are going to read from the first chapter of John, where the light shines.';
+send({type:'final',id:3,seq:3,text:en});
+var count=function(){var p=document.querySelectorAll('#log p');return Array.prototype.map.call(p[p.length-1].children,function(d){return d.textContent})};
+var enRows=count();
+send({type:'translation',keys:[3],seq:3,text:'Esta ma\u00f1ana vamos a leer del primer cap\u00edtulo de Juan, donde la luz brilla en las tinieblas.'});
+var matched=count();
+send({type:'status',live:true,translate:true,spanish_breaks:'natural'});
+out.push({en:enRows,matched:matched,natural:count()});
 var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify(out);document.body.appendChild(pre);
 },50);
 </script>"""
@@ -172,6 +181,9 @@ def main():
     assert e[1]["log"][0].startswith("wait|Hello there everyone today.") and e[1]["guess"] == "", e[1]
     assert e[2]["log"][0].startswith("|Hola a todos hoy."), e[2]
     assert e[3]["guess"] == "", e[3]   # the Spanish "…" has its own setting
+    m = e[4]  # "Match English rows": as many rows as the English, no words lost, and back again
+    assert len(m["matched"]) == len(m["en"]) > 1, m
+    assert " ".join(m["matched"]) == " ".join(m["natural"]) and m["matched"] != m["natural"], m
     # A white row never changes: the final only adds what follows, refreshes leave rows alone, and the bar
     # covers exactly the newest batch of rows
     h4 = server.VIEWER_HTML.replace("<script>", STUB + "<script>", 1).replace("</body>", STABLE_DRIVE + "</body>", 1)
