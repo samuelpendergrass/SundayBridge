@@ -68,7 +68,7 @@ def _when(t, now):
     day = DAY_NAMES[t.weekday()]
     if abs((t.date() - now.date()).days) > 6:
         day += f" {t:%b} {t.day}"
-    return f"{day} {t:%H:%M}"
+    return f"{day} {t.hour % 12 or 12}:{t:%M %p}"
 
 
 class Scheduler:

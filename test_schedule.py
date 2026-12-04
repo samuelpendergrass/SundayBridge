@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert down() and sch.status() == "Schedule is off."
     s.update({"schedule_on": True})
     sch.tick()
-    assert down() and sch.status() == "Next: Sun 09:45 to Sun 11:30."
+    assert down() and sch.status() == "Next: Sun 9:45 AM to Sun 11:30 AM."
 
     now[0] = at(6, "09:45")
     sch.tick()
