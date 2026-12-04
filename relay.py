@@ -71,7 +71,7 @@ class Relay:
         self.session = None
         self.seen = None
         self.expected_since = None
-        self.logo = None  # (url in the status event, bytes, mime)
+        self.images = {}  # "logo" / "submark" -> (url in the status event, bytes, mime)
 
     def authorized(self, header):
         return hmac.compare_digest(header.encode(), f"Bearer {self.token}".encode())
@@ -85,9 +85,10 @@ class Relay:
             if body.get("reset"):
                 self.hub.forget_lines()
             self.seen = self.clock()
-            logo = body.get("logo")
-            if logo:
-                self.logo = (str(logo["url"]), base64.b64decode(logo["data"]), str(logo["mime"]))
+            for kind in ("logo", "submark"):
+                image = body.get(kind)
+                if image:
+                    self.images[kind] = (str(image["url"]), base64.b64decode(image["data"]), str(image["mime"]))
             for ev in body.get("events") or []:
                 self.hub.publish(ev)
             health = body.get("health") or {}
@@ -96,9 +97,12 @@ class Relay:
                     self.expected_since = self.clock()
             else:
                 self.expected_since = None
-            wanted = (self.hub.status or {}).get("logo")
-            return {"viewers": self.hub.count(), "viewers_es": self.hub.count_es(),
-                    "need_logo": bool(wanted) and (not self.logo or self.logo[0] != wanted)}
+            reply = {"viewers": self.hub.count(), "viewers_es": self.hub.count_es()}
+            for kind in ("logo", "submark"):
+                wanted = (self.hub.status or {}).get(kind)
+                have = self.images.get(kind)
+                reply["need_" + kind] = bool(wanted) and (not have or have[0] != wanted)
+            return reply
 
     def watch(self):
         """Tell phones captions stopped being live when the Mac goes quiet."""
@@ -135,8 +139,9 @@ def make_handler(relay):
                     self.close_connection = True
                     server.sse_loop(self, relay.hub)
                     self.close_connection = True
-                elif path == "/logo" and relay.logo:
-                    server.send(self, 200, relay.logo[1], relay.logo[2],
+                elif path[1:] in relay.images:
+                    _, data, mime = relay.images[path[1:]]
+                    server.send(self, 200, data, mime,
                                 {"Cache-Control": "public, max-age=86400",
                                  "X-Content-Type-Options": "nosniff",
                                  "Content-Security-Policy": "sandbox"})

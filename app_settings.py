@@ -97,6 +97,16 @@ def _range(key, low, high, step):
     return f'<input type="range" data-k="{key}" min="{low}" max="{high}" step="{step}">'
 
 
+def _picture(kind, name, note):
+    """A logo or submark: a preview, and choosing or removing it."""
+    cap = kind.capitalize()
+    return (f'<div class="field"><b>{name}</b><small>{note} PNG, JPEG, WebP, GIF or SVG, under 2 MB.</small>'
+            f'<div class="row"><div class="logobox"><img id="{kind}Prev" alt="{name}"><span id="no{cap}" class="hint">No {kind}</span></div>'
+            f'<input type="file" id="{kind}File" aria-label="Choose a {kind}" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">'
+            f'<button type="button" class="btn" id="b{cap}Pick" style="display:none">Choose {kind}</button>'
+            f'<button type="button" class="btn" id="b{cap}Del">Remove {kind}</button></div></div>')
+
+
 def _area(key, *parts):
     title = dict(AREAS)[key]
     return f'<div class="area" data-area="{key}"><h1>{title}</h1>{"".join(parts)}</div>'
@@ -109,14 +119,18 @@ def _box(title, *parts, ident=""):
 
 APPEARANCE = _area(
     "appearance",
-    _box("This window",
+    _box("Views",
          '<div class="item"><span class="k">Live view</span><span class="v">Full shows the ring; Slim is one row</span>'
          '<span class="seg" role="group" aria-label="Live view" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006">'
          '<button id="vFull">Full</button><button id="vSlim">Slim</button></span></div>',
+         '<div class="item"><span class="k">Phone view logo/title</span>'
+         '<span class="v">Full logo, or the submark with the title and EN/ES</span>'
+         '<span class="seg" role="group" aria-label="Phone view logo/title" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006">'
+         '<button id="vLogo" data-header="logo">Full logo</button><button id="vSubmark" data-header="submark">Submark</button></span></div>',
          _field("Church name", "Shown at the top of this window.", _text("church_name", 'id="churchName" maxlength="60"')),
          _field("Campus name", "Shown under the church name.", _text("campus_name", 'id="campusName" maxlength="40"'))),
     _box("Phone page",
-         _field("Title", "The name at the top of the phone page and on its browser tab.", _text("title")),
+         _field("Title", "Shown beside the submark, and on the phone's browser tab.", _text("title")),
          _field("Announcement banner", "A message shown above the captions on phones. Blank = none.",
                 _text("banner", 'placeholder="Welcome! Service starts at 10:00"')),
          _field("Message while captions are off", "What phones show while Live captions is switched off. Blank = nothing.", _text("pause_label")),
@@ -131,15 +145,10 @@ APPEARANCE = _area(
                 '<select data-k="spanish_breaks"><option value="natural">Natural</option>'
                 '<option value="chunks">Match English chunks</option><option value="rows">Match English rows</option></select>')),
     _box("Branding on the phone page",
-         '<div class="field"><b>Logo</b><small>Shown at the top of the phone page. PNG, JPEG, WebP, GIF or SVG, under 2 MB.</small>'
-         '<div class="row"><div class="logobox"><img id="logoPrev" alt="Logo"><span id="noLogo" class="hint">No logo</span></div>'
-         '<input type="file" id="logoFile" aria-label="Choose a logo" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">'
-         '<button type="button" class="btn" id="bLogoPick" style="display:none">Choose logo</button>'
-         '<button type="button" class="btn" id="bLogoDel">Remove logo</button></div></div>',
-         _field('Logo height <output data-out="logo_size"></output> px', "How tall the logo is on phones.", _range("logo_size", 20, 80, 2)),
-         _check("logo_plate", "White background behind the logo", "Helps a dark logo show up on the dark page."),
-         _check("show_title", "Show the title next to the logo",
-                "Untick if the logo already includes the name. The title always shows when there is no logo."),
+         _picture("logo", "Logo", "The full logo."),
+         _picture("submark", "Submark", "A small mark, shown beside the title."),
+         _field('Logo height <output data-out="logo_size"></output> px', "How tall the logo or submark is on phones.", _range("logo_size", 20, 80, 2)),
+         _check("logo_plate", "White background behind the logo", "Helps a dark logo or submark show up on the dark page."),
          _field("Accent color", 'Highlight color on the phone page: top line, banner and "Jump to live" button.',
                 '<input type="color" data-k="accent">')))
 
@@ -520,26 +529,37 @@ JS = r"""
   $('bRestart').onclick=function(){act('/api/restart')};
   $('bDropClear').onclick=function(){$('dropped').textContent=''};
 
+  var KINDS=[['logo','Logo'],['submark','Submark']];
   function renderLogo(){
-    var has=!!S.settings.logo_type,img=$('logoPrev'),u='logo?v='+S.settings.logo_ver;
-    if(has){if(img.getAttribute('src')!==u)img.src=u}else img.removeAttribute('src');
-    img.style.display=has?'block':'none';
-    // in the Mac app the logo is chosen the same way; a browser keeps its own file box
-    $('logoFile').style.display=S.can_quit?'none':'';$('bLogoPick').style.display=S.can_quit?'':'none';$('noLogo').style.display=has?'none':'';$('bLogoDel').disabled=!has;
+    KINDS.forEach(function(k){
+      var kind=k[0],cap=k[1],has=!!S.settings[kind+'_type'],img=$(kind+'Prev'),u=kind+'?v='+S.settings[kind+'_ver'];
+      if(has){if(img.getAttribute('src')!==u)img.src=u}else img.removeAttribute('src');
+      img.style.display=has?'block':'none';
+      // in the Mac app the picture is chosen the same way; a browser keeps its own file box
+      $(kind+'File').style.display=S.can_quit?'none':'';$('b'+cap+'Pick').style.display=S.can_quit?'':'none';
+      $('no'+cap).style.display=has?'none':'';$('b'+cap+'Del').disabled=!has;
+    });
+    each('[data-header]',function(b){b.setAttribute('aria-pressed',b.getAttribute('data-header')===S.settings.phone_header)});
   }
-  $('logoFile').onchange=function(){
-    var f=this.files[0];this.value='';
-    if(!f)return;
-    if(f.size>2*1024*1024){fail(new Error('Logo must be under 2 MB.'));return}
-    fetch('/api/logo',{method:'POST',headers:{'X-Requested-With':'operator','Content-Type':'application/octet-stream'},body:f})
-      .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})
-      .then(function(s){S=s;render()}).catch(fail);
-  };
-  $('bLogoPick').onclick=function(){
-    var b=this;b.disabled=true;
-    api('/api/logo/pick',{}).then(function(s){b.disabled=false;S=s;render()}).catch(function(e){b.disabled=false;fail(e)});
-  };
-  $('bLogoDel').onclick=function(){act('/api/logo/delete')};
+  each('[data-header]',function(b){b.onclick=function(){
+    api('/api/settings',{phone_header:b.getAttribute('data-header')}).then(function(s){S=s;render()}).catch(fail);
+  }});
+  KINDS.forEach(function(k){
+    var kind=k[0],cap=k[1];
+    $(kind+'File').onchange=function(){
+      var f=this.files[0];this.value='';
+      if(!f)return;
+      if(f.size>2*1024*1024){fail(new Error('The picture must be under 2 MB.'));return}
+      fetch('/api/'+kind,{method:'POST',headers:{'X-Requested-With':'operator','Content-Type':'application/octet-stream'},body:f})
+        .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})
+        .then(function(s){S=s;render()}).catch(fail);
+    };
+    $('b'+cap+'Pick').onclick=function(){
+      var b=this;b.disabled=true;
+      api('/api/'+kind+'/pick',{}).then(function(s){b.disabled=false;S=s;render()}).catch(function(e){b.disabled=false;fail(e)});
+    };
+    $('b'+cap+'Del').onclick=function(){act('/api/'+kind+'/delete')};
+  });
 
   // the meters and the filtered-out list, fed by the live events
   function meter(ev){

@@ -107,7 +107,8 @@ app.local_key = ""
 
 # every setting on the operator page can be changed in the app too
 in_app = set(re.findall(r'data-k="(\w+)"', app_page.APP_HTML))
-other = {"schedule_on"}  # the tick box on the Schedule tab
+other = {"schedule_on", "phone_header"}  # the Schedule tick box; two buttons under Appearance
+assert 'data-header="logo"' in app_page.APP_HTML and 'data-header="submark"' in app_page.APP_HTML
 assert set(re.findall(r'data-k="(\w+)"', server.OPERATOR_HTML)) - in_app <= other
 assert "__SETTINGS" not in app_page.APP_HTML and "__GEAR__" not in app_page.APP_HTML
 assert all(f'data-area="{k}"' in app_page.APP_HTML for k, _ in app_settings.AREAS)

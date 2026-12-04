@@ -30,3 +30,7 @@ settings.json
 
 # Captions log
 transcript.jsonl
+
+# Pictures chosen for the phone page
+logo.dat
+submark.dat

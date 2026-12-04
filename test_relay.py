@@ -69,6 +69,14 @@ with tempfile.TemporaryDirectory() as tmp:
     app.set_logo(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
     p.step()  # one send: the logo arrives together with the status that names it
     assert get(base, "/" + r.hub.status["logo"])[1].startswith(b"\x89PNG")
+    assert r.hub.status["submark"] == "" and r.hub.status["header"] == "logo"
+    app.set_logo(b"GIF89a" + b"1" * 20, "submark")  # the second picture travels the same way
+    app.s.update({"phone_header": "submark"})
+    app.engine.push_status()
+    p.step()
+    assert r.hub.status["header"] == "submark"
+    assert get(base, "/" + r.hub.status["submark"])[1].startswith(b"GIF89a")
+    assert get(base, "/" + r.hub.status["logo"])[1].startswith(b"\x89PNG")
 
     # the Mac goes quiet: phones are told, then the alert address fails
     clock[0] += relay.STALE + 1

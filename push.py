@@ -49,8 +49,8 @@ class Pusher:
         self.conn = None
         self.q = None
         self.session = ""
-        self.need_logo = False
-        self.logo_sent = None  # logo address (from the status) the relay already has
+        self.need = set()   # pictures ("logo", "submark") the relay says it is missing
+        self.sent = {}      # picture -> address (from the status) the relay already has
         self._quit = threading.Event()
 
     def _post(self, body):
@@ -76,7 +76,7 @@ class Pusher:
         if reset:  # a new subscription begins with the status and recent lines
             self.q = hub.subscribe(internal=True)
             self.session = secrets.token_hex(8)
-            self.logo_sent = None
+            self.sent = {}
         events = []
         try:
             events.append(self.q.get(timeout=0.01 if reset else self.heartbeat))
@@ -88,20 +88,22 @@ class Pusher:
         body = {"session": self.session, "reset": reset, "events": newest_partial_only(events),
                 "health": {"running": engine.state == "running",
                            "expected": self.app.scheduler.expected()}}
-        # the logo goes with (never after) the status that names it, or phones ask too early
-        wanted = (hub.status or {}).get("logo")
-        if wanted and (self.need_logo or wanted != self.logo_sent):
-            logo = self.app.logo()
-            if logo:
-                body["logo"] = {"url": wanted, "mime": logo[1],
-                                "data": base64.b64encode(logo[0]).decode("ascii")}
+        # a picture goes with (never after) the status that names it, or phones ask too early
+        for kind in ("logo", "submark"):
+            wanted = (hub.status or {}).get(kind)
+            if wanted and (kind in self.need or wanted != self.sent.get(kind)):
+                image = self.app.logo(kind)
+                if image:
+                    body[kind] = {"url": wanted, "mime": image[1],
+                                  "data": base64.b64encode(image[0]).decode("ascii")}
         reply = self._post(body)
         if reply.get("resync"):
             self._drop()
             return
-        self.need_logo = bool(reply.get("need_logo"))
-        if "logo" in body:
-            self.logo_sent = body["logo"]["url"]
+        self.need = {kind for kind in ("logo", "submark") if reply.get("need_" + kind)}
+        for kind in ("logo", "submark"):
+            if kind in body:
+                self.sent[kind] = body[kind]["url"]
         es = reply.get("viewers_es")  # an older relay does not say
         hub.remote_es = None if es is None else int(es)
         hub.remote = int(reply.get("viewers", 0))
