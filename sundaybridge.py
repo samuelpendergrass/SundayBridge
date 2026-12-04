@@ -263,6 +263,9 @@ def run():
 
     controller = Controller.alloc().init()
     nsapp.setDelegate_(controller)
+    # the window's Quit and Start at login; quitting has to happen on the app's main thread
+    app.on_quit = lambda: nsapp.performSelectorOnMainThread_withObject_waitUntilDone_("terminate:", None, False)
+    app.login = (starts_at_login, set_start_at_login)
     controller.item = AppKit.NSStatusBar.systemStatusBar().statusItemWithLength_(
         AppKit.NSVariableStatusItemLength)
     controller.refresh_(None)

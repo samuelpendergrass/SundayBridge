@@ -195,6 +195,19 @@ class Session:
             page = self.get(client_id, nxt)
 
 
+def me(session, client_id):
+    """Who is signed in, to show on the Settings screen: {"name", "photo", "organization"}."""
+    a = (session.get(client_id, "/me").get("data") or {}).get("attributes") or {}
+    name = a.get("full_name") or " ".join(x for x in (a.get("first_name"), a.get("last_name")) if x)
+    photo = str(a.get("photo_thumbnail_url") or a.get("photo_thumbnail") or "")
+    try:
+        organization = (session.get(client_id, API).get("data") or {}).get("attributes", {}).get("name")
+    except ConnectionError:
+        organization = ""
+    return {"name": str(name or "")[:80], "photo": photo if photo.startswith("https://") else "",
+            "organization": str(organization or "")[:80]}
+
+
 def _parent(record):
     data = ((record.get("relationships") or {}).get("parent") or {}).get("data")
     return data["id"] if data and data.get("type") == "Folder" else ""

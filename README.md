@@ -228,24 +228,28 @@ The same server with a menu bar icon and its own window. In the project folder, 
 - "Start at login" is in the menu bar and takes effect at the next login.
 - Operator controls work on this Mac only. To use the operator page from another computer, run
   `server.py` instead.
-- The window has Dashboard, Schedule and Settings. Planning Center and weekly
-  times are under Settings; "Advanced settings" holds sound, translation, phone page and filter controls.
+- The window has Dashboard and Schedule, and a gear menu for Settings: Appearance, Public link and
+  relay, Audio and lyrics, Planning Center, Schedule, Advanced settings, About, and Quit. Everything
+  on the operator page can be set there.
+- "Check for updates" (About) asks GitHub through this Mac's own Git sign-in, the one `git pull`
+  uses, so no extra key is needed. It only looks; update with `git pull`.
 - The viewer page phones see is unchanged and is still called Live Captions.
 
 `deploy_relay.py` now asks you to type the campus name before it reuses a campus that exists for
 another Mac, changes the server's domain, or removes a campus. To add `app_page.py` to the relay,
 run `deploy_relay.py` again outside service times.
+(Server 1.35.0 added `app_settings.py` and `updates.py`; the next deploy copies them.)
 
 ## Song lyrics from AbleSet (server 1.29.0)
 
-Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, type the address
+Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, Audio and lyrics, type the address
 of the AbleSet computer (for example `playback.local` or its IP address).
 
 - While a lyric line is up and the song is playing, phones show the line instead of captions. What was
   said just before a song, and from the moment its last line clears, is still captioned. The first
   lyric of a song waits for that last sentence to appear (at most 4 seconds).
   A gap of more than 2 seconds, a stopped song, or losing AbleSet brings captions back.
-- The "1 line" lyrics track is picked by itself; change it under Settings if it picks another.
+- The "1 line" lyrics track is picked by itself; change it there if it picks another.
 - Lyrics only appear while captions are running, and Mute captions silences them too.
 - Lyrics are plain text (no chords or styling), are never machine translated and are not logged.
 - Spanish: add a lyrics track in Ableton named for example `Spanish +LYRICS` (or `Español`, or `ES`),

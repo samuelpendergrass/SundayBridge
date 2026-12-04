@@ -19,6 +19,9 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.35.0 The app has a gear menu: Settings with a side panel (Appearance, Public link and relay, Audio
+         and lyrics, Planning Center, Schedule, Advanced settings, About) and Quit. Every setting can be
+         changed in the app; the operator page is for browsers only again. About checks for updates.
   1.34.0 Advanced settings looks like the rest of the app. Planning Center and weekly times moved to the
          app's Settings page.
   1.33.0 The app's dashboard shows Spanish beside the English (60/40). Stop appears there only for captions
@@ -110,7 +113,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.34.0"
+__version__ = "1.35.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -133,6 +136,7 @@ import numpy as np
 
 import live
 import app_page
+import updates
 import lyrics
 import planning
 import push
@@ -878,6 +882,8 @@ class App:
         self.relay_url = ""  # the public link, when there is a relay
         self.viewer_url = ""  # the link on this network
         self.local_key = ""  # set by the Mac app: its window signs in with this instead of the PIN
+        self.on_quit = None  # set by the Mac app: closes it
+        self.login = None  # set by the Mac app: (is it on, turn it on or off)
         self.planning = planning.Planning(
             settings, pco_cache or Path(settings.path).with_name("pco_times.json"))
         self.scheduler.dated = self.planning.windows
@@ -927,6 +933,7 @@ class App:
                 "schedule_status": self.scheduler.status(),
                 "relay_status": self.relay.status if self.relay else "not set up",
                 "public_url": self.relay_url, "viewer_url": self.viewer_url,
+                "can_quit": bool(self.on_quit), "login": self.login[0]() if self.login else None,
                 "schedule": self.scheduler.info(), "lyrics": self.lyrics.status(),
                 "devices": devices, "device_error": dev_err,
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
@@ -1045,7 +1052,7 @@ def make_operator_handler(app):
             return f"http://localhost:{self.server.server_address[1]}/pco/callback"
 
         def _pco_page(self, text):
-            back = ("<a href='/app'>Back to SundayBridge</a>" if app.local_key
+            back = ("<a href='/app#planning'>Back to SundayBridge</a>" if app.local_key
                     else "<a href='/'>Back to the operator page</a>")
             send(self, 200, f"<!doctype html><meta charset=utf-8><title>Planning Center</title>"
                             f"<p>{text}</p><p>{back}</p>")
@@ -1145,6 +1152,16 @@ def make_operator_handler(app):
                     eng.stop()
                 elif path == "/api/restart":
                     eng.restart()
+                elif path == "/api/quit":
+                    if not app.on_quit:
+                        raise ValueError("Only the SundayBridge app can be closed from here.")
+                    app.on_quit()
+                elif path == "/api/login":
+                    if not app.login:
+                        raise ValueError("Start at login is part of the SundayBridge app.")
+                    app.login[1](bool(isinstance(body, dict) and body.get("on")))
+                elif path == "/api/update-check":
+                    return send_json(self, 200, updates.check())
                 elif path == "/api/clear":
                     app.pub_hub.publish({"type": "clear"})
                 elif path == "/api/logo/delete":
@@ -1644,42 +1661,6 @@ summary{cursor:pointer;font-size:13px;color:var(--dim);padding:4px 0}
 .srow{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .srow .sw{gap:4px;font-size:13px}
 .srow input[type=time]{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
-/* opened from the app: the same header, colours and controls as the app's own screens */
-.ribbons,.apphead{display:none}
-body.app{--bg:#050308;--card:rgba(14,9,24,.86);--line:#3a2a5c;--fg:#fff;--dim:#c3b8d9;--acc:#7b2ff0;--btn:linear-gradient(90deg,#6c27d9,#a8438f,#b4562c);font:13px/1.35 -apple-system,BlinkMacSystemFont,Inter,sans-serif}
-body.app .ribbons{display:block;position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;opacity:.32}
-html:has(body.app){background:#050308}
-body.app{background:transparent}
-body.app .apphead{display:flex;gap:10px;align-items:center;padding:10px 16px;background:rgba(30,22,46,.97);border-bottom:1px solid #0009;position:sticky;top:0;z-index:4}
-.apphead>div{flex:1 1 90px;min-width:0;text-align:right}
-.apphead>div:first-child{text-align:left}
-.apphead strong{display:block}
-.apphead span{color:var(--dim)}
-.apphead nav{display:flex;gap:2px;padding:2px;border-radius:8px;background:#0006}
-.apphead nav a{height:28px;line-height:28px;padding:0 18px;border-radius:6px;color:#fff;text-decoration:none}
-.apphead nav a[aria-current]{background:#ffffff2e;font-weight:600}
-body.app .wrap{max-width:none;padding:16px}
-body.app h1{font-size:17px}
-body.app h2{font-size:11px;font-weight:600;letter-spacing:0;text-transform:none;margin:0 0 6px}
-body.app .grid{grid-template-columns:minmax(0,1fr)}
-body.app .card{border-radius:8px;padding:10px 12px}
-body.app label{font-size:13px;color:var(--fg);font-weight:600;margin:12px 0 2px}
-body.app .sw{font-weight:500}
-body.app .note{margin:2px 0 4px}
-body.app input[type=text],body.app input[type=number],body.app input[type=time],body.app select,body.app textarea{font:inherit;color:#fff;background:#00000059;border:1px solid #ffffff2e;border-radius:7px;padding:6px 10px}
-body.app input[type=checkbox]{width:16px;height:16px}
-body.app input{accent-color:#7b2ff0}
-body.app button{font:inherit;font-weight:500;height:28px;padding:0 12px;border-radius:6px;border:1px solid #ffffff24;background:#ffffff17;color:#fff}
-body.app button.primary,body.app .chans button.on{background:var(--btn);border-color:transparent;color:#fff}
-body.app button.danger{color:#f4676b;border-color:#f4676b66}
-body.app summary{color:var(--fg);font-weight:600}
-body.app .pill{background:#ffffff17}
-body.app .pill.run{background:#4ade80;color:#08060d}
-body.app .pill.mon{background:#ffb020;color:#08060d}
-body.app .tag:empty{display:none}
-body.app .dup{display:none!important}
-.apponly{display:none}
-body.app .apponly{display:inline}
 #bPause{font-weight:600}
 #bPause.on{background:var(--warn);border-color:var(--warn);color:var(--on-acc)}
 #warn{color:var(--warn);font-size:13px;margin:6px 0 0}
@@ -1690,32 +1671,20 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 </style>
 </head>
 <body>
-<svg class="ribbons" viewBox="0 0 1100 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none">
-<path d="M-40 -20C40 220 20 520 190 800" stroke="#4a10a8" stroke-width="90" style="filter:blur(18px)"/>
-<path d="M300 800C330 560 560 520 760 400S880 120 840 -40" stroke="#4a10a8" stroke-width="54" style="filter:blur(14px)"/>
-<path d="M360 800C420 520 700 560 880 400S920 140 1010 -40" stroke="#7a1fd0" stroke-width="6" style="filter:blur(3px)"/>
-<path d="M420 800C500 560 720 620 1180 600" stroke="#4a10a8" stroke-width="60" style="filter:blur(16px)"/>
-<path d="M884 396C960 290 930 120 1020 -40" stroke="#ff8a2a" stroke-width="2" style="filter:blur(1px)"/>
-</svg>
-<header class="apphead">
-  <div><strong>SundayBridge</strong></div>
-  <nav aria-label="Main"><a href="/app">Dashboard</a><a href="/app#sched">Schedule</a><a href="/app#set" aria-current="page">Settings</a></nav>
-  <div><strong id="church"></strong><span id="campus"></span></div>
-</header>
 <div class="wrap">
   <div class="top">
-    <h1 id="pageName">Captions operator</h1><span id="ver" class="note dup" title="server.py / live.py versions"></span>
+    <h1>Captions operator</h1><span id="ver" class="note" title="server.py / live.py versions"></span>
     <span id="pill" class="pill">Stopped</span>
-    <button id="bStart" class="primary dup">Start captions</button>
+    <button id="bStart" class="primary">Start captions</button>
     <button id="bMon">Monitor input only</button>
-    <button id="bStop" class="danger dup">Stop</button>
-    <button id="bPause" class="dup" title="Keyboard shortcut: M">&#9208; Mute captions (M)</button>
+    <button id="bStop" class="danger">Stop</button>
+    <button id="bPause" title="Keyboard shortcut: M">&#9208; Mute captions (M)</button>
     <button id="bRestart" style="display:none">Restart to apply changes</button>
     <span style="flex:1"></span>
     <label class="sw"><input type="checkbox" data-k="publish"> Publish to viewers</label>
-    <button id="bClear" class="dup">Clear viewer screen</button>
+    <button id="bClear">Clear viewer screen</button>
   </div>
-  <div class="note" style="margin:0 0 12px"><em>Monitor input only</em> shows the sound meters without making captions. <span class="dup"><em>Stop</em> ends captions or monitoring.</span><span class="apponly">Press it again to stop monitoring.</span> <em>Publish to viewers</em> sends captions to phones; untick it to rehearse without them seeing anything. Most changes save by themselves and apply right away.</div>
+  <div class="note" style="margin:0 0 12px"><em>Monitor input only</em> shows the sound meters without making captions. <em>Stop</em> ends captions or monitoring. <em>Publish to viewers</em> sends captions to phones; untick it to rehearse without them seeing anything. Most changes save by themselves and apply right away.</div>
   <div id="err"></div><div id="warn"></div><div id="msg"></div>
 
   <div class="grid">
@@ -1775,29 +1744,28 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       </div>
     </div>
 
-    <div class="card span dup" id="schedCard">
+    <div class="card span" id="schedCard">
       <h2>Weekly schedule</h2>
-      <label class="sw dup"><input type="checkbox" data-k="schedule_on"> Start and stop captions at these times</label>
-      <div class="note apponly">These times are used while <em>Start and stop automatically</em> is ticked on the Schedule page.</div>
-      <div class="note">Uses this computer's clock. Start a few minutes early so the models can load. If captions fail during a scheduled time they are started again. <span class="dup">Pressing Stop keeps them off until the next scheduled time.</span> The computer must be on and awake with this program running.</div>
+      <label class="sw"><input type="checkbox" data-k="schedule_on"> Start and stop captions at these times</label>
+      <div class="note">Uses this computer's clock. Start a few minutes early so the models can load. If captions fail during a scheduled time they are started again. Pressing Stop keeps them off until the next scheduled time. The computer must be on and awake with this program running.</div>
       <div id="schedRows"></div>
       <div class="row" style="justify-content:flex-start;margin-top:10px">
         <button id="bSchedAdd">Add a time</button>
         <button id="bSchedSave" class="primary" disabled>Save schedule</button>
         <span class="note" id="schedMsg" role="status"></span>
       </div>
-      <div class="note dup" id="schedState" style="margin-top:8px"></div>
+      <div class="note" id="schedState" style="margin-top:8px"></div>
     </div>
 
-    <div class="card span dup">
+    <div class="card span">
       <h2>Planning Center <span id="pcoState" class="tag"></span></h2>
-      <div class="note">Schedules captions from the service times in your plans. Nothing is ever changed in Planning Center. The times are used while <span class="dup"><em>Start and stop captions at these times</em> is ticked above.</span><span class="apponly"><em>Start and stop automatically</em> is ticked on the Schedule page.</span></div>
+      <div class="note">Schedules captions from the service times in your plans. Nothing is ever changed in Planning Center. The times are used while <span><em>Start and stop captions at these times</em> is ticked above.</span></div>
       <label>Client ID</label>
       <input type="text" data-k="pco_client_id" autocomplete="off">
       <div class="note">Identifies your church's app registration in Planning Center. Paste its Client ID here (there is no password or secret to enter), register the redirect address <code id="pcoRedirect"></code>, then press <em>Connect</em>.</div>
       <div class="row" style="justify-content:flex-start;margin-top:10px">
         <a id="pcoConnect" href="/pco/login"><button class="primary">Connect</button></a>
-        <button id="pcoSync" class="dup">Refresh times</button>
+        <button id="pcoSync">Refresh times</button>
         <button id="pcoOff" class="danger">Disconnect</button>
         <span id="pcoMsg" class="note" role="status"></span>
       </div>
@@ -1813,7 +1781,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <button id="pcoOne">Add a one-off plan</button>
       </div>
       <div id="pcoPick"></div>
-      <div class="dup">
+      <div>
       <label>Names for captions <span class="note" id="pcoNameCount"></span></label>
       <div class="note" id="pcoNamePlan"></div>
       <div id="pcoNames" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px"></div>
@@ -1987,8 +1955,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <div class="note">A message shown above the captions on phones. Blank = none.</div><input type="text" data-k="banner" placeholder="Welcome! Service starts at 10:00">
       <label>Message while muted</label>
       <div class="note">What phones show while captions are muted. Blank = nothing.</div><input type="text" data-k="pause_label">
-      <div class="note dup" id="viewers"></div>
-      <div class="note dup" id="relayState"></div>
+      <div class="note" id="viewers"></div>
+      <div class="note" id="relayState"></div>
     </div>
 
     <div class="card">
@@ -2020,7 +1988,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <div id="dropped"></div>
     </div>
 
-    <div class="card span dup">
+    <div class="card span">
       <div class="row"><h2>Captions with Spanish and delay</h2><span id="lagv" class="note"></span></div>
       <div class="note">For checking quality: each line with its delay in seconds, and the Spanish when translation is on.</div>
       <div id="lines"></div>
@@ -2032,7 +2000,6 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 (function(){
   var $=function(id){return document.getElementById(id)};
   var S={},E={},DEV=[],timers={};
-  var inApp=location.hash==='#app';   // opened from the app: hide what its own screens have
   var HDR={'X-Requested-With':'operator','Content-Type':'application/json'};
   var MAXG=30;
   var OUT={threshold_db:'thrv',logo_size:'lsv',vad_threshold:'vtv',max_no_speech:'nsv',min_logprob:'lpv',max_compression:'crv'};
@@ -2045,7 +2012,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   }
   function msg(t){$('msg').textContent=t||''}
   function applyState(st){
-    if(st.settings){S=st.settings;$('church').textContent=S.church_name||'';$('campus').textContent=S.campus_name||''}
+    if(st.settings)S=st.settings;
     if(st.engine)E=st.engine;
     if(st.devices)DEV=st.devices;
     if(st.versions)$('ver').textContent='server v'+st.versions.server+' · live v'+st.versions.live;
@@ -2094,7 +2061,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     $('bSchedSave').disabled=true;schedNote('Saving\u2026');
     api('/api/settings',{schedule:list}).then(function(s){
       schedDirty=false;schedSeen=null;applyState(s);
-      schedNote(s.settings.schedule_on?'Saved.':'Saved, but the schedule is off. '+(inApp?'Turn on Start and stop automatically on the Schedule page.':'Tick the box above to use it.'));
+      schedNote(s.settings.schedule_on?'Saved.':'Saved, but the schedule is off. '+'Tick the box above to use it.');
     }).catch(function(e){$('bSchedSave').disabled=false;schedNote('Not saved: '+e.message,true)});
   }
   $('bSchedSave').onclick=saveSchedule;
@@ -2212,10 +2179,6 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   function moveMark(v){$('mark').style.left=Math.max(0,Math.min(100,(v+80)/80*100))+'%'}
 
   // ---- Planning Center ----------------------------------------------------------
-  if(inApp){
-    document.body.className='app';
-    $('pageName').textContent='Advanced settings';
-  }
   $('pcoRedirect').textContent='http://localhost:'+(location.port||80)+'/pco/callback';
   function pcoNote(t,bad){var n=$('pcoMsg');n.textContent=t||'';n.style.color=bad?'var(--bad)':''}
   function line(parent,text,button,onclick,depth){
@@ -2383,10 +2346,6 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     pill.className='pill'+(st==='running'?' run':st==='monitoring'||st==='loading'?' mon':'');
     var idle=st==='stopped';
     $('bStart').disabled=!idle;$('bMon').disabled=!idle;$('bStop').disabled=idle;
-    if(inApp){
-      var mon=st==='monitoring';
-      $('bMon').disabled=!(idle||mon);$('bMon').textContent=mon?'Stop monitoring':'Monitor input only';
-    }
     $('bRestart').style.display=(E.pending_restart&&!idle)?'inline-block':'none';
     $('err').textContent=E.error||'';
     $('warn').textContent=E.warning||'';
@@ -2398,7 +2357,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   }
   function act(path){return function(){msg('');api(path,{}).then(applyState).catch(function(e){msg(e.message)})}}
   $('bStart').onclick=act('/api/start');
-  $('bMon').onclick=function(){act(inApp&&E.state==='monitoring'?'/api/stop':'/api/monitor')()};
+  $('bMon').onclick=function(){act('/api/monitor')()};
   $('bStop').onclick=act('/api/stop');$('bRestart').onclick=act('/api/restart');
   $('bClear').onclick=function(){$('lines').textContent='';act('/api/clear')()};
 
@@ -2416,7 +2375,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
   function updatePause(){
     var b=$('bPause'),p=!!S.paused;
-    b.className='dup'+(p?' on':'');
+    b.className=p?'on':'';
     b.innerHTML=p?'&#9654; Unmute captions (M)':'&#9208; Mute captions (M)';
   }
   $('bPause').onclick=function(){
@@ -2424,7 +2383,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     save('paused',!!S.paused,0);
   };
   document.addEventListener('keydown',function(e){
-    if(inApp||(e.key!=='m'&&e.key!=='M')||e.ctrlKey||e.metaKey||e.altKey)return;
+    if((e.key!=='m'&&e.key!=='M')||e.ctrlKey||e.metaKey||e.altKey)return;
     var t=e.target&&e.target.tagName;
     if(t==='INPUT'||t==='TEXTAREA'||t==='SELECT')return;
     e.preventDefault();$('bPause').click();
