@@ -22,7 +22,8 @@ Version history (newest first; bump __version__ below on every change):
   1.45.0 Captions started by hand are titled Live Captions, not the next plan. A Live captions switch
          replaces Mute captions, the ring turns into Stop on hover, and the captions card is headed with
          the watching count and Clear screen. English and Spanish each run in their own column, drawn by
-         the phone page itself, so they break and move as they do on phones.
+         the phone page itself, so they break and move as they do on phones. The "…" on Spanish phones has
+         its own setting beside the one for English guessed words.
   1.44.0 Quitting while captions are live asks with the app's own dialog, from the gear and from the
          Mac's menus.
   1.43.0 The app's background is the phone page's soft purple glow, in place of the ribbons.
@@ -234,6 +235,7 @@ DEFAULTS = {
     "prompt_names": "",  # worked out by planning.py; never saved
     # viewers
     "show_guess": False,
+    "show_guess_es": True,  # the purple "…" on Spanish phones while someone is speaking
     "lyrics_on": True,  # the dashboard switch
     "lyrics_host": "", "lyrics_track": "", "lyrics_track_es": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
     "droplet": "",  # the relay server last used by Add campus (root@address)
@@ -270,7 +272,7 @@ SPEC = {
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_glossary": ("str",),
     "translate_group": ("bool",),
-    "show_guess": ("bool",),
+    "show_guess": ("bool",), "show_guess_es": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
     "lyrics_on": ("bool",), "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
@@ -285,6 +287,7 @@ PROFILE_KEYS = (
     "cut_grace", "band_max_utt", "silent_text", "added_words", "band_filter", "band_auto", "band_gap_db",
     "band_min_level_db", "band_min_logprob", "vad_mode", "vad_threshold", "max_no_speech",
     "min_logprob", "max_compression", "drop_annotations", "min_words", "context_words", "show_guess",
+    "show_guess_es",
 )
 RECOMMENDED_NAME = "Recommended"
 RECOMMENDED = {k: DEFAULTS[k] for k in PROFILE_KEYS}
@@ -584,7 +587,7 @@ class Engine:
             "accent": "#ff9a1f" if str(d["accent"]).lower() == "#2458c9" else d["accent"], "show_title": bool(d["show_title"]),
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
-            "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "pause_label": d["pause_label"].strip() or " ",
+            "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "show_guess_es": bool(d["show_guess_es"]), "pause_label": d["pause_label"].strip() or " ",
             "translate": d["translate"] != "off" and not self.trans_failed})
 
     def _set_state(self, state, error=""):
@@ -1366,7 +1369,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       music=$('music'),bar=$('bar'),spacer=$('spacer'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24,curBatch=0,batchNo=0;
   var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,cw}
-  var showGuess=true,carry=null;          // carry: words already white that belong to the next line
+  var showGuess=true,showDots=true,carry=null;   // carry: words already white that belong to the next line
   var lang='en',canTr=false,rows={};
   // inside the operator's window: one language, small text, and nothing is remembered
   var embed=((window.location&&location.search||'').match(/[?&]embed=(en|es)\b/)||[])[1]||'';
@@ -1640,7 +1643,8 @@ html.embed #idle{font-size:13px;margin-top:20vh}
     if(ev.type==='status'){
       if(ev.boot&&ev.boot!==boot){boot=ev.boot;lastSeq=0;rows={};carry=null}
       showGuess=ev.show_guess!==false;
-      if(!showGuess&&!(canTr&&lang==='es'))part.textContent='';
+      showDots=ev.show_guess_es!==false;
+      if(!((ev.translate&&lang==='es')?showDots:showGuess))part.textContent='';
       live=!!ev.live;
       canTr=!!ev.translate;langBtn();paintAll();
       brand(ev);
@@ -1650,7 +1654,7 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
-      if(canTr&&lang==='es'){part.textContent=ev.text?'\u2026':'';return}
+      if(canTr&&lang==='es'){part.textContent=ev.text&&showDots?'\u2026':'';return}
       if(ev.id!=null&&ev.id<=lastFinalId)return;               // a late preview of a line already posted
       var words=unshown(ev.id,(ev.text||'').split(/\s+/).filter(Boolean));
       if(!words.length)return;
@@ -1959,7 +1963,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <label>Minimum speech to trigger (s)</label>
         <div class="note">Sounds shorter than this (a cough, a door) do not start a line.</div>
         <input type="number" data-k="min_speech" min="0.1" max="1" step="0.05">
-        <label class="sw"><input type="checkbox" data-k="show_guess"> Show guessed words (purple) on phones</label>
+        <label class="sw"><input type="checkbox" data-k="show_guess"> Show guessed words (purple) on English phones</label>
+        <label class="sw"><input type="checkbox" data-k="show_guess_es"> Show &ldquo;&hellip;&rdquo; (purple) on Spanish phones while someone speaks</label>
         <div class="note">Off: phones show only white text. On: unconfirmed words also appear in purple below it, and may change.</div>
         <label>Live preview refresh (s)</label>
         <div class="note">How often the preview of a sentence still being spoken is updated. Lower = more live, more computer work.</div>
