@@ -1,0 +1,14 @@
+# Everything that goes into SundayBridge.app (see packaging/ and README.md)
+numpy
+scipy
+sounddevice
+silero-vad-lite
+mlx-whisper
+mlx-lm
+torch
+transformers
+sentencepiece
+certifi
+pyobjc-framework-Cocoa
+pyobjc-framework-WebKit
+pyinstaller

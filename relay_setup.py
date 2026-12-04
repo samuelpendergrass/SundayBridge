@@ -18,9 +18,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import deploy_relay
+import paths
 import push
 
-HERE = Path(__file__).resolve().parent
 IDLE = {"running": False, "error": "", "done": None}
 
 
@@ -72,8 +72,8 @@ def runner(run=subprocess.run):
 
 
 class Setup:
-    def __init__(self, folder=HERE, run=subprocess.run):
-        self.folder, self.run = Path(folder), runner(run)
+    def __init__(self, folder=None, run=subprocess.run):
+        self.folder, self.run = Path(folder or paths.data_dir()), runner(run)
         self.lock = threading.Lock()
         self.job = dict(IDLE)
         self.thread = None

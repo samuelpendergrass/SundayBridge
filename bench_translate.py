@@ -31,6 +31,7 @@ import sys
 import time
 
 from translate import BACKENDS, DEFAULT_MODELS, GroupTracker, join_texts, make_translator
+import paths
 
 SAMPLES = [
     "Good morning, church. It is so good to see you all here today.",
@@ -67,7 +68,7 @@ def main():
     ap.add_argument("--backends", nargs="*", default=list(BACKENDS),
                     choices=BACKENDS)
     ap.add_argument("--from-log", action="store_true")
-    ap.add_argument("--log", default="transcript.jsonl")
+    ap.add_argument("--log", default=str(paths.data_dir() / "transcript.jsonl"))
     ap.add_argument("--n", type=int, default=30)
     ap.add_argument("--text", help="text file, one sentence per line")
     ap.add_argument("--marian-model", default=DEFAULT_MODELS["marian"])

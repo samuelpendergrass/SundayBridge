@@ -8,6 +8,7 @@ Closing the window leaves captions running; Quit is in the menu bar. The operato
 reachable from this Mac only. Phones still use the viewer page, which is called Live Captions.
 Needs: pip install pyobjc-framework-Cocoa pyobjc-framework-WebKit
 """
+import multiprocessing
 import os
 import plistlib
 import secrets
@@ -15,6 +16,8 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+
+import paths
 
 NAME = "SundayBridge"
 HERE = Path(__file__).resolve().parent
@@ -65,11 +68,15 @@ def menu_model(state, title):
 
 
 # ---- start at login ------------------------------------------------------------------------
-def login_plist(python=sys.executable, folder=HERE):
+def login_plist(python=sys.executable, folder=HERE, packaged=paths.PACKAGED):
+    if packaged:  # the app is its own program; its log goes with the rest of its data
+        folder, command = paths.data_dir(), [str(python)]
+    else:
+        command = [str(python), str(folder / "sundaybridge.py")]
     log = str(folder / "server.log")
     return {
         "Label": LABEL,
-        "ProgramArguments": [str(python), str(folder / "sundaybridge.py")],
+        "ProgramArguments": command,
         "WorkingDirectory": str(folder),
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},  # restart after a crash, not after Quit
@@ -81,7 +88,12 @@ def login_plist(python=sys.executable, folder=HERE):
 
 
 def starts_at_login(agents=AGENTS):
-    return (agents / f"{LABEL}.plist").exists()
+    """Whether this copy is the one that starts at login (not another copy, such as the project's)."""
+    try:
+        made = plistlib.loads((agents / f"{LABEL}.plist").read_bytes())
+        return made["ProgramArguments"][-1] == login_plist()["ProgramArguments"][-1]
+    except (OSError, ValueError, KeyError, IndexError, TypeError, plistlib.InvalidFileException):
+        return False
 
 
 def set_start_at_login(on, agents=AGENTS, run=subprocess.run):
@@ -95,6 +107,21 @@ def set_start_at_login(on, agents=AGENTS, run=subprocess.run):
     if old.exists():
         run(["launchctl", "bootout", f"gui/{os.getuid()}/{OLD_LABEL}"], capture_output=True)
         old.unlink(missing_ok=True)
+
+
+def set_up_packaged_environment(env=os.environ):
+    """What a Terminal would have given the app and Finder does not."""
+    import certifi
+
+    env.setdefault("SSL_CERT_FILE", certifi.where())  # for the relay and model downloads
+    # ffmpeg (only for replaying a recording) is in Homebrew's folders
+    env["PATH"] = env.get("PATH", "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
+
+
+def log_to_file(folder):
+    """The app has no Terminal to print to."""
+    log = open(folder / "server.log", "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stderr = log
 
 
 def page_can_ask(path, loading):
@@ -112,8 +139,13 @@ def run():
     except ImportError:
         sys.exit("The Mac parts are missing. Run:\n"
                  "  pip install pyobjc-framework-Cocoa pyobjc-framework-WebKit")
+    if paths.PACKAGED:
+        set_up_packaged_environment()
+        paths.data_dir().mkdir(parents=True, exist_ok=True)
+        log_to_file(paths.data_dir())
     import server
 
+    data = paths.prepare()
     nsapp = AppKit.NSApplication.sharedApplication()
     nsapp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
     info = Foundation.NSBundle.mainBundle().infoDictionary()
@@ -129,13 +161,14 @@ def run():
         nsapp.activateIgnoringOtherApps_(True)
         return alert.runModal() == AppKit.NSAlertFirstButtonReturn
 
-    app = server.build(HERE / "settings.json")
+    app = server.build(data / "settings.json")
     app.local_key = secrets.token_urlsafe(32)
     try:
         server.serve(app, ("0.0.0.0", VIEWER_PORT), ("127.0.0.1", OPERATOR_PORT))
     except OSError as e:
         ask(f"Could not start ({e}). Another copy of the captions server is probably running. "
-            "If you used autostart_mac.py, run: python autostart_mac.py uninstall", "OK", None)
+            "Quit it first (look in the menu bar). If you used autostart_mac.py, run: "
+            "python autostart_mac.py uninstall", "OK", None)
         sys.exit(1)
     app.viewer_url = f"http://{server.lan_ip()}:{VIEWER_PORT}"
     server.start_services(app)
@@ -295,4 +328,10 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    multiprocessing.freeze_support()  # a helper process must not open a second app
+    if "--self-test" in sys.argv:
+        import selftest
+
+        selftest.main(sys.argv)
+    else:
+        run()
