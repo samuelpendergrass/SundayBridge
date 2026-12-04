@@ -382,11 +382,14 @@ JS = r"""
   each('[data-quit]',function(b){b.onclick=function(){
     menu(false);
     if(!S||!S.can_quit){note('Quit works in the SundayBridge app. A server started by hand stops in Terminal.');return}
-    // while captions are live the app itself asks before closing
-    var quit=function(){api('/api/quit',{}).catch(fail)};
-    if(S.engine.state==='running')quit();
-    else sure('Quit SundayBridge?','Scheduled captions will not start while it is closed.','Quit',quit);
+    askQuit();
   }});
+  // also run when Quit is chosen from the Mac's menus while captions are live
+  function askQuit(){
+    var live=S&&S.engine.state==='running';
+    sure('Quit SundayBridge?',live?'Captions are live. Quitting stops them on every phone.':'Scheduled captions will not start while it is closed.','Quit',
+      function(){api('/api/quit',{}).catch(fail)});
+  }
 
   // ---- every control with data-k is one setting ----------------------------
   var timers={},pending={};

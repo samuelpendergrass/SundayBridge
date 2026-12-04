@@ -746,6 +746,7 @@ __SETTINGS_JS__
     if(ev.type==='level'){level=ev;if(S)meter(ev)}
     else if(ev.type==='dropped'){dropped(ev)}
     else if(ev.type==='lyrics'){lyricsUp=ev.live}
+    else if(ev.type==='ask_quit'){askQuit()}
     else if(ev.type==='state'&&S){var was=S.engine.state;S.engine=ev;if(was!==ev.state)load();render()}
     else if(ev.type==='final'&&ev.text){
       // the same line again means the page reconnected: don't list it twice

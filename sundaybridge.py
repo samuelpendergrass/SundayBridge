@@ -93,6 +93,11 @@ def set_start_at_login(on, agents=AGENTS, run=subprocess.run):
         old.unlink(missing_ok=True)
 
 
+def page_can_ask(path, loading):
+    """Whether the window shows the operator page, ready to put a question on screen."""
+    return path == "/app" and not loading
+
+
 # ---- the Mac app -----------------------------------------------------------------------------
 def run():
     try:
@@ -141,6 +146,7 @@ def run():
         window = None
         item = None
         shown = None
+        sure_to_quit = False  # the page has already asked
 
         # -- window
         @objc.python_method
@@ -223,11 +229,27 @@ def run():
             elif action == "quit":
                 nsapp.terminate_(None)
 
+        # -- quitting
+        def quitFromPage_(self, sender):
+            self.sure_to_quit = True
+            nsapp.terminate_(None)
+
+        @objc.python_method
+        def page_ready(self):
+            web = self.window.contentView() if self.window else None
+            url = web.URL() if web else None
+            return bool(url) and page_can_ask(str(url.path()), web.isLoading())
+
         # -- app life
         def applicationShouldTerminate_(self, sender):
-            if app.engine.state == "running" and not ask(
-                    f"Captions are live. Quitting {NAME} stops them on every phone.", "Quit"):
-                return AppKit.NSTerminateCancel
+            if app.engine.state == "running" and not self.sure_to_quit:
+                if self.page_ready():  # the page asks, then comes back through quitFromPage_
+                    self.show()
+                    app.op_hub.publish({"type": "ask_quit"})
+                    return AppKit.NSTerminateCancel
+                # the window is somewhere else (signing in, say), so the Mac's own box asks
+                if not ask(f"Captions are live. Quitting {NAME} stops them on every phone.", "Quit"):
+                    return AppKit.NSTerminateCancel
             app.scheduler.close()
             app.planning.close()
             app.lyrics.close()
@@ -257,7 +279,7 @@ def run():
     controller = Controller.alloc().init()
     nsapp.setDelegate_(controller)
     # the window's Quit and Start at login; quitting has to happen on the app's main thread
-    app.on_quit = lambda: nsapp.performSelectorOnMainThread_withObject_waitUntilDone_("terminate:", None, False)
+    app.on_quit = lambda: controller.performSelectorOnMainThread_withObject_waitUntilDone_("quitFromPage:", None, False)
     app.login = (starts_at_login, set_start_at_login)
     controller.item = AppKit.NSStatusBar.systemStatusBar().statusItemWithLength_(
         AppKit.NSVariableStatusItemLength)
