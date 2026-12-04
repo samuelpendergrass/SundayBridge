@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-14  # Apple silicon
+    runs-on: macos-15  # Apple silicon; the app needs the same macOS or later
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

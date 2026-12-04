@@ -43,7 +43,7 @@ app = BUNDLE(
     info_plist={
         "CFBundleShortVersionString": version,
         "LSUIElement": True,  # menu bar app, no Dock icon
-        "LSMinimumSystemVersion": "14.0",
+        "LSMinimumSystemVersion": "15.0",
         "NSHighResolutionCapable": True,
         "NSMicrophoneUsageDescription": "SundayBridge listens to the chosen audio input to write live captions.",
         "NSLocalNetworkUsageDescription": "SundayBridge serves captions to phones and receives lyrics from AbleSet.",
