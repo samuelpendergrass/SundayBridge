@@ -150,6 +150,8 @@ LINK = _area(
          _check("publish", "Publish to viewers",
                 "Sends captions to phones. Untick to rehearse without them seeing anything.")),
     _box("DigitalOcean",
+         '<div class="item"><span class="k">Setup guide</span><span class="v">Setting up the server, step by step</span>'
+         '<a class="btn" id="guideLink" href="relay-guide" target="_blank">Open guide ↗</a></div>'
          '<div class="item"><span class="k">Dashboard</span><span class="v">Billing, droplet and alerts</span>'
          '<a class="btn" href="https://cloud.digitalocean.com/" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>'
          '<div class="item"><span class="k">Uptime check link</span><span class="v" id="healthText"></span>'
@@ -595,7 +597,13 @@ JS = r"""
         if(navigator.clipboard)navigator.clipboard.writeText(cmd.value).then(ok,function(){if(document.execCommand('copy'))ok()});
         else if(document.execCommand('copy'))ok();
       }});
-      body.appendChild(copy);
+      var only=h('button',{class:'btn',id:'bKeyOnly',text:'Copy key only',on:function(){
+        var t=h('textarea',{readonly:''});t.value=k.key;body.appendChild(t);t.select();
+        var done=function(){only.textContent='Key copied';t.remove()};
+        if(navigator.clipboard)navigator.clipboard.writeText(k.key).then(done,function(){if(document.execCommand('copy'))done()});
+        else if(document.execCommand('copy'))done();
+      }});
+      body.appendChild(h('div',{class:'row'},copy,only));
       body.appendChild(h('div',{class:'dim',text:'It ends by showing the server’s fingerprint (starts SHA256:). Keep the console open until the test below passes.'}));
       var host=h('input',{type:'text',id:'keyHost',autocomplete:'off',autocapitalize:'off',spellcheck:'false'});
       host.value=S.settings.droplet||(ip?'root@'+ip[1]:'');

@@ -164,6 +164,9 @@ One droplet serves every campus. Each campus Mac sends its caption feed over HTT
 address, and phones open `https://DOMAIN/CAMPUS/`. Nothing connects in to the Macs, so the routers
 need no open ports, and the operator panels are never public.
 
+First time on DigitalOcean? The step-by-step guide is in the app: Public link and relay, **Setup guide**
+(its text is in `guide.py`). In short:
+
 1. Create an Ubuntu 24.04 droplet used only for this, with your SSH key.
 2. Point a domain name (for example `captions.yourchurch.org`) at its IP address with an A record.
 3. On a campus Mac, in this folder: `python deploy_relay.py root@DROPLET_IP DOMAIN CAMPUS`

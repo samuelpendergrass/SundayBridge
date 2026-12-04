@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.39.0 A written guide to setting up the DigitalOcean server (guide.py), linked under Public link
+         and relay. SSH key can copy the key by itself.
   1.38.3 Dialogs sit in the middle of the window; yes-or-no questions are smaller and quieter.
   1.38.2 Yes-or-no questions are drawn by the page: the Mac window's confirm box ended the app.
   1.38.1 In the Mac app, files are chosen in a window run by a separate program: canceling the old
@@ -125,7 +127,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.38.3"
+__version__ = "1.39.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -148,6 +150,7 @@ import numpy as np
 
 import live
 import app_page
+import guide
 import relay_setup
 import ssh_key
 import updates
@@ -1138,6 +1141,9 @@ def make_operator_handler(app):
                 why = app.planning.finish_login(query)
                 return self._pco_page(f"Sign-in didn't finish. {why}" if why else
                                       "Connected to Planning Center.")
+            # the setup walk-through opens in the Mac's browser, which has no sign-in; it is only text
+            if self.path.split("?")[0] == "/relay-guide":
+                return send(self, 200, guide.HTML)
             parts = urllib.parse.urlsplit(self.path)
             key = dict(urllib.parse.parse_qsl(parts.query)).get("key", "")
             if (parts.path == "/app" and key and app.local_key and self._local()
