@@ -43,7 +43,7 @@ SundayBridge open, and about half an hour.</div>
 <h2>2. Get this Mac's SSH key</h2>
 <p>An SSH key is how this Mac signs in to the droplet without a password.</p>
 <ol>
-<li>In SundayBridge, open the gear, then <b>Public link and relay</b>, then <b>SSH key</b>.</li>
+<li>In SundayBridge, open the gear, then <b>Campuses</b>, then <b>SSH key</b>.</li>
 <li>If it says there is no key, press <b>Create a key</b>.</li>
 <li>Press <b>Copy key only</b>. Leave SundayBridge open.</li>
 </ol>
@@ -107,7 +107,7 @@ SundayBridge open, and about half an hour.</div>
 <ul>
 <li>Setting up a campus updates and restarts all of them, so do it outside every campus's service times.</li>
 <li>Update SundayBridge on that Mac first. An older copy would put older code on the server for every campus.</li>
-<li>If a Mac should not be able to change the server, use <b>Other options</b> instead: on a connected Mac choose <b>Make a file for another Mac</b>, take the file across, and there choose <b>Use a campus file on this Mac</b>. The file is a key: delete other copies, and never give two Macs the same file.</li>
+<li>If a Mac should not be able to change the server, use a campus file instead: on a connected Mac, under <b>Campuses</b>, choose <b>Make a file for another Mac</b>, take the file across, and there choose <b>Use a campus file on this Mac</b>. The file is a key: delete other copies, and never give two Macs the same file.</li>
 </ul>
 
 <h2>If something goes wrong</h2>

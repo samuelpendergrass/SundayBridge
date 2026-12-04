@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.49.0 Settings has a Campuses page: the campuses on the server, with Remove, beside setup, campus files,
+         the SSH key and the setup guide. It and Public link and relay sit just above Advanced settings.
   1.48.0 Phones say which language they show, and the captions card counts each. The public relay needs the
          new files first ("Set up this campus"); until then only the total is shown.
   1.47.0 The app's captions card shows latency beside English and Spanish: from when a line's last words
@@ -149,7 +151,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.48.0"
+__version__ = "1.49.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -1010,7 +1012,7 @@ class App:
 
 
 def campus_action(app, body):
-    """Add campus. Only from the Mac app: it runs ssh with this Mac user's key."""
+    """The Campuses page. Only from the Mac app: it runs ssh with this Mac user's key."""
     if not app.local_key:
         raise ValueError("Campuses are set up in the SundayBridge app.")
     if not isinstance(body, dict):
@@ -1033,15 +1035,21 @@ def campus_action(app, body):
         host = app.campus.test(body)
         app.s.set_internal(droplet=host)
         return {"host": host}
+    if act == "list":
+        found = app.campus.campuses(body)
+        app.s.set_internal(droplet=found["host"])
+        return found
     if act == "check":
         found = app.campus.check(body)
         app.s.set_internal(droplet=found["host"])
         return found
-    if act not in ("deploy", "use", "pick"):
+    if act not in ("deploy", "remove", "use", "pick"):
         raise ValueError("unknown action")
-    # both interrupt captions on phones
+    # these interrupt captions on phones
     if app.engine.state == "running":
         raise ValueError("Captions are live on this Mac. Do this outside a service.")
+    if act == "remove":
+        return app.campus.remove(body, lambda: disconnect_relay(app))
     if act == "pick":  # choose the campus file in a Mac window, then use it
         path = relay_setup.choose_file("Choose the campus file (relay-CAMPUS.json)")
         if path is None:
@@ -2688,6 +2696,14 @@ def start_services(app):
     app.scheduler.start_thread()
     app.lyrics.start_thread()
     connect_relay(app)
+
+
+def disconnect_relay(app):
+    """This Mac's campus is gone: stop sending to the public relay."""
+    if app.relay:
+        app.relay.close()
+        app.relay = None
+    app.relay_url = ""
 
 
 def connect_relay(app, folder=HERE):

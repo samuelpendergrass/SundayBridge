@@ -1,9 +1,11 @@
 """
-"Set up this campus" in the SundayBridge window: what `deploy_relay.py` does, without Terminal. It uses this
+The Campuses page of the SundayBridge window: what `deploy_relay.py` does, without Terminal. It uses this
 Mac's own SSH key for the droplet and never asks for or keeps a password.
 
   check   looks at the droplet and says what the run could break
   deploy  copies the code and adds the campus (in the background; status() says how it went)
+  campuses  what is on the server now
+  remove  takes a campus off the server (in the background, like deploy)
   use     takes the file made for another Mac and puts it to work on this one
 """
 import json
@@ -109,15 +111,69 @@ class Setup:
             raise ValueError(str(e)) from None
         return host
 
-    def check(self, body):
-        host, domain, name, flags = self.values(body)
+    def look(self, host):
+        """(campus names, the domain in use or "") on the server."""
         try:
             seen = self.run(["ssh", host, deploy_relay.LOOK], stdout=subprocess.PIPE).stdout
         except (OSError, subprocess.TimeoutExpired) as e:
             raise ValueError(f"Couldn't reach the server: {e}") from None
         except RuntimeError as e:
             raise ValueError(str(e)) from None
-        campuses, current = deploy_relay.read_droplet(seen)
+        return deploy_relay.read_droplet(seen)
+
+    def campuses(self, body):
+        host = self.values({"host": body.get("host"), "domain": "example.org", "name": "list"})[0]
+        names, domain = self.look(host)
+        mine = deploy_relay.my_link(self.folder)
+        return {"host": host, "domain": domain,
+                "campuses": [{"name": n, "mine": mine == f"https://{domain}/{n}"} for n in names]}
+
+    def begin(self, work):
+        """Runs work() in the background, one at a time; status() says how it went."""
+        with self.lock:
+            if self.job["running"]:
+                raise ValueError("The server is being changed already.")
+            self.job = {"running": True, "error": "", "done": None}
+
+        def go():
+            try:
+                result, error = work(), ""
+            except Exception as e:  # noqa: BLE001  (whatever happens has to reach the screen)
+                result, error = None, str(e) or type(e).__name__
+                print(f"[relay setup] {type(e).__name__}: {e}", file=sys.stderr)
+            with self.lock:
+                self.job = {"running": False, "error": error, "done": result}
+
+        self.thread = threading.Thread(target=go, daemon=True)
+        self.thread.start()
+
+    def remove(self, body, disconnect=lambda: None):
+        """Takes a campus off the server. Its name has to be typed."""
+        host = self.values({"host": body.get("host"), "domain": "example.org", "name": "list"})[0]
+        names, domain = self.look(host)  # look again: never trust an old list
+        name = str(body.get("name") or "")
+        if name not in names:
+            raise ValueError(f"There is no campus called {name} on the server.")
+        if not domain:
+            raise ValueError("The server's link settings couldn't be read, so nothing was changed.")
+        if str(body.get("typed") or "").strip() != name:
+            raise ValueError(f"Type the campus name ({name}) to go ahead.")
+        host, domain, name, _ = self.values({"host": host, "domain": domain, "name": name})
+        mine = deploy_relay.my_link(self.folder) == f"https://{domain}/{name}"
+
+        def work():
+            deploy_relay.install(host, domain, name, ["--remove"], run=self.run, folder=self.folder)
+            if mine:  # its key opens nothing now
+                (self.folder / "relay.json").unlink(missing_ok=True)
+                disconnect()
+            return {"removed": name, "mine": mine}
+
+        self.begin(work)
+        return {"host": host}
+
+    def check(self, body):
+        host, domain, name, flags = self.values(body)
+        campuses, current = self.look(host)
         mine = deploy_relay.my_link(self.folder)
         warnings = deploy_relay.dangers(name, domain, flags, campuses, current, mine)
         if not flags and mine and not mine.endswith(f"/{name}"):
@@ -131,26 +187,14 @@ class Setup:
         _, _, name, flags = self.values(body)
         if seen["warnings"] and str(body.get("typed") or "").strip() != name:
             raise ValueError(f"Type the campus name ({name}) to go ahead.")
-        with self.lock:
-            if self.job["running"]:
-                raise ValueError("A campus is being set up already.")
-            self.job = {"running": True, "error": "", "done": None}
 
         def work():
-            try:
-                done = deploy_relay.install(seen["host"], seen["domain"], name, flags, run=self.run,
-                                            folder=self.folder)
-                if not flags:
-                    connect()
-                result, error = done, ""
-            except Exception as e:  # noqa: BLE001  (whatever happens has to reach the screen)
-                result, error = None, str(e) or type(e).__name__
-                print(f"[relay setup] {type(e).__name__}: {e}", file=sys.stderr)
-            with self.lock:
-                self.job = {"running": False, "error": error, "done": result}
+            done = deploy_relay.install(seen["host"], seen["domain"], name, flags, run=self.run, folder=self.folder)
+            if not flags:
+                connect()
+            return done
 
-        self.thread = threading.Thread(target=work, daemon=True)
-        self.thread.start()
+        self.begin(work)
         return seen
 
     def use(self, text, connect=lambda: None):
@@ -161,7 +205,7 @@ class Setup:
             if urlsplit(url).scheme != "https" or not urlsplit(url).netloc or not token:
                 raise ValueError
         except (ValueError, KeyError, TypeError):
-            raise ValueError("That isn't a campus file (it should be the relay-NAME.json made under Other options).") from None
+            raise ValueError("That isn't a campus file (it should be the relay-NAME.json made on the Campuses page).") from None
         save(self.folder / "relay.json", url, token)
         push.load_config(self.folder / "relay.json")
         connect()

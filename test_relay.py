@@ -229,6 +229,32 @@ try:
 except ValueError as e:
     assert "SSH key" in str(e)
 
+# the list says which campus is this Mac's, and removing one needs its name typed
+fail["text"] = ""
+(folder / "relay.json").write_text('{"url": "https://captions.example.org/south", "token": "t"}')
+listed = setup.campuses({"host": "203.0.113.5"})
+assert listed["campuses"] == [{"name": "south", "mine": True}] and listed["domain"] == "captions.example.org"
+for bad, why in (({"name": "south"}, "Type the campus name"), ({"name": "east", "typed": "east"}, "no campus")):
+    ran.clear()
+    try:
+        setup.remove({"host": "203.0.113.5", **bad})
+        raise AssertionError(bad)
+    except ValueError as e:
+        assert why in str(e)
+    assert len(ran) == 1  # it only looked
+ran.clear()
+gone = []
+(folder / "relay.json").write_text('{"url": "https://captions.example.org/north", "token": "t"}')
+setup.remove({"host": "203.0.113.5", "name": "south", "typed": "south"}, lambda: gone.append(1))
+setup.thread.join(10)
+assert setup.status() == {"running": False, "error": "", "done": {"removed": "south", "mine": False}}, setup.status()
+assert not gone and (folder / "relay.json").exists()  # another campus: this Mac is left alone
+assert any(c[-1] == "bash -s" for c in ran)
+(folder / "relay.json").write_text('{"url": "https://captions.example.org/south", "token": "t"}')
+setup.remove({"host": "203.0.113.5", "name": "south", "typed": "south"}, lambda: gone.append(1))
+setup.thread.join(10)
+assert setup.status()["done"]["mine"] and gone == [1] and not (folder / "relay.json").exists()
+
 # only the Mac app may, and not while captions are live
 site = server.build(Path(tempfile.mkdtemp()) / "settings.json", lambda *a: (lambda audio: ""), None)
 for key, state, why in (("", "stopped", "SundayBridge app"), ("k", "running", "live")):

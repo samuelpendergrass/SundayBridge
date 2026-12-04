@@ -129,7 +129,7 @@ for page in (app_page.APP_HTML,):
 assert "guide.py" in deploy_relay.FILES
 for words in ("SSH key", "Create a key", "Copy key only", "Copy command", "Test the connection",
               "It matches: trust this server", "Set up this campus", "Check the server", "Use a campus file on this Mac",
-              "Other options", "Make a file for another Mac",
+              "Campuses", "Make a file for another Mac",
               "Publish to viewers", "Uptime check link"):
     assert words in guide.HTML, words
     assert words in app_page.APP_HTML, words
