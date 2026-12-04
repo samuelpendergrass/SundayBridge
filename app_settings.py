@@ -119,7 +119,7 @@ APPEARANCE = _area(
          _field("Title", "The name at the top of the phone page and on its browser tab.", _text("title")),
          _field("Announcement banner", "A message shown above the captions on phones. Blank = none.",
                 _text("banner", 'placeholder="Welcome! Service starts at 10:00"')),
-         _field("Message while muted", "What phones show while captions are muted. Blank = nothing.", _text("pause_label")),
+         _field("Message while captions are off", "What phones show while Live captions is switched off. Blank = nothing.", _text("pause_label")),
          _check("show_guess", "Show guessed words on phones",
                 "Off: phones show only confirmed text. On: unconfirmed words also appear in purple, and may change.")),
     _box("Branding on the phone page",

@@ -42,15 +42,19 @@ def menu_model(state, title):
     k = kind(state)
     paused = bool(state["settings"].get("paused"))
     icon = {"live": "circle.fill", "problem": "exclamationmark.triangle.fill"}.get(k, "circle")
-    word = {"live": "Muted" if paused else "Live", "ready": "Ready", "problem": "Problem",
+    # the same rule as the window: only captions the schedule runs carry the plan's title
+    sched = state["schedule"]
+    if k == "ready" or not sched.get("window") or sched.get("by_hand") or sched.get("held"):
+        title = ""
+    word = {"live": "Off" if paused else "Live", "ready": "Ready", "problem": "Problem",
             "loading": "Starting", "monitoring": "Monitoring"}[k]
     phones = state["engine"].get("viewers") or 0
-    header = [word, title or "Captions"]
+    header = [word, title or "Live Captions"]
     if k == "live":
         header.append(f"{phones} phone" + ("" if phones == 1 else "s"))
     items = [(f"Open {NAME}", "open")]
     if k == "live":
-        items.append(("Unmute captions" if paused else "Mute captions", "pause"))
+        items.append(("Turn live captions on" if paused else "Turn live captions off", "pause"))
     elif k == "problem":
         items.append(("Retry now", "start"))
     elif k == "ready":

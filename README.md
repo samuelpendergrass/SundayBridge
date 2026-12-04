@@ -262,7 +262,7 @@ of the AbleSet computer (for example `playback.local` or its IP address).
   lyric of a song waits for that last sentence to appear (at most 4 seconds).
   A gap of more than 2 seconds, a stopped song, or losing AbleSet brings captions back.
 - The "1 line" lyrics track is picked by itself; change it there, from the tracks AbleSet sends, if it picks another.
-- Lyrics only appear while captions are running, and Mute captions silences them too.
+- Lyrics only appear while captions are running, and switching Live captions off silences them too.
 - The "Live lyrics" switch on the dashboard turns them off (captions carry on through songs). It
   stays off until switched on again.
 - Lyrics are plain text (no chords or styling), are never machine translated and are not logged.

@@ -96,8 +96,10 @@ with tempfile.TemporaryDirectory() as tmp:
         clock[0] += 60
         sch.tick()
     assert down() and sch.status().startswith("Stopped by hand")
+    s.update({"paused": True})                 # Live captions was left switched off
     sch.operator("start")
     assert sch.by_hand and sch.info()["by_hand"]
+    assert s.d["paused"] is False              # and starts switched on
     eng.start(True)
     wait(running)
 
