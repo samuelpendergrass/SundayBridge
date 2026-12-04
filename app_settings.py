@@ -1,0 +1,523 @@
+"""
+The app window's Settings screen: a side panel of areas, opened from the gear menu.
+app_page.py puts these three pieces into APP_HTML. The script runs inside the app page's own
+function, so it uses that page's S (state), P (Planning Center), api, h, render and the rest.
+"""
+
+# (id, name) in the order of the gear menu and the side panel
+AREAS = (("appearance", "Appearance"), ("link", "Public link and relay"), ("audio", "Audio and lyrics"),
+         ("planning", "Planning Center"), ("schedule", "Schedule"), ("advanced", "Advanced settings"),
+         ("about", "About"))
+
+
+def _menu(extra):
+    rows = "".join(f'<button type="button"{extra} data-go="{k}">{name}</button>' for k, name in AREAS)
+    return rows + '<hr><button type="button"' + extra + ' class="quit" data-quit>Quit</button>'
+
+
+GEAR = ('<div class="gearBox"><button type="button" id="gear" aria-label="Settings" aria-haspopup="menu" '
+        'aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" '
+        'stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path stroke-linejoin="round" '
+        'd="M10.3 2.8h3.4l.5 2.4 1.7.7 2-1.4 2.4 2.4-1.4 2 .7 1.7 2.4.5v3.4l-2.4.5-.7 1.7 1.4 2-2.4 2.4-2-1.4-1.7.7'
+        '-.5 2.4h-3.4l-.5-2.4-1.7-.7-2 1.4-2.4-2.4 1.4-2-.7-1.7-2.4-.5v-3.4l2.4-.5.7-1.7-1.4-2 2.4-2.4 2 1.4 1.7-.7z"/>'
+        '</svg></button><div id="gearMenu" role="menu" hidden>' + _menu(' role="menuitem"') + '</div></div>')
+
+CSS = r"""
+.gearBox{position:relative;flex:none}
+#gear{width:32px;height:32px;border-radius:8px;border:1px solid #ffffff24;background:#ffffff12;color:var(--ink);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+#gear[aria-expanded=true]{background:#ffffff2e}
+#gearMenu{position:absolute;right:0;top:38px;z-index:6;min-width:200px;padding:5px;border-radius:10px;background:#1a1130;border:1px solid var(--line);box-shadow:0 10px 30px #000a;display:flex;flex-direction:column}
+#gearMenu[hidden]{display:none}
+#gearMenu button,#side button{border:0;background:transparent;color:var(--ink);font:inherit;text-align:left;padding:7px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}
+#gearMenu button:hover,#gearMenu button:focus-visible,#side button:hover{background:#ffffff1f}
+#side button[aria-current=page]{background:#ffffff2e;font-weight:600}
+#gearMenu button.quit,#side button.quit{background:var(--btn);border-radius:18px;text-align:center;font-weight:600;padding:8px 14px}
+#gearMenu button.quit:hover,#gearMenu button.quit:focus-visible,#side button.quit:hover{background:var(--btn);filter:brightness(1.18)}
+#gearMenu hr,#side hr{width:100%;border:0;border-top:1px solid #ffffff1f;margin:4px 0}
+main>section#set.page{flex-direction:row;align-items:flex-start;gap:16px}
+#side{flex:none;width:180px;position:sticky;top:0;display:flex;flex-direction:column;gap:2px}
+#panels{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
+.area{display:none;flex-direction:column;gap:12px}
+.area.on{display:flex}
+.field{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:8px 0;border-bottom:1px solid #ffffff14}
+.field:last-child{border-bottom:0}
+.field>b,.check b{font-weight:600}
+.field small,.check small,.hint{color:var(--dim);font-size:12px}
+.field input[type=text],.field textarea,.field select{width:100%;max-width:520px}
+.field input[type=range]{width:100%}
+textarea{min-height:70px;resize:vertical;padding:7px 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
+input[type=range]{accent-color:#7b2ff0}
+.check{display:flex;gap:9px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #ffffff14}
+.check:last-child{border-bottom:0}
+.check span{display:flex;flex-direction:column;gap:2px}
+.meter{position:relative;width:100%;height:18px;border-radius:6px;background:#00000066;border:1px solid var(--line);overflow:hidden}
+.meter.small{height:10px}
+.meter>div:first-child{position:absolute;left:0;top:0;bottom:0;width:0;background:#6c5a96}
+.meter>div:first-child.sp{background:#4ade80}
+.meter>div:first-child.on{background:#f2a043}
+.meter>div:last-child{position:absolute;top:0;bottom:0;width:2px;background:var(--red)}
+.chans{display:flex;flex-wrap:wrap;gap:6px}
+.chans button{min-width:34px;height:28px;border-radius:6px;border:1px solid #ffffff24;background:#ffffff17;color:var(--ink);font:inherit;cursor:pointer}
+.chans button.on{background:var(--btn);border-color:transparent}
+.logobox{width:150px;height:66px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);border-radius:8px}
+.logobox img{max-width:140px;max-height:58px;display:none}
+details summary{cursor:pointer;font-weight:600;padding:6px 0}
+#dropped{max-height:220px;overflow:auto}
+#dropped div{padding:5px 0;border-bottom:1px solid #ffffff14}
+#dropped small{display:block;color:var(--dim)}
+#setError{color:var(--red);font-weight:600}
+#setWarn{color:#f2c14e}
+"""
+
+
+def _field(label, note, control):
+    return f'<label class="field"><b>{label}</b><small>{note}</small>{control}</label>'
+
+
+def _check(key, label, note):
+    return f'<label class="check"><input type="checkbox" data-k="{key}"><span><b>{label}</b><small>{note}</small></span></label>'
+
+
+def _text(key, extra=""):
+    return f'<input type="text" data-k="{key}" {extra}>'
+
+
+def _number(key, low, high, step):
+    return f'<input type="number" data-k="{key}" min="{low}" max="{high}" step="{step}">'
+
+
+def _range(key, low, high, step):
+    return f'<input type="range" data-k="{key}" min="{low}" max="{high}" step="{step}">'
+
+
+def _area(key, *parts):
+    title = dict(AREAS)[key]
+    return f'<div class="area" data-area="{key}"><h1>{title}</h1>{"".join(parts)}</div>'
+
+
+def _box(title, *parts, ident=""):
+    ident = f' id="{ident}"' if ident else ""
+    return f'<div class="box"{ident}><h2>{title}</h2>{"".join(parts)}</div>'
+
+
+APPEARANCE = _area(
+    "appearance",
+    _box("This window",
+         '<div class="item"><span class="k">Live view</span><span class="v">Full shows the ring; Slim is one row</span>'
+         '<span class="seg" role="group" aria-label="Live view" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006">'
+         '<button id="vFull">Full</button><button id="vSlim">Slim</button></span></div>',
+         _field("Church name", "Shown at the top of this window.", _text("church_name", 'id="churchName" maxlength="60"')),
+         _field("Campus name", "Shown under the church name.", _text("campus_name", 'id="campusName" maxlength="40"'))),
+    _box("Phone page",
+         _field("Title", "The name at the top of the phone page and on its browser tab.", _text("title")),
+         _field("Announcement banner", "A message shown above the captions on phones. Blank = none.",
+                _text("banner", 'placeholder="Welcome! Service starts at 10:00"')),
+         _field("Message while muted", "What phones show while captions are muted. Blank = nothing.", _text("pause_label")),
+         _check("show_guess", "Show guessed words on phones",
+                "Off: phones show only confirmed text. On: unconfirmed words also appear in purple, and may change.")),
+    _box("Branding on the phone page",
+         '<div class="field"><b>Logo</b><small>Shown at the top of the phone page. PNG, JPEG, WebP, GIF or SVG, under 2 MB.</small>'
+         '<div class="row"><div class="logobox"><img id="logoPrev" alt="Logo"><span id="noLogo" class="hint">No logo</span></div>'
+         '<input type="file" id="logoFile" aria-label="Choose a logo" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">'
+         '<button type="button" class="btn" id="bLogoDel">Remove logo</button></div></div>',
+         _field('Logo height <output data-out="logo_size"></output> px', "How tall the logo is on phones.", _range("logo_size", 20, 80, 2)),
+         _check("logo_plate", "White background behind the logo", "Helps a dark logo show up on the dark page."),
+         _check("show_title", "Show the title next to the logo",
+                "Untick if the logo already includes the name. The title always shows when there is no logo."),
+         _field("Accent color", 'Highlight color on the phone page: top line, banner and "Jump to live" button.',
+                '<input type="color" data-k="accent">')))
+
+LINK = _area(
+    "link",
+    _box("Public link",
+         '<div class="item"><span class="k">Link for phones</span><span class="v" id="linkText"></span>'
+         '<button class="btn" data-copy="public">Copy link</button></div>'
+         '<div class="item"><span class="k">Relay</span><span class="v" id="relayText"></span></div>',
+         _check("publish", "Publish to viewers",
+                "Sends captions to phones. Untick to rehearse without them seeing anything.")),
+    _box("DigitalOcean",
+         '<div class="item"><span class="k">Dashboard</span><span class="v">Billing, droplet and alerts</span>'
+         '<a class="btn" href="https://cloud.digitalocean.com/" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>'
+         '<div class="item"><span class="k">Uptime check link</span><span class="v" id="healthText"></span>'
+         '<button class="btn" data-copy="health">Copy link</button></div>'
+         '<div class="hint">Give this address to a DigitalOcean Uptime check. It fails when this Mac stops reaching the relay, '
+         'so DigitalOcean can email you.</div>'))
+
+AUDIO = _area(
+    "audio",
+    _box("Sound input",
+         _field("Source", "Use <em>Live audio device</em> for services. Replaying a recording is only for testing.",
+                '<select data-k="source"><option value="device">Live audio device</option>'
+                '<option value="file">Replay a recording (testing)</option></select>'),
+         '<div id="devBox">',
+         _field("Audio device", "Where the sound comes from. <em>Auto</em> picks Dante if it is there.",
+                '<select id="dev" data-k="device"></select>'),
+         '<div class="field"><b>Channels</b><small>Which channel of that device to listen to, usually the speaking mic or a '
+         'speech mix. Pick several to mix them.</small><div id="chans" class="chans"></div><small id="devErr"></small></div></div>',
+         '<div id="fileBox">',
+         _field("Recording path", "Full path of a .wav file on this computer.", _text("file", 'placeholder="/Users/you/service.wav"')),
+         _field("Start at (seconds)", "Skips this far into the recording.", _number("file_start", 0, 86400, 1)),
+         _field("Speed", "1 plays it as it was recorded.", _number("file_speed", 0.5, 8, 0.5)),
+         '</div><div class="hint">Changing the input needs a restart; a button appears when captions are running.</div>'),
+    _box("Level",
+         '<div class="meter"><div id="fill"></div><div id="mark"></div></div>'
+         '<div class="row between"><span id="db" class="hint">— dBFS</span><span class="hint">Red line = speech threshold. '
+         'The bar turns green when speech is detected.</span></div>',
+         _field('Speech threshold <output data-out="threshold_db"></output> dBFS',
+                "How loud the sound must be to count as someone speaking. Set it just above the room's background noise: "
+                "too low and hum or breathing starts lines, too high and quiet speech is missed.",
+                _range("threshold_db", -80, -10, 1)),
+         '<div class="row"><button type="button" class="btn" id="bMon">Monitor input only</button>'
+         '<span class="hint">Shows the meters without making captions.</span></div>'),
+    _box("Song lyrics from AbleSet",
+         '<label class="field"><b>AbleSet computer\'s address</b><small id="lyricsNote"></small>'
+         + _text("lyrics_host", 'id="lyricsHost" maxlength="80" placeholder="Blank = no lyrics"') + '</label>',
+         '<label class="field" id="lyricsTrackRow"><b>Lyrics track</b><small>Which version phones see.</small>'
+         '<select id="lyricsTrack"></select></label>',
+         '<label class="field" id="lyricsEsRow"><b>Spanish lyrics track</b><small id="lyricsEsNote"></small>'
+         '<select id="lyricsEs"></select></label>'))
+
+PLANNING = _area(
+    "planning",
+    _box("Profile",
+         '<div class="item"><span id="pcoFace"></span><span class="v" id="pcoText"></span>'
+         '<a class="btn" id="pcoConnect" href="/pco/login">Connect</a><button class="btn" id="pcoOff">Disconnect</button></div>'
+         '<div class="hint">Captions only read from Planning Center; nothing there is ever changed.</div>'),
+    _box("Client ID",
+         _field("Client ID", "From your church's app registration in Planning Center (no secret needed). Its redirect "
+                "address must be <code id=\"pcoRedirect\"></code>", _text("pco_client_id", 'autocomplete="off"'))),
+    _box("Linked service types",
+         '<div class="hint">These set the schedule. A service type or folder includes its future plans; a one-off plan adds just that one.</div>'
+         '<div id="pcoLinks"></div><div class="row"><button class="btn" id="pcoAdd">Add service type or folder</button>'
+         '<button class="btn" id="pcoOne">Add a one-off plan</button></div>', ident="pcoBox"),
+    _box("Names in captions",
+         '<div class="hint">Up to 5 scheduled people per service are added to the vocabulary hint, so their names are '
+         'more often spelled right. Pick them on the Schedule tab.</div><div id="nameList"></div>'
+         '<div class="row"><button class="btn" id="bToSchedule">Choose names on Schedule</button></div>'))
+
+SCHEDULE = _area(
+    "schedule",
+    _box("Planning Center times",
+         _field("Start early", "Minutes before each service time that captions start.", _number("pco_before", 0, 180, 5)),
+         _field("Stop late", "Minutes captions keep running after a service time ends, in case it runs over.",
+                _number("pco_after", 0, 180, 5))),
+    _box("Weekly times",
+         '<div class="hint">For services that are not in Planning Center. Uses this Mac\'s clock, so start a few minutes early.</div>'
+         '<div id="weekRows"></div><div class="row"><button class="btn" id="bWeekAdd">Add a time</button>'
+         '<button class="btn" id="bWeekSave" disabled>Save times</button><span class="dim" id="weekNote" role="status"></span></div>',
+         ident="weeklyBox"),
+    '<div class="hint">Times are used while <em>Start and stop automatically</em> is ticked on the Schedule tab.</div>')
+
+ADVANCED = _area(
+    "advanced",
+    '<div class="hint">Most changes save by themselves and apply right away.</div>',
+    _box("Settings profile",
+         '<div class="hint">A saved set of the sound detection, line length, music and filter settings. <em>Apply</em> switches '
+         'to the chosen set; <em>Recommended</em> is the tested starting point. Input, models, word lists, translation and '
+         'branding are not included. Save your current settings before experimenting so you can come back to them.</div>'
+         '<div class="hint" id="profState"></div>'
+         '<div class="row"><select id="profSel" aria-label="Profile"></select><button class="btn" id="bProfApply">Apply</button>'
+         '<button class="btn" id="bProfDel">Delete</button></div>'
+         '<div class="row"><input type="text" id="profName" maxlength="40" placeholder="Name, e.g. Slow speaker" aria-label="New profile name">'
+         '<button class="btn" id="bProfSave">Save current settings</button></div>'),
+    _box("Music detection",
+         '<div class="hint">Music never goes quiet, so the program watches the last 3 seconds. When the quietest moments are '
+         'almost as loud as the rest, a band is playing. Then lines are cut shorter and low-confidence text is dropped. '
+         '<span id="musState"></span></div>'
+         '<div class="meter small"><div id="mfill"></div><div id="mmark"></div></div>'
+         '<div class="row between"><span id="mv" class="hint">steadiness: waiting for audio</span>'
+         '<span class="hint">Red line = music threshold. Bar past the line = music.</span></div>',
+         _check("band_auto", "Auto detection",
+                "Built-in settings that were tuned on real services. Moving the slider turns it off."),
+         '<label class="field"><b>Music sensitivity <output id="msv"></output></b><small>Slide right to treat more of the sound '
+         'as music (more lines shortened and filtered), left to treat less. Watch the bar during a song and during the sermon, '
+         'and put the red line between them.</small><input type="range" id="musSens" data-for="band_gap_db" min="1" max="29" step="1"></label>'),
+    _box("Voice detection",
+         _field("Speech detector", "Optional second opinion on whether a sound is a human voice, not just loud. Needs a "
+                "one-time <code>pip install silero-vad-lite</code>.",
+                '<select data-k="vad_mode"><option value="energy">Loudness only</option>'
+                '<option value="neural">Loudness + voice detection (Silero)</option></select>'),
+         '<div class="meter small"><div id="pfill"></div><div id="pmark"></div></div>'
+         '<div class="row between"><span id="pv" class="hint">voice probability: off</span><span class="hint">Red line = voice threshold</span></div>',
+         _field('Voice threshold <output data-out="vad_threshold"></output>', "How sure the detector must be that it hears a "
+                "voice. It helps ignore instruments; sung vocals can still look like speech to it.",
+                _range("vad_threshold", 0.05, 0.95, 0.05))),
+    _box("Sentence detection",
+         _field("Longest sentence before a forced cut (s)", "Speech with no pause is cut after this long so the text keeps "
+                "flowing. Shorter = smaller chunks on screen, but each has less context for the model.", _number("max_utt", 3, 30, 1)),
+         _field("Longest line while music plays under the speaker (s)", "Used only while music is detected, because a band "
+                "gives no pauses to cut on. 0 = use the limit above.", _number("band_max_utt", 0, 30, 0.5)),
+         "<details><summary>More: pauses and timing</summary>",
+         _field("Pause that ends a sentence (s)", "How long it must be quiet before a sentence is finished and sent to the "
+                "model. Lower = faster, but a breath can split a sentence.", _number("hangover", 0.2, 3, 0.1)),
+         _field("Lead-in kept before speech (s)", "Audio saved from just before the speech began, so the first word is not "
+                "clipped.", _number("preroll", 0, 1.5, 0.1)),
+         _field("Minimum speech to trigger (s)", "Sounds shorter than this (a cough, a door) do not start a line.",
+                _number("min_speech", 0.1, 1, 0.05)),
+         _field("Live preview refresh (s)", "How often the preview of a sentence still being spoken is updated. Lower = more "
+                "live, more computer work.", _number("partial_every", 0.5, 10, 0.5)),
+         _field("Forced cut looks back for a pause (s)", "When a line must be cut, the program looks this far back for the "
+                "quietest spot and cuts there, so words are not split.", _number("cut_search", 0, 8, 0.5)),
+         _field("Wait past the limit for a real pause (s)", "Lines may run this much longer than the limit if a pause is "
+                "about to come. 0 = cut right at the limit. Over music this wait is capped at 1 s.", _number("cut_grace", 0, 6, 0.5)),
+         "</details>"),
+    _box("Transcription",
+         _field("Model", "The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small "
+                "and base are lighter but make more mistakes. A new one is downloaded the first time.",
+                _text("model", 'list="models"') +
+                '<datalist id="models"><option value="mlx-community/whisper-large-v3-turbo">'
+                '<option value="mlx-community/whisper-small-mlx"><option value="mlx-community/whisper-base-mlx"></datalist>'),
+         _field("Spoken language", "Two-letter code of the language being spoken: en for English. Spanish translation expects English.",
+                _text("language", 'list="spoken"') + '<datalist id="spoken"><option value="en"><option value="es"></datalist>'),
+         _field("Vocabulary hint", "Words the model should expect: names, places, books of the Bible. Helps it spell them right, "
+                "without guaranteeing it. Scheduled people's names are added automatically.", '<textarea data-k="prompt"></textarea>'),
+         _field("Context words from the previous line", "The model is given this many words just said, which helps sentences "
+                "that carry across lines. 0 = off.", _number("context_words", 0, 80, 5)),
+         '<div class="hint">The hint, context and word lists apply from the next sentence. Model and language need a restart.</div>'),
+    _box("Spanish translation",
+         _field("Translator", "Turns the captions into Spanish on this computer. Marian is quick and literal. LLM reads more "
+                "naturally but is slower and needs much more memory. A change needs a restart. With a translator on, phones get "
+                "an English / Español switch.",
+                '<select data-k="translate"><option value="off">Off (English only)</option>'
+                '<option value="marian">Marian: small and fast</option><option value="llm">LLM (MLX): more natural</option></select>'),
+         _field("Translation model", "Leave blank to use the translator's usual model.",
+                _text("translate_model", 'list="tmodels"') +
+                '<datalist id="tmodels"><option value="Helsinki-NLP/opus-mt-en-es"><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">'
+                '<option value="mlx-community/Qwen2.5-3B-Instruct-4bit"></datalist>'),
+         _field("Glossary", "Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.",
+                '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
+         _check("translate_group", "Retranslate the whole sentence when a line continues",
+                "When a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish may change.")),
+    _box("Text clean-up",
+         _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored.",
+                '<textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>'),
+         _field("Ignore these phrases", "One per line. A line is thrown away only when the whole of it is one of these. Common "
+                "false phrases are already ignored.", '<textarea data-k="blocklist" placeholder="thanks for watching"></textarea>')),
+    _box("Hallucination filters",
+         _check("silent_text", "Drop short text that has no sound under it",
+                "Whisper sometimes invents “Thank you.” over a quiet ending. This removes short text with almost no sound behind it."),
+         _check("added_words", "Remove words added over silence",
+                "A second check removes ending words the model is very unsure of that have no sound under them. It never adds "
+                "words. Transcribes most lines twice, so captions take longer."),
+         _check("band_filter", "Over music, keep only text the model is sure of",
+                "Drops guessed lyrics. Detection can also react to fast speech, so the <em>Recommended</em> profile leaves this off."),
+         _check("drop_annotations", "Hide sound descriptions like [Music] and ♪", "Whisper labels non-speech sounds. Viewers do not need them."),
+         "<details><summary>More: filter thresholds</summary>",
+         _field("Music needs the line to be louder than (dB)", "A quiet room can look steady too. Below this level nothing counts "
+                "as music. Changing it turns Auto detection off.", _number("band_min_level_db", -60, 0, 1)),
+         _field("Over music, drop text with confidence below", "The model's average log-probability (closer to 0 = surer). Raise "
+                "toward 0 to drop more over music.", _number("band_min_logprob", -3, 0, 0.05)),
+         _field('Not speech: drop if no-speech probability above <output data-out="max_no_speech"></output>',
+                "The model's own guess that a segment is not speech. Lower = stricter.", _range("max_no_speech", 0.1, 1, 0.05)),
+         _field('Low confidence: drop if average log-probability below <output data-out="min_logprob"></output>',
+                "Applies everywhere, not only over music. Raise toward 0 = stricter.", _range("min_logprob", -3, 0, 0.1)),
+         _field('Repetitive text: drop if compression ratio above <output data-out="max_compression"></output>',
+                "Catches loops such as the same phrase repeated. Lower = stricter.", _range("max_compression", 1, 5, 0.1)),
+         _field("Ignore results shorter than (words)", "Drops one-word scraps. 1 keeps everything.", _number("min_words", 0, 20, 1)),
+         "</details>"),
+    _box("Filtered out (viewers never see these)",
+         '<div class="hint">Text the filters removed, with the reason. If real speech shows up here, loosen the filter named.</div>'
+         '<div id="dropped"></div><div class="row"><button class="btn" id="bDropClear">Clear list</button></div>'))
+
+ABOUT = _area(
+    "about",
+    _box("Version",
+         '<div class="item"><span class="k">Installed</span><span class="v" id="versions"></span></div>'
+         '<div class="item"><span class="k">Updates</span><span class="v" id="updateText" role="status">Not checked yet.</span>'
+         '<button class="btn" id="bUpdate">Check for updates</button></div>'),
+    _box("This Mac",
+         '<label class="check" id="loginRow"><input type="checkbox" id="loginOn"><span><b>Start at login</b>'
+         '<small>Opens SundayBridge when this Mac user signs in, so scheduled captions can start.</small></span></label>'))
+
+HTML = ('<section class="page" id="set"><nav id="side" aria-label="Settings areas">' + _menu("") + '</nav><div id="panels">'
+        '<div id="setError" role="alert"></div><div id="setWarn"></div>'
+        '<button class="pill" id="bRestart" style="display:none;align-self:flex-start">Restart to apply changes</button>'
+        + APPEARANCE + LINK + AUDIO + PLANNING + SCHEDULE + ADVANCED + ABOUT + "</div></section>")
+
+JS = r"""
+  // ---- the gear menu and the side panel -----------------------------------
+  var area='appearance';
+  function each(sel,fn){Array.prototype.forEach.call(document.querySelectorAll(sel),fn)}
+  function tabTo(name){
+    each('[data-tab]',function(x){x.setAttribute('aria-pressed',x.getAttribute('data-tab')===name)});
+    each('main>section.page',function(x){x.className='page'+(x.id===name?' on':'')});
+    $('gear').style.background=name==='set'?'#ffffff2e':'';
+  }
+  function go(key){
+    area=key;tabTo('set');menu(false);
+    each('.area',function(x){x.className='area'+(x.getAttribute('data-area')===key?' on':'')});
+    each('#side [data-go]',function(x){
+      if(x.getAttribute('data-go')===key)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');
+    });
+    document.querySelector('main').scrollTop=0;
+  }
+  function menu(open){$('gearMenu').hidden=!open;$('gear').setAttribute('aria-expanded',open)}
+  $('gear').onclick=function(){menu($('gearMenu').hidden)};
+  document.addEventListener('click',function(e){if(!e.target.closest('.gearBox'))menu(false)});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')menu(false)});
+  each('[data-go]',function(b){b.onclick=function(){go(b.getAttribute('data-go'))}});
+  each('[data-quit]',function(b){b.onclick=function(){
+    menu(false);
+    if(!S||!S.can_quit){note('Quit works in the SundayBridge app. A server started by hand stops in Terminal.');return}
+    // while captions are live the app itself asks before closing
+    if(S.engine.state!=='running'&&!confirm('Quit SundayBridge? Scheduled captions will not start while it is closed.'))return;
+    api('/api/quit',{}).catch(fail);
+  }});
+
+  // ---- every control with data-k is one setting ----------------------------
+  var timers={},pending={};
+  function save(k,v,delay){
+    clearTimeout(timers[k]);pending[k]=true;
+    timers[k]=setTimeout(function(){
+      var o={};o[k]=v;
+      api('/api/settings',o).then(function(s){delete pending[k];S=s;$('setError').textContent='';render()})
+        .catch(function(e){delete pending[k];fail(e)});
+    },delay||0);
+  }
+  var WHOLE=['lyrics_host','pco_client_id','model','language','translate_model','file'];  // half-typed values do harm
+  function typed(el){
+    return el.tagName!=='SELECT'&&el.type!=='checkbox'&&el.type!=='number'&&WHOLE.indexOf(el.getAttribute('data-k'))<0;
+  }
+  each('[data-k]',function(el){
+    var k=el.getAttribute('data-k');
+    el.addEventListener(typed(el)?'input':'change',function(){
+      var v=el.type==='checkbox'?el.checked:(el.type==='number'||el.type==='range')?parseFloat(el.value):el.value;
+      if(typeof v==='number'&&isNaN(v))return;
+      each('[data-out="'+k+'"]',function(o){o.textContent=v});
+      marks(k,v);
+      save(k,v,typed(el)?600:0);
+    });
+  });
+  function place(id,share){$(id).style.left=Math.max(0,Math.min(100,share*100))+'%'}
+  var MAXG=30;
+  function marks(k,v){
+    if(k==='threshold_db')place('mark',(v+80)/80);
+    if(k==='vad_threshold')place('pmark',v);
+    if(k==='band_gap_db'){
+      place('mmark',(MAXG-v)/MAXG);$('msv').textContent=Math.round(MAXG-v);
+      if(document.activeElement!==$('musSens'))$('musSens').value=Math.round(MAXG-v);
+    }
+  }
+  $('musSens').addEventListener('input',function(){var v=MAXG-parseFloat(this.value);marks('band_gap_db',v);save('band_gap_db',v,400)});
+
+  var profKey='',devKey='';
+  function renderSettings(){
+    var set=S.settings,e=S.engine;
+    each('[data-k]',function(el){
+      var k=el.getAttribute('data-k');
+      if(document.activeElement===el||pending[k]||!(k in set)||k==='device')return;
+      if(el.type==='checkbox')el.checked=!!set[k];else if(el.value!==String(set[k]))el.value=set[k];
+    });
+    each('[data-out]',function(o){o.textContent=set[o.getAttribute('data-out')]});
+    ['threshold_db','vad_threshold','band_gap_db'].forEach(function(k){if(!pending[k])marks(k,set[k])});
+    $('setError').textContent=e.error||'';$('setWarn').textContent=e.warning||'';
+    $('bRestart').style.display=(e.pending_restart&&e.state!=='stopped')?'':'none';
+    var idle=e.state==='stopped',mon=e.state==='monitoring';
+    $('bMon').disabled=!(idle||mon);$('bMon').textContent=mon?'Stop monitoring':'Monitor input only';
+    if(idle){$('fill').style.width='0';$('db').textContent='— dBFS'}
+    renderDevices();renderProfiles();renderAbout();renderLogo();
+    $('linkText').textContent=link()+(S.public_url?'':' · this network only; no public link set up');
+    $('relayText').textContent=S.public_url?S.relay_status+' · '+(e.viewers||0)+' watching':'Not set up';
+    $('healthText').textContent=health()||'Appears once the public link is set up';
+    document.querySelector('[data-copy=health]').disabled=!health();
+  }
+  function renderDevices(){
+    var set=S.settings,isFile=set.source==='file',list=S.devices||[],sel=$('dev');
+    $('devBox').style.display=isFile?'none':'';$('fileBox').style.display=isFile?'':'none';
+    $('devErr').textContent=S.device_error||'';
+    var key=JSON.stringify([list,set.device,set.channels]);
+    if(key===devKey||document.activeElement===sel||pending.device)return;
+    devKey=key;sel.textContent='';
+    sel.appendChild(h('option',{value:'',text:'Auto (Dante if present)'}));
+    list.forEach(function(d){sel.appendChild(h('option',{value:d.name,text:d.name+' ('+d.channels+' ch, '+d.rate+' Hz)'}))});
+    // a chosen device that is unplugged stays listed, so it is not silently changed
+    if(set.device&&!list.some(function(d){return d.name===set.device}))sel.appendChild(h('option',{value:set.device,text:set.device+' (not found)'}));
+    sel.value=set.device||'';
+    var d=list.filter(function(x){return x.name===set.device})[0]||list.filter(function(x){return /dante/i.test(x.name)})[0]||list[0];
+    var n=Math.min(d?d.channels:2,64),box=$('chans'),chosen=set.channels||[0];box.textContent='';
+    for(var i=0;i<n;i++)(function(i){
+      box.appendChild(h('button',{type:'button',text:i+1,class:chosen.indexOf(i)>=0?'on':'','aria-pressed':chosen.indexOf(i)>=0,on:function(){
+        var c=chosen.slice(),j=c.indexOf(i);
+        if(j>=0){if(c.length>1)c.splice(j,1)}else c.push(i);
+        save('channels',c.sort(function(a,b){return a-b}));
+      }}));
+    })(i);
+  }
+  function renderProfiles(){
+    var names=S.profiles||[],active=S.profile,sel=$('profSel'),key=JSON.stringify([names,active]);
+    $('profState').textContent=active?'In use now: '+active:'In use now: unsaved changes';
+    if(key!==profKey&&document.activeElement!==sel){
+      profKey=key;var keep=sel.value;sel.textContent='';
+      names.forEach(function(n){sel.appendChild(h('option',{value:n,text:n}))});
+      sel.value=names.indexOf(keep)>=0?keep:(active||names[0]);
+    }
+    $('bProfDel').disabled=sel.value==='Recommended';
+  }
+  $('profSel').onchange=function(){$('bProfDel').disabled=this.value==='Recommended'};
+  function profile(action,name){
+    Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);delete pending[k]});  // a pending edit must not land on top
+    api('/api/profile',{action:action,name:name}).then(function(s){S=s;render()}).catch(fail);
+  }
+  $('bProfApply').onclick=function(){profile('apply',$('profSel').value)};
+  $('bProfDel').onclick=function(){var n=$('profSel').value;if(confirm('Delete the profile "'+n+'"?'))profile('delete',n)};
+  $('bProfSave').onclick=function(){
+    var n=$('profName').value.trim();
+    if(!n){fail(new Error('Type a name for the profile first.'));return}
+    if((S.profiles||[]).indexOf(n)>=0&&!confirm('Replace the profile "'+n+'"?'))return;
+    profile('save',n);$('profName').value='';
+  };
+  $('bMon').onclick=function(){act(S.engine.state==='monitoring'?'/api/stop':'/api/monitor')};
+  $('bRestart').onclick=function(){act('/api/restart')};
+  $('bDropClear').onclick=function(){$('dropped').textContent=''};
+
+  function renderLogo(){
+    var has=!!S.settings.logo_type,img=$('logoPrev'),u='logo?v='+S.settings.logo_ver;
+    if(has){if(img.getAttribute('src')!==u)img.src=u}else img.removeAttribute('src');
+    img.style.display=has?'block':'none';$('noLogo').style.display=has?'none':'';$('bLogoDel').disabled=!has;
+  }
+  $('logoFile').onchange=function(){
+    var f=this.files[0];this.value='';
+    if(!f)return;
+    if(f.size>2*1024*1024){fail(new Error('Logo must be under 2 MB.'));return}
+    fetch('/api/logo',{method:'POST',headers:{'X-Requested-With':'operator','Content-Type':'application/octet-stream'},body:f})
+      .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})
+      .then(function(s){S=s;render()}).catch(fail);
+  };
+  $('bLogoDel').onclick=function(){act('/api/logo/delete')};
+
+  // the meters and the filtered-out list, fed by the live events
+  function meter(ev){
+    if(area!=='audio'&&area!=='advanced')return;
+    $('fill').style.width=Math.max(0,Math.min(100,(ev.db+80)/80*100))+'%';$('fill').className=ev.speaking?'sp':'';
+    $('db').textContent=ev.db.toFixed(1)+' dBFS';
+    if(ev.gap==null){$('mfill').style.width='0';$('mv').textContent='steadiness: waiting for audio';$('musState').textContent=''}
+    else{
+      $('mfill').style.width=Math.max(0,Math.min(100,(MAXG-ev.gap)/MAXG*100))+'%';$('mfill').className=ev.music?'on':'';
+      $('mv').textContent='steadiness: '+(MAXG-ev.gap).toFixed(0);$('musState').textContent=ev.music?'Now: music.':'Now: no music.';
+    }
+    $('pfill').style.width=ev.prob==null?'0':(ev.prob*100)+'%';
+    $('pv').textContent=ev.prob==null?'voice probability: off (loudness only)':'voice probability: '+ev.prob.toFixed(2);
+  }
+  function dropped(ev){
+    var box=$('dropped');box.appendChild(h('div',{},ev.text,h('small',{text:ev.reason})));
+    while(box.children.length>80)box.removeChild(box.firstChild);
+    box.scrollTop=box.scrollHeight;
+  }
+
+  // ---- about this copy -----------------------------------------------------
+  function renderAbout(){
+    $('versions').textContent='server '+S.versions.server+' · live '+S.versions.live;
+    $('loginRow').style.display=S.login===null||S.login===undefined?'none':'';
+    $('loginOn').checked=!!S.login;
+  }
+  $('loginOn').onchange=function(){api('/api/login',{on:this.checked}).then(function(s){S=s;render()}).catch(fail)};
+  $('bUpdate').onclick=function(){
+    var b=this;b.disabled=true;$('updateText').textContent='Checking…';
+    api('/api/update-check',{}).then(function(u){
+      b.disabled=false;
+      $('updateText').textContent=u.error?'Could not check: '+u.error:
+        u.behind?'Version '+u.latest+' is available. Outside a service: quit, run git pull in the project folder, and open the app again.':
+        'You have the latest version.';
+    }).catch(function(e){b.disabled=false;$('updateText').textContent='Could not check: '+e.message});
+  };
+"""

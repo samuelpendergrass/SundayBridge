@@ -116,6 +116,7 @@ class Planning:
         self.sync_lock = threading.Lock()
         self.events, self.synced, self.error = [], "", ""
         self.rosters, self.names_error = {}, ""  # plan id -> people scheduled on it
+        self.profile = {}  # who is signed in; not saved to disk
         self.states = {}  # sign-in in progress: state -> (when, verifier, redirect)
         self.wake, self._quit = threading.Event(), threading.Event()
         try:
@@ -158,9 +159,18 @@ class Planning:
             self.session.sign_in(self.client_id, query["code"], got[2], got[1])
         except (pco.NotSignedIn, ConnectionError, RuntimeError) as e:
             return html.escape(str(e))
-        self.error = ""
+        self.error, self.profile = "", {}
         self.wake.set()
         return ""
+
+    def read_profile(self):
+        """Only for show, so a failure just leaves it blank."""
+        if self.profile or not self.session.token():
+            return
+        try:
+            self.profile = pco.me(self.session, self.client_id)
+        except Exception as e:  # noqa: BLE001
+            print(f"[planning] profile: {type(e).__name__}: {e}", file=sys.stderr)
 
     # ---- choosing ------------------------------------------------------------
     def tree(self):
@@ -207,7 +217,7 @@ class Planning:
             return
         elif act == "disconnect":
             self.session.sign_out()
-            self.rosters, self.names_error = {}, ""
+            self.rosters, self.names_error, self.profile = {}, "", {}
             self._store([], "")
             self.apply_names()
             return
@@ -491,7 +501,7 @@ class Planning:
         with self.lock:
             upcoming = [e for e in self.events if parse_time(e["end"]) > now][:20]
         show = "%a %b %d %H:%M"
-        return {"signed_in": bool(self.session.token()), "error": self.error, "names": self.names_status(),
+        return {"signed_in": bool(self.session.token()), "profile": self.profile, "error": self.error, "names": self.names_status(),
                 "card": self.card(),
                 "synced": local(self.synced).strftime(show) if self.synced else "",
                 "links": self.s.d["pco_links"], "plans": self.s.d["pco_plans"],
@@ -506,6 +516,7 @@ class Planning:
         while not self._quit.is_set():
             ok = True
             try:
+                self.read_profile()
                 if self.session.token() and (self.s.d["pco_links"] or self.s.d["pco_plans"]):
                     ok = self.sync()
             except Exception as e:  # noqa: BLE001  (the thread must survive)

@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """SundayBridge: the window's sign-in, plan details, menu bar contents and start at login."""
+import json
 import plistlib
+import re
+import subprocess
 import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+import app_page
+import app_settings
+import deploy_relay
+import pco
 import planning
 import server
 import sundaybridge as sb
+import updates
 
 tmp = Path(tempfile.mkdtemp())
 app = server.build(tmp / "settings.json", lambda *a: (lambda audio: ""), None, tmp / "log.jsonl")
@@ -64,6 +72,70 @@ series[0]["attributes"]["artwork_for_dashboard"] = "javascript:alert(1)"
 assert planning.plan_info(plan, series)["art"] == ""
 assert planning.plan_info({}) == {"title": "", "series": "", "art": ""}
 
+
+# the window's Quit and Start at login work only when the Mac app provides them
+def post(path, body="{}", cookie="captions_app=secret-key"):
+    req = urllib.request.Request(base + path, data=body.encode(), headers={
+        "Cookie": cookie, "X-Requested-With": "operator", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+app.local_key = "secret-key"
+code, got = post("/api/login", '{"on": true}')
+assert code == 400 and post("/api/quit")[0] == 400
+state_now = app.state()
+assert state_now["can_quit"] is False and state_now["login"] is None
+done, login = [], [False]
+app.on_quit = lambda: done.append("quit")
+app.login = (lambda: login[0], lambda on: login.__setitem__(0, on))
+assert post("/api/quit", cookie="x=y")[0] == 401 and not done
+assert post("/api/quit")[0] == 200 and done == ["quit"]
+assert post("/api/login", '{"on": true}')[1]["login"] is True
+app.local_key = ""
+
+# every setting on the operator page can be changed in the app too
+in_app = set(re.findall(r'data-k="(\w+)"', app_page.APP_HTML))
+other = {"schedule_on"}  # the tick box on the Schedule tab
+assert set(re.findall(r'data-k="(\w+)"', server.OPERATOR_HTML)) - in_app <= other
+assert "__SETTINGS" not in app_page.APP_HTML and "__GEAR__" not in app_page.APP_HTML
+assert all(f'data-area="{k}"' in app_page.APP_HTML for k, _ in app_settings.AREAS)
+
+# the relay gets every file the server imports
+assert {"app_page.py", "app_settings.py", "updates.py"} <= set(deploy_relay.FILES)
+
+
+# checking for updates only reads
+def git(behind, fail=""):
+    asked = []
+
+    def run(cmd, **kw):
+        asked.append(cmd[3])
+        assert kw["env"]["GIT_TERMINAL_PROMPT"] == "0"
+        out = {"fetch": "", "rev-list": f"{behind}\n", "show": '__version__ = "9.0.0"\n'}[cmd[3]]
+        return subprocess.CompletedProcess(cmd, 1 if fail else 0, out, fail)
+    return run, asked
+
+
+run, asked = git(2)
+assert updates.check(tmp, run) == {"latest": "9.0.0", "behind": 2, "error": ""}
+assert asked == ["fetch", "rev-list", "show"]
+assert updates.check(tmp, git(0)[0])["behind"] == 0
+assert updates.check(tmp, git(0, "fatal: no access")[0])["error"] == "fatal: no access"
+
+
+# who is signed in to Planning Center, for the Settings screen
+class Who:
+    def get(self, client, path):
+        if path == "/me":
+            return {"data": {"attributes": {"first_name": "Ada", "last_name": "Pew", "photo_thumbnail_url": "http://x/a.jpg"}}}
+        return {"data": {"attributes": {"name": "Grace Church"}}}
+
+
+assert pco.me(Who(), "c") == {"name": "Ada Pew", "photo": "", "organization": "Grace Church"}
 
 # menu bar
 def state(engine="stopped", error="", window=None, paused=False, held=False):

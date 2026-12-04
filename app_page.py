@@ -4,6 +4,8 @@ It talks to the same /api addresses as the operator page, which stays for the de
 Everything from Planning Center or the captions is put on the page as text, never as HTML.
 """
 
+import app_settings
+
 APP_HTML = r"""<!doctype html>
 <html lang="en">
 <head>
@@ -23,7 +25,9 @@ header{display:flex;gap:10px;align-items:center;padding:10px 16px;background:rgb
 header>div{flex:1 1 90px;min-width:0}
 header strong{display:block;text-align:right;text-wrap:balance}
 #campus{display:block;text-align:right}
-nav{display:flex;gap:2px;padding:2px;border-radius:8px;background:#0006}
+.right{display:flex;gap:10px;align-items:center;justify-content:flex-end}
+.right>div:first-child{min-width:0}
+header nav{display:flex;gap:2px;padding:2px;border-radius:8px;background:#0006}
 .seg button{height:28px;padding:0 18px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
 .seg button[aria-pressed=true]{background:#ffffff2e;font-weight:600}
 main{flex:1;min-height:0;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
@@ -87,7 +91,7 @@ code{background:#00000059;padding:1px 5px;border-radius:5px;overflow-wrap:anywhe
 a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 #veil{position:fixed;inset:0;background:#000a;display:none;align-items:flex-start;justify-content:center;padding:60px 16px;z-index:5}
 #dialog{width:440px;max-width:100%;max-height:100%;overflow:auto;border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:16px;display:flex;flex-direction:column;gap:8px}
-</style>
+__SETTINGS_CSS__</style>
 </head>
 <body>
 <svg class="ribbons" viewBox="0 0 1100 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none">
@@ -102,9 +106,8 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
   <nav class="seg" aria-label="Main">
     <button data-tab="dash" aria-pressed="true">Dashboard</button>
     <button data-tab="sched" aria-pressed="false">Schedule</button>
-    <button data-tab="set" aria-pressed="false">Settings</button>
   </nav>
-  <div><strong id="church"></strong><span class="dim" id="campus"></span></div>
+  <div class="right"><div><strong id="church"></strong><span class="dim" id="campus"></span></div>__GEAR__</div>
 </header>
 <main>
   <div id="note" role="alert"></div>
@@ -129,42 +132,7 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
     <div class="box"><h2>Coming up · caption times</h2><div id="coming"></div></div>
   </section>
 
-  <section class="page" id="set">
-    <h1>Settings</h1>
-    <div class="box"><h2>Appearance</h2>
-      <div class="item"><span class="k">Live view</span><span class="v">Full shows the ring; Slim is one row</span><span class="seg" role="group" aria-label="Live view" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006"><button id="vFull">Full</button><button id="vSlim">Slim</button></span></div>
-      <div class="item"><label class="k" for="churchName">Church name</label><span class="v">Shown at the top of this window</span><input type="text" id="churchName" maxlength="60"></div>
-      <div class="item"><label class="k" for="campusName">Campus name</label><span class="v">Shown under the church name</span><input type="text" id="campusName" maxlength="40"></div>
-    </div>
-    <div class="box"><h2>Public link and relay</h2>
-      <div class="item"><span class="k">Public link</span><span class="v" id="linkText"></span><button class="btn" data-act="copy">Copy link</button></div>
-      <div class="item"><span class="k">DigitalOcean</span><span class="v">Billing, droplet and uptime alerts</span><a class="btn" href="https://cloud.digitalocean.com/" target="_blank" rel="noopener noreferrer">Open dashboard ↗</a></div>
-    </div>
-    <div class="box"><h2>This campus</h2>
-      <div class="item"><span class="k">Sound input</span><span class="v" id="inputText"></span><a class="btn" href="/#app">Change</a></div>
-      <div class="item"><label class="k" for="lyricsHost">Lyrics from AbleSet</label><span class="v" id="lyricsNote"></span><input type="text" id="lyricsHost" placeholder="AbleSet computer's address" maxlength="80"></div>
-      <div class="item" id="lyricsTrackRow"><label class="k" for="lyricsTrack">Lyrics track</label><span class="v">Which version phones see</span><select id="lyricsTrack"></select></div>
-      <div class="item" id="lyricsEsRow"><label class="k" for="lyricsEs">Spanish lyrics track</label><span class="v" id="lyricsEsNote"></span><select id="lyricsEs"></select></div>
-      <div class="item"><span class="k">Names in captions</span><span class="v">Up to 5 scheduled people per service; pick them on Schedule</span></div>
-    </div>
-    <div class="box" id="pcoBox"><h2>Planning Center</h2>
-      <div class="item"><span class="k">Connection</span><span class="v" id="pcoText"></span><a class="btn" id="pcoConnect" href="/pco/login">Connect</a><button class="btn" id="pcoOff">Disconnect</button></div>
-      <div class="item"><label class="k" for="pcoClient">Client ID</label><span class="v">From your church's app registration in Planning Center (no secret needed). Its redirect address must be <code id="pcoRedirect"></code></span><input type="text" id="pcoClient" autocomplete="off"></div>
-      <div class="item"><label class="k" for="pcoBefore">Start early</label><span class="v">Minutes before each service time that captions start</span><input type="number" id="pcoBefore" min="0" max="180" step="5"></div>
-      <div class="item"><label class="k" for="pcoAfter">Stop late</label><span class="v">Minutes captions keep running after a service time ends</span><input type="number" id="pcoAfter" min="0" max="180" step="5"></div>
-      <div class="item"><span class="k">What sets the schedule</span><span class="v">A service type or folder includes its future plans; a one-off plan adds just that one</span><button class="btn" id="pcoAdd">Add service type or folder</button><button class="btn" id="pcoOne">Add a one-off plan</button></div>
-      <div id="pcoLinks"></div>
-    </div>
-    <div class="box" id="weeklyBox"><h2>Weekly times</h2>
-      <div class="dim">For anything not in Planning Center. Uses this Mac's clock; start a few minutes early. Used while Start and stop automatically is ticked on Schedule.</div>
-      <div id="weekRows"></div>
-      <div class="row"><button class="btn" id="bWeekAdd">Add a time</button><button class="btn" id="bWeekSave" disabled>Save times</button><span class="dim" id="weekNote" role="status"></span></div>
-    </div>
-    <div class="box"><h2>Everything else</h2>
-      <div class="item"><span class="k">Advanced settings</span><span class="v">Sound, translation, phone page, filters and models</span><a class="btn" href="/#app">Open</a></div>
-      <div class="item"><span class="k">Version</span><span class="v" id="versions"></span></div>
-    </div>
-  </section>
+__SETTINGS__
 </main>
 <div id="veil"><div id="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle"></div></div>
 
@@ -347,7 +315,7 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
   $('veil').onclick=function(e){if(e.target===$('veil'))close()};
   document.addEventListener('keydown',function(e){
     if(e.key==='Escape')close();
-    if((e.key==='m'||e.key==='M')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.target.tagName!=='INPUT'&&S&&kind()==='live')$('bPause').click();
+    if((e.key==='m'||e.key==='M')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&$('dash').className==='page on'&&S&&kind()==='live')$('bPause').click();
   });
   // "which services?" with every service ticked for a new person
   function askServices(n,row){
@@ -428,19 +396,15 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
     var e=S.engine,relay=S.relay_status;
     $('church').textContent=S.settings.church_name||'';
     $('campus').textContent=S.settings.campus_name||'';
-    ['church','campus'].forEach(function(k){var i=$(k+'Name');if(document.activeElement!==i)i.value=S.settings[k+'_name']||''});
     var bad=[];
-    if(!S.settings.publish)bad.push('Captions are not being sent to phones. Turn on Publish to viewers under Settings, Advanced settings.');
+    if(!S.settings.publish)bad.push('Captions are not being sent to phones. Turn on Publish to viewers under Settings, Public link and relay.');
     if(S.public_url&&relay.indexOf('not connected')===0)bad.push('The public link is offline.');
     if(P&&P.error)bad.push('Planning Center: '+P.error);
     else if(P&&!P.signed_in&&P.links.length)bad.push('Planning Center is signed out.');
     $('warnings').textContent=bad.join(' ');
-    $('linkText').textContent=link()+(S.public_url?' · relay '+relay:' · no relay set up');
-    renderPlanning();renderWeekly();
-    $('inputText').textContent=S.settings.source==='file'?'Replaying a recording':(S.settings.device||'Default input')+' · channel '+(S.settings.channels||[]).map(function(c){return c+1}).join(', ');
+    renderPlanning();renderWeekly();renderSettings();
     var ly=S.lyrics,sel=$('lyricsTrack');
     $('lyricsNote').textContent=ly.note;
-    if(document.activeElement!==$('lyricsHost'))$('lyricsHost').value=S.settings.lyrics_host||'';
     $('lyricsTrackRow').style.display=ly.tracks.length?'':'none';
     if(document.activeElement!==sel&&sel.getAttribute('data-for')!==ly.tracks.join()+'|'+ly.track){
       sel.setAttribute('data-for',ly.tracks.join()+'|'+ly.track);sel.textContent='';
@@ -456,7 +420,6 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
       ly.tracks.forEach(function(t){es.appendChild(h('option',{value:t,text:t}))});
       es.value=S.settings.lyrics_track_es||'';
     }
-    $('versions').textContent='server '+S.versions.server+' · live '+S.versions.live;
     var shown=!!S.settings.publish,paused=!!S.settings.paused;
     $('bPause').style.display=kind()==='live'?'':'none';
     $('bPause').textContent=paused?'Unmute captions':'Mute captions';
@@ -483,20 +446,35 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
   }
 
   // ---- Planning Center and weekly times --------------------------------------
-  function fillIn(id,v){var i=$(id);if(document.activeElement!==i)i.value=v}
   function renderPlanning(){
     var on=!!(P&&P.signed_in);
-    fillIn('pcoClient',S.settings.pco_client_id||'');fillIn('pcoBefore',S.settings.pco_before);fillIn('pcoAfter',S.settings.pco_after);
-    $('pcoText').textContent=!P?'':on?(P.error||'Connected'+(P.synced?' · times read '+P.synced:'')):'Not connected';
+    var me=(on&&P.profile)||{},who=[me.name,me.organization].filter(Boolean).join(' · ');
+    $('pcoText').textContent=!P?'':on?(P.error||(who||'Connected')+(P.synced?' · times read '+P.synced:'')):'Not connected';
+    var pic=$('pcoFace');pic.textContent='';if(on&&me.name)pic.appendChild(face({name:me.name,photo:me.photo}));
+    renderNameList();
     $('pcoConnect').style.display=on?'none':'';$('pcoOff').style.display=on?'':'none';
     $('pcoAdd').disabled=$('pcoOne').disabled=!on;
     var box=$('pcoLinks');box.textContent='';
     if(!P)return;
-    var row=function(text,body){box.appendChild(h('div',{class:'item'},h('span',{class:'k'}),h('span',{style:'flex:1',text:text}),
+    var row=function(text,body){box.appendChild(h('div',{class:'item'},h('span',{style:'flex:1',text:text}),
       h('button',{class:'btn',text:'Remove','aria-label':'Remove '+text,on:function(){pco(body)}})))};
     P.links.forEach(function(x){row((x.id.indexOf('folder:')===0?'Folder: ':'Service type: ')+x.name,{action:'unlink',id:x.id})});
     (P.plans||[]).forEach(function(x){row('One-off: '+x.name,{action:'remove_plan',id:x.id})});
     if(on&&!box.children.length)box.appendChild(h('div',{class:'dim',text:'Nothing linked yet.'}));
+  }
+  var nameKey='';
+  function renderNameList(){
+    var n=P&&P.names,key=JSON.stringify(n||null);
+    if(key===nameKey)return;
+    nameKey=key;var box=$('nameList');box.textContent='';
+    if(!n){box.appendChild(h('div',{class:'dim',text:'No upcoming plan.'}));return}
+    box.appendChild(h('div',{class:'item'},h('span',{class:'k',text:'Next service'}),
+      h('span',{class:'v',text:n.chosen.map(function(p){return p.name}).join(', ')||'Nobody picked yet'})));
+    n.positions.forEach(function(x){
+      var label=(x.team_name?x.team_name+': ':'')+x.position;
+      box.appendChild(h('div',{class:'item'},h('span',{class:'k',text:'Filled in'}),h('span',{class:'v',text:label}),
+        h('button',{class:'btn',text:'Forget','aria-label':'Forget '+label,on:function(){pco({action:'name_forget',type:n.type,team:x.team,position:x.position})}})));
+    });
   }
   function choice(list,text,button,run,depth){
     list.appendChild(h('div',{class:'item',style:'padding-left:'+(depth||0)*18+'px'},h('span',{style:'flex:1',text:text}),
@@ -535,9 +513,6 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
   })};
   $('pcoOff').onclick=function(){if(confirm('Disconnect Planning Center? Its scheduled times are removed.'))pco({action:'disconnect'})};
   $('pcoRedirect').textContent='http://localhost:'+(location.port||80)+'/pco/callback';
-  $('pcoClient').onchange=function(){setting('pco_client_id',this.value.trim())};
-  $('pcoBefore').onchange=function(){if(this.value!=='')setting('pco_before',+this.value)};
-  $('pcoAfter').onchange=function(){if(this.value!=='')setting('pco_after',+this.value)};
 
   var DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],weekSeen=null,weekDirty=false;
   function weekNote(t){$('weekNote').textContent=t||''}
@@ -579,21 +554,26 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
     }).catch(function(e){$('bWeekSave').disabled=false;weekNote('Not saved: '+e.message)});
   };
   window.addEventListener('beforeunload',function(e){if(weekDirty){e.preventDefault();e.returnValue=''}});
-  $('bAdd').onclick=function(){document.querySelector('[data-tab=set]').click();$('pcoBox').scrollIntoView()};
+  $('bAdd').onclick=function(){
+    var d=open('Add caption times');
+    [['From Planning Center','Link a service type, folder or one-off plan','planning'],
+     ['A weekly time','For a service that is not in Planning Center','schedule']].forEach(function(c){
+      d.appendChild(h('div',{class:'item'},h('span',{style:'flex:1 1 220px'},h('strong',{text:c[0]}),h('div',{class:'dim',text:c[1]})),
+        h('button',{class:'btn',text:'Choose','aria-label':'Choose: '+c[0],on:function(){close();go(c[2])}})));
+    });
+  };
+  $('bToSchedule').onclick=function(){tabTo('sched')};
 
+__SETTINGS_JS__
   // ---- controls -----------------------------------------------------------
-  Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'),function(b){
+  each('[data-tab]',function(b){b.onclick=function(){tabTo(b.getAttribute('data-tab'))}});
+  function health(){return S&&S.public_url?S.public_url+'mac-health':''}
+  each('[data-copy]',function(b){
     b.onclick=function(){
-      Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'),function(x){
-        x.setAttribute('aria-pressed',x===b);$(x.getAttribute('data-tab')).className='page'+(x===b?' on':'');
-      });
-    };
-  });
-  Array.prototype.forEach.call(document.querySelectorAll('[data-act=copy]'),function(b){
-    b.onclick=function(){
+      var text=b.getAttribute('data-copy')==='health'?health():link();
       var done=function(){var old=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=old},1500)};
-      var by=function(){var t=h('textarea');t.value=link();document.body.appendChild(t);t.select();var ok=document.execCommand('copy');t.remove();ok?done():fail(new Error('Copy this link: '+link()))};
-      if(navigator.clipboard)navigator.clipboard.writeText(link()).then(done,by);else by();
+      var by=function(){var t=h('textarea');t.value=text;document.body.appendChild(t);t.select();var ok=document.execCommand('copy');t.remove();ok?done():fail(new Error('Copy this link: '+text))};
+      if(navigator.clipboard)navigator.clipboard.writeText(text).then(done,by);else by();
     };
   });
   $('bPause').onclick=function(){setting('paused',!S.settings.paused)};
@@ -601,16 +581,15 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};
-  $('lyricsHost').onchange=function(){setting('lyrics_host',this.value.trim())};
   $('lyricsTrack').onchange=function(){setting('lyrics_track',this.value)};
   $('lyricsEs').onchange=function(){setting('lyrics_track_es',this.value)};
-  $('churchName').onchange=function(){setting('church_name',this.value.trim())};
-  $('campusName').onchange=function(){setting('campus_name',this.value.trim())};
   function setView(v){view=v;try{localStorage.setItem('captionsView',v)}catch(e){}heroKey='';render()}
   $('vFull').onclick=function(){setView('full')};$('vSlim').onclick=function(){setView('slim')};
 
-  // other screens link back to a tab: /app#sched, /app#set
-  var tab=document.querySelector('[data-tab="'+location.hash.slice(1)+'"]');if(tab)tab.click();
+  // other screens link back here: /app#sched, /app#planning and so on
+  go(area);tabTo('dash');
+  var want=location.hash.slice(1);
+  if(want==='sched')tabTo('sched');else if(document.querySelector('[data-area="'+want+'"]'))go(want);
 
   // ---- feed ---------------------------------------------------------------
   function load(){
@@ -620,7 +599,8 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
   var es=new EventSource('events');
   es.onmessage=function(m){
     var ev;try{ev=JSON.parse(m.data)}catch(e){return}
-    if(ev.type==='level'){level=ev}
+    if(ev.type==='level'){level=ev;if(S)meter(ev)}
+    else if(ev.type==='dropped'){dropped(ev)}
     else if(ev.type==='lyrics'){lyricsUp=ev.live}
     else if(ev.type==='state'&&S){var was=S.engine.state;S.engine=ev;if(was!==ev.state)load();render()}
     else if(ev.type==='final'&&ev.text){
@@ -642,3 +622,6 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 </body>
 </html>
 """
+for _mark, _text in (("__GEAR__", app_settings.GEAR), ("__SETTINGS_CSS__", app_settings.CSS),
+                     ("__SETTINGS__", app_settings.HTML), ("__SETTINGS_JS__", app_settings.JS)):
+    APP_HTML = APP_HTML.replace(_mark, _text)
