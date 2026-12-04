@@ -20,7 +20,7 @@ saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
   1.35.0 The app has a gear menu: Settings with a side panel (Appearance, Public link and relay, Audio
-         and lyrics, Planning Center, Schedule, Advanced settings, About) and Quit. Every setting can be
+         and lyrics, Planning Center, Schedule, Advanced settings, About) and Quit, a gradient button. Every setting can be
          changed in the app; the operator page is for browsers only again. About checks for updates.
   1.34.0 Advanced settings looks like the rest of the app. Planning Center and weekly times moved to the
          app's Settings page.

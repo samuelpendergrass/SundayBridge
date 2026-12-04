@@ -7,12 +7,12 @@ function, so it uses that page's S (state), P (Planning Center), api, h, render 
 # (id, name) in the order of the gear menu and the side panel
 AREAS = (("appearance", "Appearance"), ("link", "Public link and relay"), ("audio", "Audio and lyrics"),
          ("planning", "Planning Center"), ("schedule", "Schedule"), ("advanced", "Advanced settings"),
-         ("about", "About SundayBridge"))
+         ("about", "About"))
 
 
 def _menu(extra):
     rows = "".join(f'<button type="button"{extra} data-go="{k}">{name}</button>' for k, name in AREAS)
-    return rows + '<hr><button type="button"' + extra + ' class="quit" data-quit>Quit SundayBridge</button>'
+    return rows + '<hr><button type="button"' + extra + ' class="quit" data-quit>Quit</button>'
 
 
 GEAR = ('<div class="gearBox"><button type="button" id="gear" aria-label="Settings" aria-haspopup="menu" '
@@ -31,6 +31,8 @@ CSS = r"""
 #gearMenu button,#side button{border:0;background:transparent;color:var(--ink);font:inherit;text-align:left;padding:7px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}
 #gearMenu button:hover,#gearMenu button:focus-visible,#side button:hover{background:#ffffff1f}
 #side button[aria-current=page]{background:#ffffff2e;font-weight:600}
+#gearMenu button.quit,#side button.quit{background:var(--btn);border-radius:18px;text-align:center;font-weight:600;padding:8px 14px}
+#gearMenu button.quit:hover,#gearMenu button.quit:focus-visible,#side button.quit:hover{background:var(--btn);filter:brightness(1.18)}
 #gearMenu hr,#side hr{width:100%;border:0;border-top:1px solid #ffffff1f;margin:4px 0}
 main>section#set.page{flex-direction:row;align-items:flex-start;gap:16px}
 #side{flex:none;width:180px;position:sticky;top:0;display:flex;flex-direction:column;gap:2px}
