@@ -81,10 +81,9 @@ SundayBridge open, and about half an hour.</div>
 
 <h2>6. Add your first campus</h2>
 <ol>
-<li>In SundayBridge, make sure captions are not running, then press <b>Add campus</b>.</li>
+<li>In SundayBridge, make sure captions are not running, then press <b>Set up this campus</b>.</li>
 <li><b>Campus:</b> a short name in lower case, such as <code>north</code>. It becomes the end of the link.</li>
 <li><b>Relay server:</b> <code>root@</code> and the IP address. <b>Domain of the link:</b> the address from step 5.</li>
-<li><b>Which Mac:</b> choose <b>This Mac</b>.</li>
 <li>Press <b>Check the server</b>, read any warning, then <b>Set up</b>. The first time takes a few minutes. If it fails on a brand new droplet, wait a few minutes and try again.</li>
 <li>Check that <b>Relay</b> says connected and <b>Publish to viewers</b> is ticked.</li>
 <li>Open the link on a phone using cellular data, start captions, and speak.</li>
@@ -100,9 +99,15 @@ SundayBridge open, and about half an hour.</div>
 <p class="dim">One check is included with an account. Check the price before adding one for each campus.</p>
 
 <h2>More campuses later</h2>
+<p>On each new campus Mac, with SundayBridge open:</p>
+<ol>
+<li>Press <b>SSH key</b>, create a key if asked, and do step 4 above on that Mac. This needs someone who can sign in to DigitalOcean.</li>
+<li>Press <b>Set up this campus</b> and fill it in as in step 6, with a new campus name and the same domain.</li>
+</ol>
 <ul>
-<li>From a Mac that is already connected: <b>Add campus</b>, choose <b>Another Mac</b>. Take the file it makes to that Mac and choose <b>Use a campus file on this Mac</b> there. The file is a key: delete other copies, and never give two Macs the same file.</li>
-<li>Setting up a campus also updates and restarts all of them, so do it outside every campus's service times.</li>
+<li>Setting up a campus updates and restarts all of them, so do it outside every campus's service times.</li>
+<li>Update SundayBridge on that Mac first. An older copy would put older code on the server for every campus.</li>
+<li>If a Mac should not be able to change the server, use <b>Other options</b> instead: on a connected Mac choose <b>Make a file for another Mac</b>, take the file across, and there choose <b>Use a campus file on this Mac</b>. The file is a key: delete other copies, and never give two Macs the same file.</li>
 </ul>
 
 <h2>If something goes wrong</h2>

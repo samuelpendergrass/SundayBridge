@@ -50,6 +50,8 @@ main>section#set.page{flex-direction:row;align-items:flex-start;gap:16px}
 .stack textarea{min-height:118px}
 #keyResult code{display:block;margin-bottom:10px}
 #keyResult code{overflow-wrap:anywhere}
+.textlink{margin-left:auto;background:none;border:0;padding:0;color:var(--dim);font:inherit;text-decoration:underline;cursor:pointer}
+.textlink:disabled{opacity:.45;cursor:default}
 textarea{min-height:70px;resize:vertical;padding:7px 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
 input[type=range]{accent-color:#7b2ff0}
 .check{display:flex;gap:9px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #ffffff14}
@@ -135,10 +137,10 @@ APPEARANCE = _area(
 
 CAMPUS = _box(
     "Campuses",
-    '<div class="hint">Adds a campus to your relay server, or updates one, using this Mac\'s SSH key for the server. '
+    '<div class="hint">Connects this Mac\'s campus to your relay server, using its SSH key for the server. '
     'It also updates and restarts every campus, so do it outside service times.</div>'
-    '<div class="row"><button class="btn" id="bCampus">Add campus</button><button class="btn" id="bKey">SSH key</button>'
-    '<button class="btn" id="bCampusFile">Use a campus file on this Mac</button></div>'
+    '<div class="row"><button class="btn" id="bCampus">Set up this campus</button><button class="btn" id="bKey">SSH key</button>'
+    '<button class="textlink" id="bCampusMore">Other options</button></div>'
     '<div id="campusState" role="status"></div>', ident="campusBox")
 
 LINK = _area(
@@ -535,10 +537,21 @@ JS = r"""
 
   // ---- add a campus --------------------------------------------------------
   var campusTimer=null;
-  $('bCampus').onclick=function(){
+  $('bCampus').onclick=function(){setUp(false)};
+  // the less common ways, for a Mac that is not the one being set up
+  $('bCampusMore').onclick=function(){
+    var d=open('Other options'),body=h('div',{class:'stack'});d.appendChild(body);
+    function choice(id,label,help,run){
+      body.appendChild(h('button',{class:'btn',id:id,text:label,on:run}));
+      body.appendChild(h('div',{class:'dim',text:help}));
+    }
+    choice('bCampusOther','Make a file for another Mac','Sets up a campus from here and makes a file to take to its Mac.',function(){setUp(true)});
+    choice('bCampusFile','Use a campus file on this Mac','Loads the file made on another Mac.',function(){close();useFile()});
+  };
+  function setUp(otherMac){
     var url=null;try{url=S.public_url?new URL(S.public_url):null}catch(e){}
     var domain=url?url.hostname:'',ip=domain.match(/^(\d+\.\d+\.\d+\.\d+)\.sslip\.io$/);
-    var d=open('Add campus');
+    var d=open(otherMac?'Make a file for another Mac':'Set up this campus');
     function field(label,help,value,id){
       var i=h('input',{type:'text',id:id,autocomplete:'off',autocapitalize:'off',spellcheck:'false'});i.value=value||'';
       d.appendChild(h('label',{class:'field'},h('b',{text:label}),h('small',{text:help}),i));return i;
@@ -546,15 +559,13 @@ JS = r"""
     var name=field('Campus','The last part of its link: lower-case letters, numbers and hyphens, like north.','','campusNew');
     var host=field('Relay server','The droplet, as root@ and its address.',S.settings.droplet||(ip?'root@'+ip[1]:''),'campusHost');
     var dom=field('Domain of the link','Keep the one your other campuses use.',domain,'campusDomain');
-    var where=h('select',{id:'campusWhere'},h('option',{value:'other',text:'Another Mac (makes a file to take to it)'}),h('option',{value:'this',text:'This Mac'}));
-    d.appendChild(h('label',{class:'field'},h('b',{text:'Which Mac sends its captions?'}),where));
     var out=h('div',{id:'campusCheck',role:'status'});
     var next=h('button',{class:'pill',id:'bCampusCheck',text:'Check the server'});
     d.appendChild(out);d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},next));
     function reset(){out.textContent='';next.style.display=''}
-    [name,host,dom,where].forEach(function(i){i.oninput=reset;i.onchange=reset});
+    [name,host,dom].forEach(function(i){i.oninput=reset;i.onchange=reset});
     next.onclick=function(){
-      var body={action:'check',name:name.value.trim().toLowerCase(),host:host.value,domain:dom.value,other_mac:where.value==='other'};
+      var body={action:'check',name:name.value.trim().toLowerCase(),host:host.value,domain:dom.value,other_mac:otherMac};
       next.disabled=true;out.textContent='Looking at the server…';
       api('/api/campus',body).then(function(c){
         next.disabled=false;next.style.display='none';out.textContent='';
@@ -575,7 +586,7 @@ JS = r"""
       }).catch(function(e){next.disabled=false;out.textContent=e.message});
     };
     name.focus();
-  };
+  }
   // this Mac's key for the relay server
   $('bKey').onclick=function(){
     var d=open('SSH key for the relay server'),body=h('div',{class:'stack'});d.appendChild(body);
@@ -640,7 +651,7 @@ JS = r"""
   }
   function showCampus(job){
     var box=$('campusState');box.textContent='';
-    $('bCampus').disabled=job.running;
+    $('bCampus').disabled=$('bCampusMore').disabled=job.running;
     if(job.running){box.appendChild(h('div',{text:'Setting up the campus. This can take a few minutes; leave the app open.'}));campusTimer=setTimeout(watchCampus,2000);return}
     if(job.error){box.appendChild(h('div',{style:'color:var(--red)',text:'Not set up: '+job.error}));return}
     var r=job.done;if(!r)return;
@@ -649,13 +660,13 @@ JS = r"""
     box.appendChild(h('div',{text:'Uptime check link (add it in DigitalOcean): '+r.health}));
     if(r.file==='relay.json')box.appendChild(h('div',{text:'This Mac now sends its captions there.'}));
     else{
-      box.appendChild(h('div',{text:'Take the file '+r.file+' to that Mac (AirDrop or a USB stick), then there choose “Use a campus file on this Mac”. It holds the campus key, so delete other copies afterwards.'}));
+      box.appendChild(h('div',{text:'Take the file '+r.file+' to that Mac (AirDrop or a USB stick), then there open Other options and choose “Use a campus file on this Mac”. It holds the campus key, so delete other copies afterwards.'}));
       box.appendChild(h('button',{class:'btn',text:'Show the file in Finder',on:function(){api('/api/campus',{action:'reveal',name:r.name}).catch(fail)}}));
     }
   }
   // the Mac opens the file window itself, outside the app
-  $('bCampusFile').onclick=function(){
-    var b=this;
+  function useFile(){
+    var b=$('bCampusMore');
     var pick=function(){
       b.disabled=true;
       api('/api/campus',{action:'pick'}).then(function(r){
@@ -664,7 +675,7 @@ JS = r"""
     };
     if(S.public_url)sure('Replace this Mac’s link?','It publishes to '+S.public_url+' now. The link in the campus file takes its place.','Choose file',pick);
     else pick();
-  };
+  }
   watchCampus();
 
   // ---- about this copy -----------------------------------------------------

@@ -1,5 +1,5 @@
 """
-"Add campus" in the SundayBridge window: what `deploy_relay.py` does, without Terminal. It uses this
+"Set up this campus" in the SundayBridge window: what `deploy_relay.py` does, without Terminal. It uses this
 Mac's own SSH key for the droplet and never asks for or keeps a password.
 
   check   looks at the droplet and says what the run could break
@@ -161,7 +161,7 @@ class Setup:
             if urlsplit(url).scheme != "https" or not urlsplit(url).netloc or not token:
                 raise ValueError
         except (ValueError, KeyError, TypeError):
-            raise ValueError("That isn't a campus file (it should be the relay-NAME.json made by Add campus).") from None
+            raise ValueError("That isn't a campus file (it should be the relay-NAME.json made under Other options).") from None
         save(self.folder / "relay.json", url, token)
         push.load_config(self.folder / "relay.json")
         connect()

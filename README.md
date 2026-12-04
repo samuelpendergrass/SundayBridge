@@ -243,10 +243,11 @@ another Mac, changes the server's domain, or removes a campus. To add `app_page.
 run `deploy_relay.py` again outside service times.
 (Server 1.35.0 added `app_settings.py` and `updates.py`; the next deploy copies them.)
 
-**Add campus** (Settings, Public link and relay; server 1.37.0) does what `deploy_relay.py` does:
+**Set up this campus** (Settings, Public link and relay) does what `deploy_relay.py` does:
 it looks at the droplet, shows what the run could break, asks for the campus name to be typed when
 something could, and then sets it up. It uses this Mac's SSH key and never asks for a password.
-For another Mac it makes `relay-CAMPUS.json`; on that Mac choose "Use a campus file on this Mac".
+Under **Other options** it can instead make `relay-CAMPUS.json` for another Mac; on that Mac choose
+"Use a campus file on this Mac", also under Other options.
 It will not run while captions are live. Removing a campus is still done with `deploy_relay.py`.
 **SSH key** beside it uses or creates this Mac's key, gives the one line to paste in the droplet's
 console, and tests the connection (server 1.38.0).
