@@ -23,6 +23,11 @@ for package in ("mlx", "mlx_whisper", "mlx_lm", "silero_vad_lite", "sentencepiec
     hidden += h
 datas += collect_data_files("transformers", include_py_files=True)  # it reads its own source to load models
 hidden += ["transformers.models.marian.modeling_marian", "transformers.models.marian.tokenization_marian"]
+# transformers needs this to load a model; it reads its own source files and package details
+d, b, h = collect_all("kernels", include_py_files=True)
+datas += d + copy_metadata("kernels", recursive=True)
+binaries += b
+hidden += h
 for package in ("transformers", "tokenizers", "huggingface_hub", "safetensors", "numpy", "regex",
                 "requests", "tqdm", "filelock", "pyyaml", "packaging", "torch"):
     try:
@@ -31,8 +36,7 @@ for package in ("transformers", "tokenizers", "huggingface_hub", "safetensors", 
         pass
 
 a = Analysis([str(root / "sundaybridge.py")], pathex=[str(root)], binaries=binaries, datas=datas,
-             hiddenimports=hidden, excludes=["tkinter", "matplotlib", "jiwer",
-                       "kernels"])  # optional extra for transformers; it cannot run from inside an app
+             hiddenimports=hidden, excludes=["tkinter", "matplotlib", "jiwer"])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, exclude_binaries=True, name="SundayBridge", console=False, target_arch="arm64")
 coll = COLLECT(exe, a.binaries, a.datas, name="SundayBridge")
