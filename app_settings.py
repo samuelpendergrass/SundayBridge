@@ -107,6 +107,16 @@ def _picture(kind, name, note):
             f'<button type="button" class="btn" id="b{cap}Del">Remove {kind}</button></div></div>')
 
 
+def _toggle(key, label, note, options, extra=""):
+    """A setting with two choices, as a pair of buttons. options: (value, button id, text)."""
+    buttons = "".join(f'<button type="button" id="{ident}" data-set="{key}" data-val="{value}">{text}</button>'
+                      for value, ident, text in options)
+    return (f'<div class="item" style="flex-wrap:nowrap"><span class="k">{label}</span><span class="v" style="min-width:0">{note}</span>'
+            f'<span style="display:flex;gap:8px;align-items:center;flex:none">{extra}'
+            f'<span class="seg" role="group" aria-label="{label}" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006">'
+            f'{buttons}</span></span></div>')
+
+
 def _area(key, *parts):
     title = dict(AREAS)[key]
     return f'<div class="area" data-area="{key}"><h1>{title}</h1>{"".join(parts)}</div>'
@@ -123,10 +133,8 @@ APPEARANCE = _area(
          '<div class="item"><span class="k">Live view</span><span class="v">Full shows the ring; Slim is one row</span>'
          '<span class="seg" role="group" aria-label="Live view" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006">'
          '<button id="vFull">Full</button><button id="vSlim">Slim</button></span></div>',
-         '<div class="item"><span class="k">Phone view logo/title</span>'
-         '<span class="v">Full logo, or the submark with the title and EN/ES</span>'
-         '<span class="seg" role="group" aria-label="Phone view logo/title" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006">'
-         '<button id="vLogo" data-header="logo">Full logo</button><button id="vSubmark" data-header="submark">Submark</button></span></div>',
+         _toggle("phone_header", "Phone view logo/title", "Full logo, or the submark with the title and EN/ES",
+                 (("logo", "vLogo", "Full logo"), ("submark", "vSubmark", "Submark"))),
          _field("Church name", "Shown at the top of this window.", _text("church_name", 'id="churchName" maxlength="60"')),
          _field("Campus name", "Shown under the church name.", _text("campus_name", 'id="campusName" maxlength="40"'))),
     _box("Phone page",
@@ -149,8 +157,11 @@ APPEARANCE = _area(
          _picture("submark", "Submark", "A small mark, shown beside the title."),
          _field('Logo height <output data-out="logo_size"></output> px', "How tall the logo or submark is on phones.", _range("logo_size", 20, 80, 2)),
          _check("logo_plate", "White background behind the logo", "Helps a dark logo or submark show up on the dark page."),
-         _field("Accent color", 'Highlight color on the phone page: top line, banner and "Jump to live" button.',
-                '<input type="color" data-k="accent">')))
+         _toggle("accent_style", "Accent", "Lines, banner and buttons",
+                 (("gradient", "vAccentGradient", "Gradient"), ("custom", "vAccentCustom", "Custom color")),
+                 '<input type="color" id="accentPick" data-k="accent" aria-label="Accent color">'),
+         _toggle("background", "Background", "Behind the captions",
+                 (("gradient", "vBackGradient", "Gradient"), ("plain", "vBackPlain", "Plain")))))
 
 LINK = _area(
     "link",
@@ -539,10 +550,12 @@ JS = r"""
       $(kind+'File').style.display=S.can_quit?'none':'';$('b'+cap+'Pick').style.display=S.can_quit?'':'none';
       $('no'+cap).style.display=has?'none':'';$('b'+cap+'Del').disabled=!has;
     });
-    each('[data-header]',function(b){b.setAttribute('aria-pressed',b.getAttribute('data-header')===S.settings.phone_header)});
+    each('[data-set]',function(b){b.setAttribute('aria-pressed',b.getAttribute('data-val')===S.settings[b.getAttribute('data-set')])});
+    $('accentPick').style.display=S.settings.accent_style==='custom'?'':'none';
   }
-  each('[data-header]',function(b){b.onclick=function(){
-    api('/api/settings',{phone_header:b.getAttribute('data-header')}).then(function(s){S=s;render()}).catch(fail);
+  each('[data-set]',function(b){b.onclick=function(){
+    var o={};o[b.getAttribute('data-set')]=b.getAttribute('data-val');
+    api('/api/settings',o).then(function(s){S=s;render()}).catch(fail);
   }});
   KINDS.forEach(function(k){
     var kind=k[0],cap=k[1];

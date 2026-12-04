@@ -19,6 +19,8 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.51.0 Phone page: the accent is the app's gradient or a color of your own, and the background is the soft
+         gradient or plain.
   1.50.0 A second picture, the submark, and "Phone view logo/title": full logo with the language, or submark,
          title and EN/ES. Replaces "Show the title next to the logo". Public phones need "Set up this campus".
   1.49.0 Settings has a Campuses page: the campuses on the server, with Remove, beside setup, campus files,
@@ -153,7 +155,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.50.0"
+__version__ = "1.51.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -256,6 +258,8 @@ DEFAULTS = {
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
     "accent": "#ff9a1f", "logo_size": 36, "logo_plate": False,
+    "accent_style": "gradient",  # phone page highlights: the gradient, or "custom" (the accent color)
+    "background": "gradient",  # phone page background: the soft gradient, or "plain"
     "phone_header": "logo",  # top of the phone page: "logo" (full logo) or "submark" (submark, title, EN/ES)
     # set by the logo upload itself (not editable through the settings API)
     "logo_type": "", "logo_ver": 0, "submark_type": "", "submark_ver": 0,
@@ -290,7 +294,7 @@ SPEC = {
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
     "lyrics_on": ("bool",), "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
-    "accent": ("color",), "phone_header": ("choice", ["logo", "submark"]),
+    "accent": ("color",), "accent_style": ("choice", ["gradient", "custom"]), "background": ("choice", ["gradient", "plain"]), "phone_header": ("choice", ["logo", "submark"]),
     "logo_size": ("num", 20, 80), "logo_plate": ("bool",),
 }
 
@@ -363,6 +367,8 @@ class Settings:
                         self.d[k] = v
                 if self.d.get("pause_label") == "♪ Music":
                     self.d["pause_label"] = ""  # the old default: phones no longer say "Music"
+                if "accent_style" not in saved and str(self.d["accent"]).lower() not in ("#ff9a1f", "#2458c9"):
+                    self.d["accent_style"] = "custom"  # a color picked before there was a choice stays
             except Exception as e:  # noqa: BLE001
                 print(f"Could not read {self.path.name} ({e}); using defaults.",
                       file=sys.stderr)
@@ -613,6 +619,7 @@ class Engine:
             "live": self.state == "running" and bool(d["publish"]),
             "title": d["title"], "banner": d["banner"],
             "accent": "#ff9a1f" if str(d["accent"]).lower() == "#2458c9" else d["accent"], "header": d["phone_header"],
+            "accent_style": d["accent_style"], "background": d["background"],
             "show_title": d["phone_header"] == "submark",  # for a phone page older than "header"
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
             "submark": f"submark?v={d['submark_ver']}" if d["submark_type"] else "",
@@ -1349,7 +1356,8 @@ VIEWER_HTML = r"""<!doctype html>
 <title>Live Captions</title>
 <link rel="icon" href="data:," id="fav">
 <style>
-:root{color-scheme:dark;--slot:75vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed}
+:root{color-scheme:dark;--slot:75vh;--bg:#08060d;--fg:#f5f1fc;--dim:#a79fc0;--line:rgba(255,255,255,.09);--chip:rgba(255,255,255,.07);--ok:#4ade80;--warn:#ffb020;--fs:24px;--accent:#ff9a1f;--on-accent:#1a0f00;--violet:#7c3aed;--fill:linear-gradient(100deg,#6c27d9,#a8438f,#b4562c);--on-fill:#fff}
+html.solid{--fill:var(--accent);--on-fill:var(--on-accent)}
 *{box-sizing:border-box}
 html,body{margin:0}
 html{overflow-anchor:none}   /* only our own code moves the page */
@@ -1371,7 +1379,7 @@ button:hover,button:focus-visible{border-color:var(--accent);outline:none}
 .dd #lMenu{position:absolute;top:calc(100% + 6px);left:0;min-width:100%;display:flex;flex-direction:column;gap:2px;padding:4px;background:#17121f;border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 .dd #lMenu[hidden]{display:none}
 .dd #lMenu button{border:0;border-radius:10px;background:transparent;text-align:left;white-space:nowrap}
-.dd #lMenu button.on{background:var(--accent);color:#111;font-weight:600}
+.dd #lMenu button.on{background:var(--fill);color:var(--on-fill);font-weight:600}
 main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 #banner{display:none;margin:0 0 18px;padding:12px 16px;border-radius:14px;background:rgba(255,154,31,.10);border:1px solid rgba(255,154,31,.28);border-left:4px solid var(--accent);font-size:17px}
 #idle{color:var(--dim);font-size:18px;text-align:center;margin-top:18vh}
@@ -1388,6 +1396,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   transition:top .35s cubic-bezier(.2,.8,.2,1),height .35s cubic-bezier(.2,.8,.2,1),opacity .3s}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @media (prefers-reduced-motion:reduce){.ln.e{animation:none}}
+html.plain body{background:var(--bg)}
 /* shown inside the operator's window, beside the other language (?embed=en or es) */
 html.embed{--slot:88vh;scrollbar-width:none}
 html.embed::-webkit-scrollbar{display:none}
@@ -1395,7 +1404,12 @@ html.embed body{background:transparent;min-height:0}
 html.embed header,html.embed #banner{display:none}
 html.embed main{max-width:none;padding:4px 6px calc(100vh - var(--slot)) 16px}
 html.embed #idle{font-size:13px;margin-top:20vh}
-#jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(255,154,31,.35),0 2px 12px rgba(0,0,0,.5)}
+#jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fill);color:var(--on-fill);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(124,58,237,.35),0 2px 12px rgba(0,0,0,.5)}
+/* a color of your own, in place of the gradient */
+html.solid header::after{background:linear-gradient(90deg,var(--accent) 70%,transparent)}
+html.solid #bar{background:var(--accent);box-shadow:0 0 12px var(--accent)}
+html.solid #banner{background:rgba(255,255,255,.06);border-color:var(--line);border-left-color:var(--accent)}
+html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
 </style>
 </head>
 <body>
@@ -1548,11 +1562,11 @@ html.embed #idle{font-size:13px;margin-top:20vh}
       logoEl.style.display='none';logoEl.removeAttribute('src');
     }
     $('title').style.display=(pic&&!small)?'none':'';   // with no picture the title stands in
-    if(ev.accent&&/^#[0-9a-f]{6}$/i.test(ev.accent)){
-      root.style.setProperty('--accent',ev.accent);
-      root.style.setProperty('--on-accent',onColor(ev.accent));
-      $('theme').setAttribute('content','#08060d');
-    }
+    var own=ev.accent_style==='custom'&&/^#[0-9a-f]{6}$/i.test(ev.accent||''),accent=own?ev.accent:'#ff9a1f';
+    root.classList.toggle('solid',own);
+    root.classList.toggle('plain',ev.background==='plain');
+    root.style.setProperty('--accent',accent);
+    root.style.setProperty('--on-accent',own?onColor(accent):'#1a0f00');
   }
 
   // ---- Spanish ------------------------------------------------------------------
@@ -2216,6 +2230,10 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <input type="range" data-k="logo_size" min="20" max="80" step="2">
       <label class="sw" style="margin-top:10px"><input type="checkbox" data-k="logo_plate"> White background behind the logo</label>
       <div class="note">Helps a dark logo show up on the dark page.</div>
+      <label>Background</label>
+      <select data-k="background"><option value="gradient">Gradient</option><option value="plain">Plain</option></select>
+      <label>Accent</label>
+      <select data-k="accent_style"><option value="gradient">Gradient</option><option value="custom">Custom color</option></select>
       <label>Accent color</label>
       <div class="note">Highlight color on the phone page: top line, banner and "Jump to live" button.</div>
       <input type="color" data-k="accent" style="width:64px;height:36px;padding:2px">
