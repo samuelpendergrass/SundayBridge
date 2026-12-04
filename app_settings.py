@@ -123,7 +123,13 @@ APPEARANCE = _area(
          _check("show_guess", "Show guessed words on English phones",
                 "Off: only confirmed text. On: unconfirmed words also appear in purple, and may change."),
          _check("show_guess_es", "Show “…” on Spanish phones",
-                "A purple “…” while someone is speaking and the Spanish is not ready yet.")),
+                "A purple “…” while someone is speaking and the Spanish is not ready yet."),
+         _field("Spanish line breaks",
+                "Natural: Spanish is broken its own way. Match English chunks: one Spanish chunk for each English one. "
+                "Match English rows: also the same number of rows. Matching translates each chunk on its own, which can "
+                "read less smoothly.",
+                '<select data-k="spanish_breaks"><option value="natural">Natural</option>'
+                '<option value="chunks">Match English chunks</option><option value="rows">Match English rows</option></select>')),
     _box("Branding on the phone page",
          '<div class="field"><b>Logo</b><small>Shown at the top of the phone page. PNG, JPEG, WebP, GIF or SVG, under 2 MB.</small>'
          '<div class="row"><div class="logobox"><img id="logoPrev" alt="Logo"><span id="noLogo" class="hint">No logo</span></div>'
@@ -312,7 +318,8 @@ ADVANCED = _area(
          _field("Glossary", "Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.",
                 '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
          _check("translate_group", "Retranslate the whole sentence when a line continues",
-                "When a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish may change.")),
+                "When a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish may change. "
+                "Only used when Spanish line breaks (under Appearance) is Natural.")),
     _box("Text clean-up",
          _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored.",
                 '<textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>'),
