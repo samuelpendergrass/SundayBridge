@@ -145,6 +145,9 @@ class Scheduler:
     def operator(self, action):
         """Call before carrying out a button press: "start", "stop" or "monitor"."""
         with self.lock:
+            if action == "start" and not (self._alive() and self.engine.transcribing):
+                # Live captions begins switched on, however it was left
+                self.engine.after_settings(self.s.update({"paused": False}))
             if action == "start":  # not "retry now" for a service the schedule is running
                 self.by_hand = not self.inside or self.held
             self.held = action != "start" and self.inside

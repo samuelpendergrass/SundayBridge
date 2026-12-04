@@ -88,6 +88,11 @@ def post(path, body="{}", cookie="captions_app=secret-key"):
 
 
 app.local_key = "secret-key"
+# the captions card shows the phone page itself; only for the signed-in operator
+assert get("/phone")[0] == 401 and get("/phone-events")[0] == 401
+code, _, body = get("/phone?embed=es", "captions_app=secret-key")
+assert code == 200 and "<title>Live Captions</title>" in body and "phone-events" in body
+assert "phone?embed=en" in app_page.APP_HTML and "phone?embed=es" in app_page.APP_HTML
 code, got = post("/api/login", '{"on": true}')
 assert code == 400 and post("/api/quit")[0] == 400
 state_now = app.state()
@@ -227,17 +232,21 @@ class Who:
 assert pco.me(Who(), "c") == {"name": "Ada Pew", "photo": "", "organization": "Grace Church"}
 
 # menu bar
-def state(engine="stopped", error="", window=None, paused=False, held=False):
+def state(engine="stopped", error="", window=None, paused=False, held=False, by_hand=False):
     return {"engine": {"state": engine, "error": error, "viewers": 1}, "public_url": "https://x/c/",
             "settings": {"paused": paused},
-            "schedule": {"on": True, "window": window, "held": held}}
+            "schedule": {"on": True, "window": window, "held": held, "by_hand": by_hand}}
 
 
 acts = lambda m: [i[1] for i in m[2] if i]
-live = sb.menu_model(state("running"), "The Light")
+live = sb.menu_model(state("running", window=["a", "b"]), "The Light")
 assert live[0] == "circle.fill" and live[1] == "Live · The Light · 1 phone"
 assert acts(live) == ["open", "pause", "copy", "login", "quit"]
-assert sb.menu_model(state("running", paused=True), "")[1].startswith("Muted · Captions")
+# started by hand, or not started yet, the next plan's title is not borrowed
+assert sb.menu_model(state("running", by_hand=True), "The Light")[1] == "Live · Live Captions · 1 phone"
+assert sb.menu_model(state("running", window=["a", "b"], by_hand=True), "The Light")[1].startswith("Live · Live Captions")
+assert sb.menu_model(state(), "The Light")[1] == "Ready · Live Captions"
+assert sb.menu_model(state("running", paused=True), "")[1].startswith("Off · Live Captions")
 ready = sb.menu_model(state(), "")
 assert ready[0] == "circle" and acts(ready) == ["open", "start", "copy", "login", "quit"]
 assert sb.kind(state(error="no input")) == "problem" and sb.kind(state(window=["a", "b"])) == "problem"

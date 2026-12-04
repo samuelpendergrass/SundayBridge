@@ -19,6 +19,11 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.45.0 Captions started by hand are titled Live Captions, not the next plan. A Live captions switch
+         replaces Mute captions, the ring turns into Stop on hover, and the captions card is headed with
+         the watching count and Clear screen. English and Spanish each run in their own column, drawn by
+         the phone page itself, so they break and move as they do on phones. The "…" on Spanish phones has
+         its own setting beside the one for English guessed words.
   1.44.0 Quitting while captions are live asks with the app's own dialog, from the gear and from the
          Mac's menus.
   1.43.0 The app's background is the phone page's soft purple glow, in place of the ribbons.
@@ -136,7 +141,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.44.0"
+__version__ = "1.45.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -230,6 +235,7 @@ DEFAULTS = {
     "prompt_names": "",  # worked out by planning.py; never saved
     # viewers
     "show_guess": False,
+    "show_guess_es": True,  # the purple "…" on Spanish phones while someone is speaking
     "lyrics_on": True,  # the dashboard switch
     "lyrics_host": "", "lyrics_track": "", "lyrics_track_es": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
     "droplet": "",  # the relay server last used by Add campus (root@address)
@@ -266,7 +272,7 @@ SPEC = {
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_glossary": ("str",),
     "translate_group": ("bool",),
-    "show_guess": ("bool",),
+    "show_guess": ("bool",), "show_guess_es": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
     "lyrics_on": ("bool",), "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
@@ -281,6 +287,7 @@ PROFILE_KEYS = (
     "cut_grace", "band_max_utt", "silent_text", "added_words", "band_filter", "band_auto", "band_gap_db",
     "band_min_level_db", "band_min_logprob", "vad_mode", "vad_threshold", "max_no_speech",
     "min_logprob", "max_compression", "drop_annotations", "min_words", "context_words", "show_guess",
+    "show_guess_es",
 )
 RECOMMENDED_NAME = "Recommended"
 RECOMMENDED = {k: DEFAULTS[k] for k in PROFILE_KEYS}
@@ -580,7 +587,7 @@ class Engine:
             "accent": "#ff9a1f" if str(d["accent"]).lower() == "#2458c9" else d["accent"], "show_title": bool(d["show_title"]),
             "logo": f"logo?v={d['logo_ver']}" if d["logo_type"] else "",
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
-            "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "pause_label": d["pause_label"].strip() or " ",
+            "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "show_guess_es": bool(d["show_guess_es"]), "pause_label": d["pause_label"].strip() or " ",
             "translate": d["translate"] != "off" and not self.trans_failed})
 
     def _set_state(self, state, error=""):
@@ -1024,14 +1031,14 @@ def pick_logo(app):
             app.set_logo(f.read(MAX_LOGO + 1))
 
 
-def sse_loop(h, hub):
+def sse_loop(h, hub, internal=False):
     h.send_response(200)
     h.send_header("Content-Type", "text/event-stream; charset=utf-8")
     h.send_header("Cache-Control", "no-cache")
     h.send_header("X-Accel-Buffering", "no")
     h.send_header("Connection", "keep-alive")
     h.end_headers()
-    q = hub.subscribe()
+    q = hub.subscribe(internal)
     try:
         h.wfile.write(b"retry: 2000\n\n")
         h.wfile.flush()
@@ -1168,6 +1175,10 @@ def make_operator_handler(app):
                     send(self, 200, OPERATOR_HTML)
                 elif path == "/app":
                     send(self, 200, app_page.APP_HTML)
+                elif path == "/phone":  # the phone page, for the app to show what phones see
+                    send(self, 200, VIEWER_HTML)
+                elif path == "/phone-events":  # the same feed; not counted as a phone watching
+                    sse_loop(self, app.pub_hub, internal=True)
                 elif path == "/events":
                     sse_loop(self, app.op_hub)
                 elif path == "/api/state":
@@ -1321,6 +1332,13 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
   transition:top .35s cubic-bezier(.2,.8,.2,1),height .35s cubic-bezier(.2,.8,.2,1),opacity .3s}
 #music{display:none;text-align:center;color:var(--dim);font-size:calc(var(--fs)*.85);padding:.5em 0;letter-spacing:.02em}
 @media (prefers-reduced-motion:reduce){.ln.e{animation:none}}
+/* shown inside the operator's window, beside the other language (?embed=en or es) */
+html.embed{--slot:88vh;scrollbar-width:none}
+html.embed::-webkit-scrollbar{display:none}
+html.embed body{background:transparent;min-height:0}
+html.embed header,html.embed #banner{display:none}
+html.embed main{max-width:none;padding:4px 6px calc(100vh - var(--slot)) 16px}
+html.embed #idle{font-size:13px;margin-top:20vh}
 #jump{display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;box-shadow:0 6px 24px rgba(255,154,31,.35),0 2px 12px rgba(0,0,0,.5)}
 </style>
 </head>
@@ -1351,16 +1369,19 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
       music=$('music'),bar=$('bar'),spacer=$('spacer'),logoEl=$('logo'),fav=$('fav'),root=document.documentElement;
   var lastSeq=0,boot=null,stick=true,live=false,size=24,curBatch=0,batchNo=0;
   var provs={},lastFinalId=0,guessId=0;   // lines being spoken: id -> {p,prev,conf,cw}
-  var showGuess=true,carry=null;          // carry: words already white that belong to the next line
+  var showGuess=true,showDots=true,carry=null;   // carry: words already white that belong to the next line
   var lang='en',canTr=false,rows={};
-  try{lang=localStorage.getItem('lang')==='es'?'es':'en'}catch(e){}
+  // inside the operator's window: one language, small text, and nothing is remembered
+  var embed=((window.location&&location.search||'').match(/[?&]embed=(en|es)\b/)||[])[1]||'';
+  if(embed)root.classList.add('embed');
+  try{lang=embed||(localStorage.getItem('lang')==='es'?'es':'en')}catch(e){}
   var reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
-  try{size=parseInt(localStorage.getItem('fs'),10)||24}catch(e){}
+  try{size=embed?15:(parseInt(localStorage.getItem('fs'),10)||24)}catch(e){}
 
   // ---- scrolling: place the page once, then slide the text into place -----------
   // Scrolling a little on every frame stuttered on phones: some lines jumped or overshot.
   var lastSetY=-1,slides=[],SLIDE_MS=550,mainEl=document.querySelector('main');
-  var SLOT=0.75;                       // the newest row sits this far down the screen, always
+  var SLOT=embed?0.88:0.75;            // the newest row sits this far down the screen, always
   function slotPx(){return window.innerHeight*SLOT}
   // Layout position in the page, ignoring the rise animation, so scrolling and the bar never chase a moving row.
   function docTop(el){var y=0;for(;el;el=el.offsetParent)y+=el.offsetTop;return y}
@@ -1408,15 +1429,23 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     bar.style.opacity=curRow()?1:0;
   }
   window.addEventListener('resize',function(){layoutSlot();markFocus();if(stick)toSlot(false)});
+  // inside the operator's window the column is hidden while another tab shows, and loses its place
+  if(embed)setInterval(function(){
+    if(!stick||touching||!window.innerHeight||Math.abs(targetY()-window.scrollY)<=2)return;
+    layoutSlot();markFocus();toSlot(false);
+  },500);
 
   function setSize(n){
     size=Math.max(14,Math.min(64,n));
     root.style.setProperty('--fs',size+'px');
-    try{localStorage.setItem('fs',size)}catch(e){}
+    if(!embed)try{localStorage.setItem('fs',size)}catch(e){}
     markFocus();
     if(stick)toSlot(true);
   }
   setSize(size);
+  if(embed)window.addEventListener('keydown',function(e){   // M still works after a click in here
+    if((e.key==='m'||e.key==='M')&&!e.metaKey&&!e.ctrlKey)try{parent.document.getElementById('liveOn').click()}catch(x){}
+  });
   $('smaller').onclick=function(){setSize(size-2)};
   $('bigger').onclick=function(){setSize(size+2)};
 
@@ -1614,7 +1643,8 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     if(ev.type==='status'){
       if(ev.boot&&ev.boot!==boot){boot=ev.boot;lastSeq=0;rows={};carry=null}
       showGuess=ev.show_guess!==false;
-      if(!showGuess&&!(canTr&&lang==='es'))part.textContent='';
+      showDots=ev.show_guess_es!==false;
+      if(!((ev.translate&&lang==='es')?showDots:showGuess))part.textContent='';
       live=!!ev.live;
       canTr=!!ev.translate;langBtn();paintAll();
       brand(ev);
@@ -1624,7 +1654,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
       banner.textContent=ev.banner||'';banner.style.display=ev.banner?'block':'none';
       refreshIdle();
     }else if(ev.type==='partial'){
-      if(canTr&&lang==='es'){part.textContent=ev.text?'\u2026':'';return}
+      if(canTr&&lang==='es'){part.textContent=ev.text&&showDots?'\u2026':'';return}
       if(ev.id!=null&&ev.id<=lastFinalId)return;               // a late preview of a line already posted
       var words=unshown(ev.id,(ev.text||'').split(/\s+/).filter(Boolean));
       if(!words.length)return;
@@ -1683,7 +1713,7 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
     if(stick)toSlot(true);
   }
   function connect(){
-    var es=new EventSource('events');
+    var es=new EventSource(embed?'phone-events':'events');
     es.onopen=function(){$('dot').className='dot on'};
     es.onerror=function(){$('dot').className='dot'};
     es.onmessage=function(m){try{handle(JSON.parse(m.data))}catch(e){}};
@@ -1933,7 +1963,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <label>Minimum speech to trigger (s)</label>
         <div class="note">Sounds shorter than this (a cough, a door) do not start a line.</div>
         <input type="number" data-k="min_speech" min="0.1" max="1" step="0.05">
-        <label class="sw"><input type="checkbox" data-k="show_guess"> Show guessed words (purple) on phones</label>
+        <label class="sw"><input type="checkbox" data-k="show_guess"> Show guessed words (purple) on English phones</label>
+        <label class="sw"><input type="checkbox" data-k="show_guess_es"> Show &ldquo;&hellip;&rdquo; (purple) on Spanish phones while someone speaks</label>
         <div class="note">Off: phones show only white text. On: unconfirmed words also appear in purple below it, and may change.</div>
         <label>Live preview refresh (s)</label>
         <div class="note">How often the preview of a sentence still being spoken is updated. Lower = more live, more computer work.</div>

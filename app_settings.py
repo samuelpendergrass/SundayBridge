@@ -119,9 +119,11 @@ APPEARANCE = _area(
          _field("Title", "The name at the top of the phone page and on its browser tab.", _text("title")),
          _field("Announcement banner", "A message shown above the captions on phones. Blank = none.",
                 _text("banner", 'placeholder="Welcome! Service starts at 10:00"')),
-         _field("Message while muted", "What phones show while captions are muted. Blank = nothing.", _text("pause_label")),
-         _check("show_guess", "Show guessed words on phones",
-                "Off: phones show only confirmed text. On: unconfirmed words also appear in purple, and may change.")),
+         _field("Message while captions are off", "What phones show while Live captions is switched off. Blank = nothing.", _text("pause_label")),
+         _check("show_guess", "Show guessed words on English phones",
+                "Off: only confirmed text. On: unconfirmed words also appear in purple, and may change."),
+         _check("show_guess_es", "Show “…” on Spanish phones",
+                "A purple “…” while someone is speaking and the Spanish is not ready yet.")),
     _box("Branding on the phone page",
          '<div class="field"><b>Logo</b><small>Shown at the top of the phone page. PNG, JPEG, WebP, GIF or SVG, under 2 MB.</small>'
          '<div class="row"><div class="logobox"><img id="logoPrev" alt="Logo"><span id="noLogo" class="hint">No logo</span></div>'

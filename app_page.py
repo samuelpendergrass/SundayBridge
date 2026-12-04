@@ -47,8 +47,14 @@ a.pill{display:inline-flex;align-items:center;text-decoration:none}
 #note{display:none;padding:8px 12px;border-radius:8px;border:1px solid var(--red);background:rgba(90,14,32,.55)}
 .hero{display:flex;flex-wrap:wrap;gap:28px;align-items:center;padding:8px 6px}
 .ring{flex:none;width:150px;height:150px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#ffffff1f}
-.ring>div{width:132px;height:132px;border-radius:50%;background:#0b0715;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px}
+.ring>div,.ring>.face-in{width:132px;height:132px;border-radius:50%;background:#0b0715;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px}
 .ring b{font-size:27px;line-height:1.1}
+button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
+.ring .now,.ring .then{display:flex;flex-direction:column;align-items:center;gap:2px}
+.ring .then,.ring.stop:hover .now,.ring.stop:focus-visible .now{display:none}
+.ring.stop:hover .then,.ring.stop:focus-visible .then{display:flex;gap:8px}
+.ring.stop:hover>.face-in,.ring.stop:focus-visible>.face-in{background:#1d1130}
+.ring .then i{width:22px;height:22px;border-radius:5px;background:#fff}
 .heroText{flex:1 1 260px;display:flex;flex-direction:column;gap:12px}
 .aside{flex:none;margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:14px}
 .switch{display:flex;align-items:center;gap:9px;cursor:pointer;font-size:13px;color:var(--dim)}
@@ -56,11 +62,19 @@ a.pill{display:inline-flex;align-items:center;text-decoration:none}
 .switch input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
 .switch input[type=checkbox]:checked{background:var(--btn)}
 .switch input[type=checkbox]:checked::after{left:18px}
-.watch{flex:none;margin-left:auto;text-align:right;font-size:13px;color:var(--dim)}
-.watch b{display:block;font-size:44px;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
+.switches{display:flex;flex-direction:column;align-items:flex-end;gap:10px;margin-left:auto}
+.pill.plain{background:#ffffff17;border-color:#ffffff38}
+#onPhones .head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:8px;border-bottom:1px solid #ffffff24}
+#watchCount b{color:var(--ink);font-variant-numeric:tabular-nums}
+/* each language runs on its own, as it does on a phone */
+#feeds{flex:1 1 140px;min-height:120px;display:flex}
+.feed{flex:6 1 0;min-width:0;display:flex;flex-direction:column}
+.feed+.feed{flex-grow:4;border-left:1px solid #ffffff1f;margin-left:8px;padding-left:8px}
+.feed h3{margin:0;padding:2px 0 0 16px;font-size:11px;font-weight:600;color:var(--dim)}
+.feed iframe{flex:1;width:100%;border:0;-webkit-mask-image:linear-gradient(transparent,#000 40px);mask-image:linear-gradient(transparent,#000 40px)}
+#heard{flex:1 1 120px;min-height:0;display:flex;flex-direction:column;gap:6px}
 .slim{background:var(--panel);border-radius:14px;overflow:hidden;border-top:3px solid transparent;border-image:var(--grad) 1}
 .slim>div{display:flex;flex-wrap:wrap;gap:18px;align-items:center;padding:14px 18px}
-.slim .watch b{display:inline;font-size:22px;margin-right:6px}
 .ring,.dot{transition:box-shadow .12s linear}
 .dot{width:10px;height:10px;border-radius:50%;background:#c0489a;display:inline-block}
 #soundText{flex:1 1 auto;font-size:15px}
@@ -143,10 +157,15 @@ __SETTINGS_CSS__</style>
     <div id="nextCard"></div>
     <div id="warnings" role="status"></div>
     <div class="box" id="onPhones" style="flex:1 1 160px">
-      <h2 id="onPhonesTitle">On phones now</h2>
-      <div class="line" id="langs" aria-hidden="true"><time></time><span class="en">English</span><span class="es">Spanish</span></div>
-      <div id="captions"></div>
-      <div class="row" style="justify-content:flex-end"><button class="btn" id="bStop">Stop captions</button><button class="btn" id="bPause">Mute captions</button><button class="btn" id="bClear">Clear screen</button></div>
+      <div class="head"><h2><span id="onPhonesTitle">On phones now</span><span id="watchCount"> · <b id="phones">0</b> watching</span></h2><button class="btn" id="bClear">Clear screen</button></div>
+      <div id="feeds">
+        <div class="feed"><h3>English</h3><iframe id="feedEn" title="English, as phones show it"></iframe></div>
+        <div class="feed" id="feedEsBox"><h3>Spanish</h3><iframe id="feedEs" title="Spanish, as phones show it"></iframe></div>
+      </div>
+      <div id="heard">
+        <div class="line" id="langs" aria-hidden="true"><time></time><span class="en">English</span><span class="es">Spanish</span></div>
+        <div id="captions"></div>
+      </div>
     </div>
   </section>
 
@@ -201,16 +220,23 @@ __SETTINGS__
     if(e.error||(S.schedule.on&&S.schedule.window&&!S.schedule.held))return 'problem';
     return 'ready';
   }
+  // a plan's title belongs to captions the schedule runs; started by hand they are just Live Captions
   function planTitle(){
-    var c=P&&P.card;
-    if(c)return c.title||c.name;
-    return 'Captions';
+    var c=P&&P.card,sc=S.schedule;
+    if(c&&kind()!=='ready'&&sc.window&&!sc.by_hand&&!sc.held)return c.title||c.name;
+    return 'Live Captions';
   }
   function blend(t){
     var s=[[123,47,240],[192,72,154],[242,160,67]],k=Math.min(Math.floor(t*2),1),f=t*2-k;
     return 'rgb('+s[k].map(function(a,i){return Math.round(a+(s[k+1][i]-a)*f)}).join(',')+')';
   }
-  function watching(){return h('div',{class:'watch'},h('b',{id:'phones'}),h('span',{id:'phonesWord'}))}
+  // off: nothing is captioned until it is turned on again
+  function liveSwitch(){
+    var c=h('input',{type:'checkbox',role:'switch',id:'liveOn'});c.checked=!S.settings.paused;
+    c.onchange=function(){setting('paused',!c.checked)};
+    return h('label',{class:'switch',title:'Keyboard shortcut: M'},h('span',{text:'Live captions'}),c);
+  }
+  function switches(k){return h('div',{class:'switches'},k==='live'?liveSwitch():null,lyricsSwitch())}
   // only where AbleSet is set up
   function lyricsSwitch(){
     if(!S.lyrics.on)return null;
@@ -220,7 +246,7 @@ __SETTINGS__
   }
   function paintWatching(){
     var n=S.engine.viewers||0;
-    if($('phones')){$('phones').textContent=n;$('phonesWord').textContent=(n===1?'phone':'phones')+' watching'}
+    $('phones').textContent=n;
   }
   // the ring (the dot in the slim view) glows with the sound coming in
   function paintLevel(){
@@ -229,32 +255,37 @@ __SETTINGS__
     glow=v>glow?v:glow*0.75+v*0.25;  // quick to rise, slower to fall
     var e=document.querySelector('.ring')||document.querySelector('.slim .dot');
     if(e&&kind()!=='problem'){
-      var size=e.className==='ring'?1:0.4;
+      var size=e.classList.contains('ring')?1:0.4;
       e.style.boxShadow=glow<0.03?'none':'0 0 '+Math.round((8+36*glow)*size)+'px '+Math.round((1+11*glow)*size)+'px rgba(160,72,216,'+(0.2+0.5*glow).toFixed(2)+')';
     }
     var s=$('soundText');
     if(s)s.textContent=on?hearing():'';
   }
-  // what the sound is, held for a few seconds so the words don't flicker. Only Pause turns captions off.
+  // what the sound is, held for a few seconds so the words don't flicker. Only the switch turns captions off.
   function hearing(){
     var now=Date.now(),running=S.engine.state==='running';
     musicAt=level.music?(musicAt||now):0;
     if(level.speaking)spokeAt=now;
-    if(running&&S.settings.paused)return 'Muted · captions off';
+    if(running&&S.settings.paused)return 'Captions off';
     if(running&&lyricsUp)return 'Showing lyrics · captions off';
     var what=musicAt&&now-musicAt>3000?'Hearing music':(now-spokeAt<2000?'Hearing speech':'Hearing silence');
     if(!running)return what+' · captions off';
     return what+(what==='Hearing speech'?'':' · captions still on');
   }
 
+  // only captions started by hand can be stopped
+  function canStop(k){return (k==='live'||k==='loading')&&!!S.schedule.by_hand}
+  function askStop(){sure('Stop captions?','Phones will stop receiving them.','Stop captions',function(){act('/api/stop')})}
   function mainButton(k){
+    // the slim view has no ring, so it keeps a button
+    if(canStop(k)&&view==='slim')return h('button',{class:'pill plain',id:'bStop',text:'Stop captions',on:askStop});
     if(k==='ready')return h('button',{class:'pill',id:'bStart',text:'Start now',on:function(){act('/api/start')}});
     if(k==='monitoring')return h('button',{class:'pill',text:'Start captions',on:function(){act('/api/stop').then(function(){act('/api/start')})}});
     if(k==='problem')return h('button',{class:'pill',id:'bRetry',text:'Retry now',on:function(){act('/api/start')}});
     return null;
   }
   function renderHero(){
-    var k=kind(),sc=S.schedule,word={live:S.settings.paused?'Muted':'Live',ready:'Ready',problem:'',loading:'Starting',monitoring:'Monitor'}[k];
+    var k=kind(),sc=S.schedule,word={live:S.settings.paused?'Off':'Live',ready:'Ready',problem:'',loading:'Starting',monitoring:'Monitor'}[k];
     var small='',sub='',frac=0,now=when(sc.now);
     if(k==='live'&&sc.on&&sc.window){var a=when(sc.window[0]),b=when(sc.window[1]);frac=Math.max(0,Math.min(1,(now-a)/(b-a)));small=left(b-now)}
     if(k==='ready'){
@@ -264,7 +295,7 @@ __SETTINGS__
     if(k==='loading')sub='Loading the models…';
     if(k==='problem')sub=S.engine.error||'Captions should be running but are not. They will be tried again shortly.';
     if(k==='live')sub=S.engine.warning||'';
-    var key=[view,k,word,small,sub,Math.round(frac*100),planTitle(),!!S.settings.paused,S.lyrics.on,S.settings.lyrics_on].join('|');
+    var key=[view,k,word,small,sub,Math.round(frac*100),planTitle(),!!S.settings.paused,S.lyrics.on,S.settings.lyrics_on,!!S.schedule.by_hand].join('|');
     if(key===heroKey){paintWatching();return}
     heroKey=key;
     var box=$('heroBox');box.textContent='';
@@ -272,9 +303,13 @@ __SETTINGS__
     if(view==='slim'){
       var d=h('span',{class:'dot'});if(k==='problem'){d.style.cssText='background:var(--red);width:16px;height:16px';d.setAttribute('role','img');d.setAttribute('aria-label','Problem')}
       hero=h('section',{class:'slim'},h('div',{},h('span',{class:'row',style:'gap:10px'},d,h('h1',{style:'font-size:22px',text:word,id:'word'})),
-        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),h('span',{class:'dim',id:'soundText'}),mainButton(k),lyricsSwitch(),watching()));
+        h('strong',{text:planTitle()}),h('span',{class:'dim',text:k==='ready'?small:(k==='live'?small:sub)}),h('span',{class:'dim',id:'soundText'}),mainButton(k),switches(k)));
     }else{
-      var ring=h('div',{class:'ring'},h('div',{},h('b',{text:word,id:'word'}),h('span',{class:'dim',text:small})));
+      var ring;
+      if(canStop(k))ring=h('button',{type:'button',class:'ring stop',id:'bStop','aria-label':'Stop captions',on:askStop},h('span',{class:'face-in'},
+        h('span',{class:'now'},h('b',{text:word,id:'word'}),h('span',{class:'dim',text:'Hover to stop'})),
+        h('span',{class:'then'},h('i',{'aria-hidden':'true'}),h('b',{text:'Stop'}))));
+      else ring=h('div',{class:'ring'},h('div',{},h('b',{text:word,id:'word'}),h('span',{class:'dim',text:small})));
       var pct=Math.round(frac*100);
       if(k==='live')ring.style.background=pct?'conic-gradient(#7b2ff0,#c0489a '+(pct/2)+'%,#f2a043 '+pct+'%,#ffffff1f '+pct+'%)':'conic-gradient(#7b2ff0,#c0489a,#f2a043,#7b2ff0)';
       if(k==='ready'||k==='loading'||k==='monitoring')ring.style.background='conic-gradient(#7b2ff0,#4a1a99,#7b2ff0)';
@@ -283,7 +318,7 @@ __SETTINGS__
         sub?h('div',{style:'font-size:14px',text:sub}):null,
         h('div',{id:'soundText'}),
         mainButton(k));
-      hero=h('section',{class:'hero'},ring,text,h('div',{class:'aside'},watching(),lyricsSwitch()));
+      hero=h('section',{class:'hero'},ring,text,h('div',{class:'aside'},switches(k)));
     }
     box.appendChild(k==='problem'?h('div',{role:'alert'},hero):hero);
     paintWatching();paintLevel();
@@ -358,7 +393,7 @@ __SETTINGS__
   $('veil').onclick=function(e){if(e.target===$('veil'))close()};
   document.addEventListener('keydown',function(e){
     if(e.key==='Escape')close();
-    if((e.key==='m'||e.key==='M')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&$('dash').className==='page on'&&S&&kind()==='live')$('bPause').click();
+    if((e.key==='m'||e.key==='M')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&$('dash').className==='page on'&&S&&kind()==='live')$('liveOn').click();
   });
   // "which services?" with every service ticked for a new person
   function askServices(n,row){
@@ -448,13 +483,11 @@ __SETTINGS__
     $('warnings').textContent=bad.join(' ');
     renderPlanning();renderWeekly();renderSettings();
     renderLyrics();
-    var shown=!!S.settings.publish,paused=!!S.settings.paused;
-    $('bPause').style.display=kind()==='live'?'':'none';
-    $('bPause').textContent=paused?'Unmute captions':'Mute captions';
-    $('bPause').className=paused?'pill':'btn';  // stands out while muted, so it isn't forgotten
-    $('bStop').style.display=(kind()==='live'||kind()==='loading')&&S.schedule.by_hand?'':'none';
+    var shown=!!S.settings.publish;
     renderLines();
     $('onPhonesTitle').textContent=shown?'On phones now':'Not sent to phones · captions heard';
+    $('watchCount').style.display=shown?'':'none';
+    renderFeeds(shown);
     $('onPhones').style.display=(kind()==='ready')?'none':'flex';
     $('vFull').setAttribute('aria-pressed',view==='full');$('vSlim').setAttribute('aria-pressed',view==='slim');
   }
@@ -494,6 +527,15 @@ __SETTINGS__
     $('lyricsEsNote').style.color=found&&missing(es)?'var(--red)':'';
   }
   function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule()}
+  // what phones show comes from the phone page itself; what is only heard is listed here instead
+  function renderFeeds(shown){
+    var two=S.settings.translate!=='off';
+    $('feeds').style.display=shown?'':'none';$('heard').style.display=shown?'none':'';
+    $('feedEsBox').style.display=two?'':'none';
+    if(!shown||kind()==='ready')return;
+    if(!$('feedEn').getAttribute('src'))$('feedEn').src='phone?embed=en';
+    if(two&&!$('feedEs').getAttribute('src'))$('feedEs').src='phone?embed=es';
+  }
   function renderLines(){
     var box=$('captions'),two=!!(S&&S.settings.translate!=='off');
     var key=JSON.stringify([two,lines]);
@@ -722,8 +764,6 @@ __SETTINGS_JS__
       if(navigator.clipboard)navigator.clipboard.writeText(text).then(done,by);else by();
     };
   });
-  $('bPause').onclick=function(){setting('paused',!S.settings.paused)};
-  $('bStop').onclick=function(){sure('Stop captions?','Phones will stop receiving them.','Stop captions',function(){act('/api/stop')})};
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};

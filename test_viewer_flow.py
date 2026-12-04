@@ -121,6 +121,8 @@ send({type:'status',live:true,translate:true});
 send({type:'partial',id:1,text:'hello there'});snap();
 send({type:'final',id:1,seq:1,text:'Hello there everyone today.'});snap();
 send({type:'translation',keys:[1],seq:1,text:'Hola a todos hoy.'});snap();
+send({type:'status',live:true,translate:true,show_guess_es:false});
+send({type:'partial',id:2,text:'and more'});snap();
 var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify(out);document.body.appendChild(pre);
 },50);
 </script>"""
@@ -169,6 +171,7 @@ def main():
     assert e[0]["guess"] == "\u2026" and e[0]["log"] == [], e[0]
     assert e[1]["log"][0].startswith("wait|Hello there everyone today.") and e[1]["guess"] == "", e[1]
     assert e[2]["log"][0].startswith("|Hola a todos hoy."), e[2]
+    assert e[3]["guess"] == "", e[3]   # the Spanish "…" has its own setting
     # A white row never changes: the final only adds what follows, refreshes leave rows alone, and the bar
     # covers exactly the newest batch of rows
     h4 = server.VIEWER_HTML.replace("<script>", STUB + "<script>", 1).replace("</body>", STABLE_DRIVE + "</body>", 1)
