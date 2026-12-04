@@ -79,8 +79,12 @@ a.pill{display:inline-flex;align-items:center;text-decoration:none}
 .item:last-child{border-bottom:0}
 .item .k{width:170px;font-weight:600}
 .item .v{flex:1 1 220px;color:var(--dim)}
-input[type=text],input[type=search],select{height:30px;padding:0 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
+input[type=text],input[type=search],input[type=number],input[type=time],select{height:30px;padding:0 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
 input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
+input[type=number]{width:80px}
+code{background:#00000059;padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.week label{display:flex;gap:4px;align-items:center}
+a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 #veil{position:fixed;inset:0;background:#000a;display:none;align-items:flex-start;justify-content:center;padding:60px 16px;z-index:5}
 #dialog{width:440px;max-width:100%;max-height:100%;overflow:auto;border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:16px;display:flex;flex-direction:column;gap:8px}
 </style>
@@ -121,7 +125,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     <div class="row between"><h1>Schedule</h1><label class="row" style="gap:8px"><input type="checkbox" id="autoOn">Start and stop automatically</label></div>
     <div class="dim" id="schedLine"></div>
     <div id="planCard"></div>
-    <div class="row"><a class="pill" href="/#app" title="Add times from Planning Center or weekly times">Add</a><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span></div>
+    <div class="row"><button class="pill" id="bAdd" title="Add times from Planning Center or weekly times">Add</button><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span></div>
     <div class="box"><h2>Coming up · caption times</h2><div id="coming"></div></div>
   </section>
 
@@ -141,11 +145,23 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
       <div class="item"><label class="k" for="lyricsHost">Lyrics from AbleSet</label><span class="v" id="lyricsNote"></span><input type="text" id="lyricsHost" placeholder="AbleSet computer's address" maxlength="80"></div>
       <div class="item" id="lyricsTrackRow"><label class="k" for="lyricsTrack">Lyrics track</label><span class="v">Which version phones see</span><select id="lyricsTrack"></select></div>
       <div class="item" id="lyricsEsRow"><label class="k" for="lyricsEs">Spanish lyrics track</label><span class="v" id="lyricsEsNote"></span><select id="lyricsEs"></select></div>
-      <div class="item"><span class="k">Planning Center</span><span class="v" id="pcoText"></span><a class="btn" href="/#app">Change</a></div>
       <div class="item"><span class="k">Names in captions</span><span class="v">Up to 5 scheduled people per service; pick them on Schedule</span></div>
     </div>
+    <div class="box" id="pcoBox"><h2>Planning Center</h2>
+      <div class="item"><span class="k">Connection</span><span class="v" id="pcoText"></span><a class="btn" id="pcoConnect" href="/pco/login">Connect</a><button class="btn" id="pcoOff">Disconnect</button></div>
+      <div class="item"><label class="k" for="pcoClient">Client ID</label><span class="v">From your church's app registration in Planning Center (no secret needed). Its redirect address must be <code id="pcoRedirect"></code></span><input type="text" id="pcoClient" autocomplete="off"></div>
+      <div class="item"><label class="k" for="pcoBefore">Start early</label><span class="v">Minutes before each service time that captions start</span><input type="number" id="pcoBefore" min="0" max="180" step="5"></div>
+      <div class="item"><label class="k" for="pcoAfter">Stop late</label><span class="v">Minutes captions keep running after a service time ends</span><input type="number" id="pcoAfter" min="0" max="180" step="5"></div>
+      <div class="item"><span class="k">What sets the schedule</span><span class="v">A service type or folder includes its future plans; a one-off plan adds just that one</span><button class="btn" id="pcoAdd">Add service type or folder</button><button class="btn" id="pcoOne">Add a one-off plan</button></div>
+      <div id="pcoLinks"></div>
+    </div>
+    <div class="box" id="weeklyBox"><h2>Weekly times</h2>
+      <div class="dim">For anything not in Planning Center. Uses this Mac's clock; start a few minutes early. Used while Start and stop automatically is ticked on Schedule.</div>
+      <div id="weekRows"></div>
+      <div class="row"><button class="btn" id="bWeekAdd">Add a time</button><button class="btn" id="bWeekSave" disabled>Save times</button><span class="dim" id="weekNote" role="status"></span></div>
+    </div>
     <div class="box"><h2>Everything else</h2>
-      <div class="item"><span class="k">Advanced settings</span><span class="v">Sound, schedule times, Planning Center, translation, phone page, filters and models</span><a class="btn" href="/#app">Open</a></div>
+      <div class="item"><span class="k">Advanced settings</span><span class="v">Sound, translation, phone page, filters and models</span><a class="btn" href="/#app">Open</a></div>
       <div class="item"><span class="k">Version</span><span class="v" id="versions"></span></div>
     </div>
   </section>
@@ -420,7 +436,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     else if(P&&!P.signed_in&&P.links.length)bad.push('Planning Center is signed out.');
     $('warnings').textContent=bad.join(' ');
     $('linkText').textContent=link()+(S.public_url?' · relay '+relay:' · no relay set up');
-    $('pcoText').textContent=P?(P.signed_in?(P.error||'Connected · '+(P.links.map(function(x){return x.name}).join(', ')||'nothing linked yet')):'Not connected'):'';
+    renderPlanning();renderWeekly();
     $('inputText').textContent=S.settings.source==='file'?'Replaying a recording':(S.settings.device||'Default input')+' · channel '+(S.settings.channels||[]).map(function(c){return c+1}).join(', ');
     var ly=S.lyrics,sel=$('lyricsTrack');
     $('lyricsNote').textContent=ly.note;
@@ -466,6 +482,105 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
     box.scrollTop=box.scrollHeight;
   }
 
+  // ---- Planning Center and weekly times --------------------------------------
+  function fillIn(id,v){var i=$(id);if(document.activeElement!==i)i.value=v}
+  function renderPlanning(){
+    var on=!!(P&&P.signed_in);
+    fillIn('pcoClient',S.settings.pco_client_id||'');fillIn('pcoBefore',S.settings.pco_before);fillIn('pcoAfter',S.settings.pco_after);
+    $('pcoText').textContent=!P?'':on?(P.error||'Connected'+(P.synced?' · times read '+P.synced:'')):'Not connected';
+    $('pcoConnect').style.display=on?'none':'';$('pcoOff').style.display=on?'':'none';
+    $('pcoAdd').disabled=$('pcoOne').disabled=!on;
+    var box=$('pcoLinks');box.textContent='';
+    if(!P)return;
+    var row=function(text,body){box.appendChild(h('div',{class:'item'},h('span',{class:'k'}),h('span',{style:'flex:1',text:text}),
+      h('button',{class:'btn',text:'Remove','aria-label':'Remove '+text,on:function(){pco(body)}})))};
+    P.links.forEach(function(x){row((x.id.indexOf('folder:')===0?'Folder: ':'Service type: ')+x.name,{action:'unlink',id:x.id})});
+    (P.plans||[]).forEach(function(x){row('One-off: '+x.name,{action:'remove_plan',id:x.id})});
+    if(on&&!box.children.length)box.appendChild(h('div',{class:'dim',text:'Nothing linked yet.'}));
+  }
+  function choice(list,text,button,run,depth){
+    list.appendChild(h('div',{class:'item',style:'padding-left:'+(depth||0)*18+'px'},h('span',{style:'flex:1',text:text}),
+      button?h('button',{class:'btn',text:button,'aria-label':button+' '+text,on:run}):null));
+  }
+  // the folders and service types in Planning Center, indented
+  function walk(list,t,parent,depth,folder,type){
+    var known={};t.folders.forEach(function(f){known[f.id]=1});
+    var here=function(x){return parent?x.parent===parent:!known[x.parent]};
+    t.folders.filter(here).forEach(function(f){
+      choice(list,'Folder: '+f.name,folder&&'Add whole folder',folder&&function(){folder(f)},depth);
+      if(depth<8)walk(list,t,f.id,depth+1,folder,type);
+    });
+    t.types.filter(here).forEach(function(s){choice(list,s.name,type.label,function(){type.run(s)},depth)});
+  }
+  function browse(title,then){
+    var d=open(title),list=h('div',{},h('div',{class:'dim',text:'Reading Planning Center…'}));d.appendChild(list);
+    api('/api/pco/tree').then(function(t){list.textContent='';then(list,t)}).catch(function(e){list.textContent=e.message});
+  }
+  $('pcoAdd').onclick=function(){browse('Add service type or folder',function(list,t){
+    var add=function(kind,x){close();pco({action:'link',id:kind+':'+x.id,name:x.name})};
+    walk(list,t,'',0,function(f){add('folder',f)},{label:'Add',run:function(s){add('st',s)}});
+  })};
+  $('pcoOne').onclick=function(){browse('Add a one-off plan',function(list,t){
+    walk(list,t,'',0,null,{label:'Show plans',run:function(s){
+      list.textContent='Reading plans…';
+      api('/api/pco/plans?type='+encodeURIComponent(s.id)).then(function(r){
+        list.textContent='';
+        r.plans.forEach(function(p){
+          var name=s.name+', '+p.dates+(p.title?' · '+p.title:'');
+          choice(list,name,'Add',function(){close();pco({action:'add_plan',id:p.id,type:s.id,name:name})});
+        });
+        if(!r.plans.length)choice(list,'No upcoming plans.');
+      }).catch(function(e){list.textContent=e.message});
+    }});
+  })};
+  $('pcoOff').onclick=function(){if(confirm('Disconnect Planning Center? Its scheduled times are removed.'))pco({action:'disconnect'})};
+  $('pcoRedirect').textContent='http://localhost:'+(location.port||80)+'/pco/callback';
+  $('pcoClient').onchange=function(){setting('pco_client_id',this.value.trim())};
+  $('pcoBefore').onchange=function(){if(this.value!=='')setting('pco_before',+this.value)};
+  $('pcoAfter').onchange=function(){if(this.value!=='')setting('pco_after',+this.value)};
+
+  var DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],weekSeen=null,weekDirty=false;
+  function weekNote(t){$('weekNote').textContent=t||''}
+  function weekEdited(){weekDirty=true;$('bWeekSave').disabled=false;weekNote('Not saved yet.')}
+  function weekRow(entry){
+    var row=h('div',{class:'item week'});
+    DAYS.forEach(function(name,i){
+      var c=h('input',{type:'checkbox',value:i});c.checked=entry.days.indexOf(i)>=0;c.onchange=weekEdited;
+      row.appendChild(h('label',{},c,name));
+    });
+    ['start','stop'].forEach(function(k){
+      var t=h('input',{type:'time',class:k});t.value=entry[k]||'';t.oninput=weekEdited;
+      row.appendChild(h('label',{},k,t));
+    });
+    row.appendChild(h('button',{class:'btn',text:'Remove',on:function(){row.remove();weekEdited()}}));
+    $('weekRows').appendChild(row);
+  }
+  function renderWeekly(){
+    var saved=JSON.stringify(S.settings.schedule||[]);
+    if(weekDirty||saved===weekSeen)return;   // never overwrite edits that are not saved
+    weekSeen=saved;$('weekRows').textContent='';
+    (S.settings.schedule||[]).forEach(weekRow);
+  }
+  $('bWeekAdd').onclick=function(){weekRow({days:[6],start:'',stop:''});weekEdited()};
+  $('bWeekSave').onclick=function(){
+    var list=[],problem='';
+    Array.prototype.forEach.call($('weekRows').children,function(row,i){
+      var e={days:Array.prototype.map.call(row.querySelectorAll('input[type=checkbox]:checked'),function(c){return +c.value}),
+        start:row.querySelector('.start').value,stop:row.querySelector('.stop').value};
+      var why=!e.days.length?'choose a day':(!e.start||!e.stop)?'fill in both times, including AM/PM':e.start===e.stop?'start and stop must differ':'';
+      if(why&&!problem)problem='Not saved. Row '+(i+1)+': '+why+'.';
+      list.push(e);
+    });
+    if(problem){weekNote(problem);return}
+    $('bWeekSave').disabled=true;weekNote('Saving…');
+    api('/api/settings',{schedule:list}).then(function(s){
+      weekDirty=false;weekSeen=null;S=s;render();
+      weekNote(s.settings.schedule_on?'Saved.':'Saved, but the schedule is off. Turn on Start and stop automatically on Schedule.');
+    }).catch(function(e){$('bWeekSave').disabled=false;weekNote('Not saved: '+e.message)});
+  };
+  window.addEventListener('beforeunload',function(e){if(weekDirty){e.preventDefault();e.returnValue=''}});
+  $('bAdd').onclick=function(){document.querySelector('[data-tab=set]').click();$('pcoBox').scrollIntoView()};
+
   // ---- controls -----------------------------------------------------------
   Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'),function(b){
     b.onclick=function(){
@@ -493,6 +608,9 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
   $('campusName').onchange=function(){setting('campus_name',this.value.trim())};
   function setView(v){view=v;try{localStorage.setItem('captionsView',v)}catch(e){}heroKey='';render()}
   $('vFull').onclick=function(){setView('full')};$('vSlim').onclick=function(){setView('slim')};
+
+  // other screens link back to a tab: /app#sched, /app#set
+  var tab=document.querySelector('[data-tab="'+location.hash.slice(1)+'"]');if(tab)tab.click();
 
   // ---- feed ---------------------------------------------------------------
   function load(){
