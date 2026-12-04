@@ -123,6 +123,7 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .foot{display:flex;gap:12px;align-items:center;justify-content:space-between}
 .foot .textlink{margin:0}
 .foot .pill:disabled{opacity:.4;cursor:default}
+#schedLine:empty{display:none}
 __SETTINGS_CSS__</style>
 </head>
 <body>
@@ -419,7 +420,8 @@ __SETTINGS__
   function renderSchedule(){
     var sc=S.schedule;
     $('autoOn').checked=sc.on;
-    $('schedLine').textContent=S.schedule_status;
+    // the next time is already in the card and the list below; only other news is said up here
+    $('schedLine').textContent=/^Next: /.test(S.schedule_status)?'':S.schedule_status;
     $('pcoRead').textContent=P&&P.signed_in?(P.error||(P.synced?'Times read '+P.synced:'')):'';
     $('bRefresh').disabled=!(P&&P.signed_in);
     var rows=[],now=when(sc.now),skipped={};

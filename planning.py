@@ -82,6 +82,11 @@ def time_key(event):
     return local(event["start"]).strftime("%a %H:%M")
 
 
+def clock(t):
+    """A time of day as people read it: "9:00 AM"."""
+    return f"{t.hour % 12 or 12}:{t:%M %p}"
+
+
 def plan_info(plan, included=()):
     """Title, series name and artwork address of a plan fetched with include=series."""
     a = plan.get("attributes") or {}
@@ -375,7 +380,7 @@ class Planning:
         times, people = [], {}
         for when, e in self._services(event["plan"]).items():
             chosen = self._chosen(e, when)
-            times.append({"key": when, "label": local(e["start"]).strftime("%a %H:%M"),
+            times.append({"key": when, "label": f'{local(e["start"]):%a} {clock(local(e["start"]))}',
                           "current": when == now_key, "count": len(chosen)})
             for p in chosen:
                 people.setdefault(p["id"], {**p, "times": []})["times"].append(when)
@@ -493,23 +498,24 @@ class Planning:
         return {"plan": event["plan"], "title": event.get("title") or "", "name": event["name"],
                 "series": event.get("series") or "", "art": event.get("art") or "",
                 "date": local(event["start"]).strftime("%A, %B %d").replace(" 0", " "),
-                "times": [local(e["start"]).strftime("%I:%M %p").lstrip("0") for e in services.values()],
+                "times": [clock(local(e["start"])) for e in services.values()],
                 "ids": [e["id"] for e in services.values()]}
 
     def status(self):
         now, skip = self.now(), set(self.s.d["pco_skip"])
         with self.lock:
             upcoming = [e for e in self.events if parse_time(e["end"]) > now][:20]
-        show = "%a %b %d %H:%M"
+        def show(t):
+            return f"{t:%a %b %d} {clock(t)}"
         return {"signed_in": bool(self.session.token()), "profile": self.profile, "error": self.error, "names": self.names_status(),
                 "card": self.card(),
-                "synced": local(self.synced).strftime(show) if self.synced else "",
+                "synced": show(local(self.synced)) if self.synced else "",
                 "links": self.s.d["pco_links"], "plans": self.s.d["pco_plans"],
                 "events": [{"id": e["id"], "name": e["name"], "skipped": e["id"] in skip,
                             "plan": e["plan"], "title": e.get("title") or "",
                             "start": local(e["start"]).isoformat(timespec="minutes"),
                             "end": local(e["end"]).isoformat(timespec="minutes"),
-                            "when": f"{local(e['start']).strftime(show)} to {local(e['end']):%H:%M}"}
+                            "when": f"{show(local(e['start']))} to {clock(local(e['end']))}"}
                            for e in upcoming]}
 
     def run_forever(self):
