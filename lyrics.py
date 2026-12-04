@@ -98,10 +98,19 @@ def is_spanish(track):
     return bool(re.search(r"spanish|espa[nñ]ol|(^|-)es(-|$)", track))
 
 
+def find_track(tracks, wanted):
+    """The track a saved name means: changed capitals, spacing or "+LYRICS" don't lose it."""
+    def plain(name):
+        return " ".join(name.lower().replace("+lyrics", "").split())
+    if wanted in tracks:
+        return wanted
+    return next((t for t in sorted(tracks) if plain(t) == plain(wanted)), wanted)
+
+
 def pick_spanish(tracks, wanted=""):
     """The chosen Spanish track, or on its own one named Spanish, Español or ES."""
     if wanted:
-        return wanted
+        return find_track(tracks, wanted)
     found = sorted((t for t in tracks if is_spanish(t)), key=lambda t: (not is_one_line(t), t))
     return found[0] if found else ""
 
@@ -109,7 +118,7 @@ def pick_spanish(tracks, wanted=""):
 def pick_track(tracks, wanted=""):
     """The chosen track, or on its own the "1 line" one."""
     if wanted:
-        return wanted
+        return find_track(tracks, wanted)
     rest = sorted(t for t in tracks if not is_spanish(t))
     ones = [t for t in rest if is_one_line(t)]
     return (ones or rest or [""])[0]

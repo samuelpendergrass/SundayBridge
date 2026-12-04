@@ -1,0 +1,149 @@
+"""
+"Add campus" in the SundayBridge window: what `deploy_relay.py` does, without Terminal. It uses this
+Mac's own SSH key for the droplet and never asks for or keeps a password.
+
+  check   looks at the droplet and says what the run could break
+  deploy  copies the code and adds the campus (in the background; status() says how it went)
+  use     takes the file made for another Mac and puts it to work on this one
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import deploy_relay
+import push
+
+HERE = Path(__file__).resolve().parent
+IDLE = {"running": False, "error": "", "done": None}
+
+
+def explain(text):
+    """ssh's last words, in terms of what to do about them."""
+    text = (text or "").strip()
+    if "Permission denied" in text:
+        return "The server didn't accept this Mac's SSH key. Add the key to the droplet, or run this from a Mac that has it."
+    if "Host key verification failed" in text or "IDENTIFICATION HAS CHANGED" in text:
+        return ("This Mac doesn't recognise the server. Connect once in Terminal (ssh and the server address), "
+                "check it is your droplet, then try again.")
+    if "Could not resolve" in text or "timed out" in text or "Connection refused" in text or "No route" in text:
+        return "Couldn't reach the server. Check the address and that this Mac is online."
+    return text.splitlines()[-1][:200] if text else "The server setup failed."
+
+
+def runner(run=subprocess.run):
+    """subprocess.run for ssh and scp that can never sit waiting for someone to type."""
+    def go(cmd, **kw):
+        cmd = [cmd[0], "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *cmd[1:]]
+        kw.update(check=False, stderr=subprocess.PIPE, text=True, timeout=600)
+        done = run(cmd, **kw)
+        if done.returncode != 0:
+            raise RuntimeError(explain(done.stderr))
+        return done
+    return go
+
+
+class Setup:
+    def __init__(self, folder=HERE, run=subprocess.run):
+        self.folder, self.run = Path(folder), runner(run)
+        self.lock = threading.Lock()
+        self.job = dict(IDLE)
+        self.thread = None
+
+    def status(self):
+        with self.lock:
+            return dict(self.job)
+
+    @staticmethod
+    def values(body):
+        """(host, domain, name, flags), checked the same way the Terminal script checks them."""
+        host = str(body.get("host") or "").strip()
+        if host and "@" not in host:
+            host = "root@" + host
+        domain = re.sub(r"^https?://|/.*$", "", str(body.get("domain") or "").strip())
+        name = str(body.get("name") or "").strip()
+        flags = ["--other-mac"] if body.get("other_mac") else []
+        try:
+            return deploy_relay.parse([host, domain, name, *flags])
+        except SystemExit as e:
+            text = str(e).replace("The first value", "The server address").replace("The second value", "The link's domain")
+            raise ValueError(text) from None
+
+    def check(self, body):
+        host, domain, name, flags = self.values(body)
+        try:
+            seen = self.run(["ssh", host, deploy_relay.LOOK], stdout=subprocess.PIPE).stdout
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ValueError(f"Couldn't reach the server: {e}") from None
+        except RuntimeError as e:
+            raise ValueError(str(e)) from None
+        campuses, current = deploy_relay.read_droplet(seen)
+        mine = deploy_relay.my_link(self.folder)
+        warnings = deploy_relay.dangers(name, domain, flags, campuses, current, mine)
+        if not flags and mine and not mine.endswith(f"/{name}"):
+            warnings.append(f"This Mac publishes to {mine}/ now. It will switch to https://{domain}/{name}/, "
+                            "and phones on the old link will stop getting captions.")
+        return {"host": host, "domain": domain, "name": name, "campuses": campuses, "warnings": warnings}
+
+    def deploy(self, body, connect=lambda: None):
+        """Starts the setup. A run that could break something needs the campus name typed."""
+        seen = self.check(body)  # look again: never trust an old answer
+        _, _, name, flags = self.values(body)
+        if seen["warnings"] and str(body.get("typed") or "").strip() != name:
+            raise ValueError(f"Type the campus name ({name}) to go ahead.")
+        with self.lock:
+            if self.job["running"]:
+                raise ValueError("A campus is being set up already.")
+            self.job = {"running": True, "error": "", "done": None}
+
+        def work():
+            try:
+                done = deploy_relay.install(seen["host"], seen["domain"], name, flags, run=self.run,
+                                            folder=self.folder)
+                if not flags:
+                    connect()
+                result, error = done, ""
+            except Exception as e:  # noqa: BLE001  (whatever happens has to reach the screen)
+                result, error = None, str(e) or type(e).__name__
+                print(f"[relay setup] {type(e).__name__}: {e}", file=sys.stderr)
+            with self.lock:
+                self.job = {"running": False, "error": error, "done": result}
+
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+        return seen
+
+    def use(self, text, connect=lambda: None):
+        """relay.json from a campus file chosen on this Mac."""
+        try:
+            d = json.loads(text)
+            url, token = str(d["url"]), str(d["token"])
+            if urlsplit(url).scheme != "https" or not urlsplit(url).netloc or not token:
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            raise ValueError("That isn't a campus file (it should be the relay-NAME.json made by Add campus).") from None
+        save(self.folder / "relay.json", url, token)
+        push.load_config(self.folder / "relay.json")
+        connect()
+        return url.rstrip("/") + "/"
+
+    def reveal(self, name, run=subprocess.run):
+        """Shows a campus file in Finder."""
+        if not re.fullmatch(r"[a-z0-9-]{1,30}", str(name)):
+            raise ValueError("unknown campus")
+        f = self.folder / f"relay-{name}.json"
+        if not f.exists():
+            raise ValueError("That campus file isn't there any more.")
+        if sys.platform == "darwin":
+            run(["/usr/bin/open", "-R", str(f)], check=False)
+
+
+def save(path, url, token):
+    """It holds a key: only this Mac user may read it."""
+    path.touch(mode=0o600)
+    os.chmod(path, 0o600)
+    path.write_text(json.dumps({"url": url, "token": token}, indent=2), encoding="utf-8")

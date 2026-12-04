@@ -19,6 +19,11 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.37.0 Add campus under Public link and relay sets up a campus on the droplet without Terminal, and
+         another Mac can load its campus file there. Lyrics tracks are picked from the list AbleSet
+         sends; a saved one still matches when its capitals or "+LYRICS" change.
+  1.36.0 Lyrics has its own Settings page: AbleSet's address and the English and Spanish tracks being
+         listened to. "Audio and lyrics" is now "Audio".
   1.35.0 The app has a gear menu: Settings with a side panel (Appearance, Public link and relay, Audio
          and lyrics, Planning Center, Schedule, Advanced settings, About) and Quit, a gradient button. Every setting can be
          changed in the app; the operator page is for browsers only again. About checks for updates.
@@ -113,7 +118,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.35.0"
+__version__ = "1.37.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -136,6 +141,7 @@ import numpy as np
 
 import live
 import app_page
+import relay_setup
 import updates
 import lyrics
 import planning
@@ -205,6 +211,7 @@ DEFAULTS = {
     # viewers
     "show_guess": False,
     "lyrics_host": "", "lyrics_track": "", "lyrics_track_es": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
+    "droplet": "",  # the relay server last used by Add campus (root@address)
     "church_name": "", "campus_name": "",  # shown at the top of the app's window
     "publish": True, "title": "Live Captions", "banner": "",
     # branding
@@ -880,6 +887,7 @@ class App:
         self.lyrics = lyrics.Lyrics(settings, engine)
         self.relay = None  # push.Pusher when relay.json exists
         self.relay_url = ""  # the public link, when there is a relay
+        self.campus = relay_setup.Setup()
         self.viewer_url = ""  # the link on this network
         self.local_key = ""  # set by the Mac app: its window signs in with this instead of the PIN
         self.on_quit = None  # set by the Mac app: closes it
@@ -937,6 +945,33 @@ class App:
                 "schedule": self.scheduler.info(), "lyrics": self.lyrics.status(),
                 "devices": devices, "device_error": dev_err,
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
+
+
+def campus_action(app, body):
+    """Add campus. Only from the Mac app: it runs ssh with this Mac user's key."""
+    if not app.local_key:
+        raise ValueError("Campuses are set up in the SundayBridge app.")
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    act = body.get("action")
+    connect = lambda: connect_relay(app, app.campus.folder)
+    if act == "reveal":
+        app.campus.reveal(body.get("name"))
+        return {}
+    if act == "check":
+        found = app.campus.check(body)
+        app.s.set_internal(droplet=found["host"])
+        return found
+    if act not in ("deploy", "use"):
+        raise ValueError("unknown action")
+    # both interrupt captions on phones
+    if app.engine.state == "running":
+        raise ValueError("Captions are live on this Mac. Do this outside a service.")
+    if act == "use":
+        return {"link": app.campus.use(str(body.get("text") or ""), connect)}
+    found = app.campus.deploy(body, connect)
+    app.s.set_internal(droplet=found["host"])
+    return found
 
 
 def sse_loop(h, hub):
@@ -1095,6 +1130,8 @@ def make_operator_handler(app):
                     send(self, 302, "", extra={"Location": url})
                 elif path == "/api/pco":
                     send_json(self, 200, app.planning.status())
+                elif path == "/api/campus":
+                    send_json(self, 200, app.campus.status())
                 elif path in ("/api/pco/tree", "/api/pco/plans"):
                     query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
                     try:
@@ -1160,6 +1197,8 @@ def make_operator_handler(app):
                     if not app.login:
                         raise ValueError("Start at login is part of the SundayBridge app.")
                     app.login[1](bool(isinstance(body, dict) and body.get("on")))
+                elif path == "/api/campus":
+                    return send_json(self, 200, campus_action(app, body))
                 elif path == "/api/update-check":
                     return send_json(self, 200, updates.check())
                 elif path == "/api/clear":
@@ -2481,9 +2520,16 @@ def start_services(app):
     app.planning.start_thread()
     app.scheduler.start_thread()
     app.lyrics.start_thread()
+    connect_relay(app)
+
+
+def connect_relay(app, folder=HERE):
+    """Starts sending to the public relay in relay.json, or switches to it if it has changed."""
     try:
-        cfg = push.load_config(HERE / "relay.json")
+        cfg = push.load_config(folder / "relay.json")
         if cfg:
+            if app.relay:
+                app.relay.close()
             app.relay = push.Pusher(app, *cfg)
             app.relay.start_thread()
             app.relay_url = cfg[0].rstrip("/") + "/"

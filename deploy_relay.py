@@ -29,7 +29,7 @@ import relay_host
 
 HERE = Path(__file__).resolve().parent
 FILES = ["relay.py", "relay_host.py", "server.py", "live.py", "translate.py", "schedule.py",
-         "push.py", "pco.py", "planning.py", "bench.py", "app_page.py", "app_settings.py", "updates.py", "lyrics.py"]
+         "push.py", "pco.py", "planning.py", "bench.py", "app_page.py", "app_settings.py", "updates.py", "lyrics.py", "relay_setup.py", "deploy_relay.py"]
 
 # everything but the final answer goes to stderr, so stdout is just the JSON
 SETUP = """set -eu
@@ -51,7 +51,7 @@ def parse(argv):
     if len(args) != 3 or flags - {"--other-mac", "--remove"}:
         sys.exit(__doc__)
     host, domain, name = args[0], args[1].lower(), args[2].lower()
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+@[A-Za-z0-9.:-]+", host):
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.:-]*", host):
         sys.exit("The first value should look like root@203.0.113.5")
     if not relay_host.DOMAIN.fullmatch(domain):
         sys.exit("The second value should be a domain name, like captions.yourchurch.org")
@@ -114,26 +114,36 @@ def main():
     problems = dangers(name, domain, flags, *read_droplet(seen), my_link())
     if problems and not confirm(name, problems):
         sys.exit("Stopped. Nothing was changed.")
-    subprocess.run(["ssh", host, "mkdir -p /opt/captions"], check=True)
-    subprocess.run(["scp", "-q", *[str(HERE / f) for f in FILES], f"{host}:/opt/captions/"], check=True)
-    script = SETUP.format(action="remove" if remove else "add", name=name, domain=domain)
-    done = subprocess.run(["ssh", host, "bash -s"], check=True, text=True, input=script,
-                          stdout=subprocess.PIPE)
-    answer = json.loads(done.stdout.strip().splitlines()[-1])
-
-    print(f"\nCampuses on the droplet: {', '.join(answer['campuses']) or 'none'}")
+    done = install(host, domain, name, flags)
+    print(f"\nCampuses on the droplet: {', '.join(done['campuses']) or 'none'}")
     if remove:
         print(f"Removed {name}. Delete relay.json on that Mac and restart its server.")
         return
-    cfg = HERE / (f"relay-{name}.json" if "--other-mac" in flags else "relay.json")
-    cfg.touch(mode=0o600)
-    cfg.write_text(json.dumps({"url": f"https://{domain}/{name}", "token": answer["token"]}, indent=2))
     if "--other-mac" in flags:
-        print(f"Wrote {cfg.name}. Copy it to the {name} Mac, rename it relay.json and restart server.py.")
+        print(f"Wrote {done['file']}. Copy it to the {name} Mac, rename it relay.json and restart server.py.")
     else:
         print("Wrote relay.json. Restart server.py on this Mac.")
-    print(f"Public link : https://{domain}/{name}/")
-    print(f"Uptime check: https://{domain}/{name}/mac-health")
+    print(f"Public link : {done['link']}")
+    print(f"Uptime check: {done['health']}")
+
+
+def install(host, domain, name, flags, run=subprocess.run, folder=HERE):
+    """Copies the code to the droplet, adds or removes the campus, and writes this campus's file."""
+    remove = "--remove" in flags
+    run(["ssh", host, "mkdir -p /opt/captions"], check=True)
+    run(["scp", "-q", *[str(HERE / f) for f in FILES], f"{host}:/opt/captions/"], check=True)
+    script = SETUP.format(action="remove" if remove else "add", name=name, domain=domain)
+    done = run(["ssh", host, "bash -s"], check=True, text=True, input=script, stdout=subprocess.PIPE)
+    answer = json.loads(done.stdout.strip().splitlines()[-1])
+    out = {"campuses": answer["campuses"], "name": name, "file": "", "link": f"https://{domain}/{name}/",
+           "health": f"https://{domain}/{name}/mac-health"}
+    if remove:
+        return out
+    cfg = Path(folder) / (f"relay-{name}.json" if "--other-mac" in flags else "relay.json")
+    cfg.touch(mode=0o600)
+    cfg.write_text(json.dumps({"url": f"https://{domain}/{name}", "token": answer["token"]}, indent=2))
+    out["file"] = cfg.name
+    return out
 
 
 if __name__ == "__main__":

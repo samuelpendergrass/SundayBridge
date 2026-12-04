@@ -403,23 +403,7 @@ __SETTINGS__
     else if(P&&!P.signed_in&&P.links.length)bad.push('Planning Center is signed out.');
     $('warnings').textContent=bad.join(' ');
     renderPlanning();renderWeekly();renderSettings();
-    var ly=S.lyrics,sel=$('lyricsTrack');
-    $('lyricsNote').textContent=ly.note;
-    $('lyricsTrackRow').style.display=ly.tracks.length?'':'none';
-    if(document.activeElement!==sel&&sel.getAttribute('data-for')!==ly.tracks.join()+'|'+ly.track){
-      sel.setAttribute('data-for',ly.tracks.join()+'|'+ly.track);sel.textContent='';
-      ly.tracks.forEach(function(t){sel.appendChild(h('option',{value:t,text:t}))});
-      sel.value=ly.track;
-    }
-    var es=$('lyricsEs'),esKey=ly.tracks.join()+'|'+(S.settings.lyrics_track_es||'')+'|'+ly.track_es;
-    $('lyricsEsRow').style.display=ly.tracks.length?'':'none';
-    $('lyricsEsNote').textContent=ly.note_es;
-    if(document.activeElement!==es&&es.getAttribute('data-for')!==esKey){
-      es.setAttribute('data-for',esKey);es.textContent='';
-      es.appendChild(h('option',{value:'',text:'Automatic'+(!S.settings.lyrics_track_es&&ly.track_es?' ('+ly.track_es+')':'')}));
-      ly.tracks.forEach(function(t){es.appendChild(h('option',{value:t,text:t}))});
-      es.value=S.settings.lyrics_track_es||'';
-    }
+    renderLyrics();
     var shown=!!S.settings.publish,paused=!!S.settings.paused;
     $('bPause').style.display=kind()==='live'?'':'none';
     $('bPause').textContent=paused?'Unmute captions':'Mute captions';
@@ -429,6 +413,41 @@ __SETTINGS__
     $('onPhonesTitle').textContent=shown?'On phones now':'Not sent to phones · captions heard';
     $('onPhones').style.display=(kind()==='ready')?'none':'flex';
     $('vFull').setAttribute('aria-pressed',view==='full');$('vSlim').setAttribute('aria-pressed',view==='slim');
+  }
+  // the track names stay listed before AbleSet answers, so it is clear what will be listened to
+  // only tracks AbleSet has sent can be picked; the saved choice stays listed when it is not among them
+  function trackList(id,names,saved,using){
+    var sel=$(id),here=names.filter(function(t){return sameTrack(t,saved)})[0];
+    var value=saved&&here?(names.indexOf(saved)>=0?saved:here):saved;
+    var key=JSON.stringify([names,saved,using]);
+    // a list in use is left alone, unless it has no tracks yet (tabbing on from the address lands here)
+    if(sel.getAttribute('data-for')===key||(document.activeElement===sel&&sel.options.length>2))return;
+    sel.setAttribute('data-for',key);sel.textContent='';
+    sel.appendChild(h('option',{value:'',text:'Automatic'+(!saved&&using?' ('+using+')':'')}));
+    names.forEach(function(t){sel.appendChild(h('option',{value:t,text:t}))});
+    if(saved&&!here)sel.appendChild(h('option',{value:saved,text:saved+(names.length?' (not found)':'')}));
+    sel.value=value;
+  }
+  $('lyricsTrack').onchange=function(){setting('lyrics_track',this.value)};
+  $('lyricsEs').onchange=function(){setting('lyrics_track_es',this.value)};
+  function sameTrack(a,b){
+    function plain(t){return t.toLowerCase().replace(/\+lyrics/g,'').replace(/\s+/g,' ').trim()}
+    return plain(a)===plain(b);
+  }
+  function renderLyrics(){
+    var ly=S.lyrics,tracks=ly.connected?ly.tracks:[],found=tracks.length;
+    var en=S.settings.lyrics_track||'',es=S.settings.lyrics_track_es||'';
+    $('lyricsNote').textContent=ly.note;
+    trackList('lyricsTrack',tracks,en,found?ly.track:'');
+    trackList('lyricsEs',tracks,es,found?ly.track_es:'');
+    $('lyricsTrack').disabled=$('lyricsEs').disabled=!found&&!en&&!es;
+    var wait=!ly.on?'Enter the AbleSet address to see its tracks.':ly.connected?'Waiting for AbleSet to send its tracks.':'Connect to AbleSet to see its tracks.';
+    function missing(want){return want&&!tracks.some(function(t){return sameTrack(want,t)})}
+    function warning(want){return 'Warning: AbleSet has no track called “'+want+'”. Pick another or choose Automatic.'}
+    $('lyricsEnNote').textContent=!found?wait:missing(en)?warning(en):ly.track?'Listening to: '+ly.track:'No track picked.';
+    $('lyricsEsNote').textContent=!found?wait:missing(es)?warning(es):(ly.track_es?'Listening to: '+ly.track_es+'. ':'')+ly.note_es;
+    $('lyricsEnNote').style.color=found&&missing(en)?'var(--red)':'';
+    $('lyricsEsNote').style.color=found&&missing(es)?'var(--red)':'';
   }
   function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule()}
   function renderLines(){
@@ -581,8 +600,6 @@ __SETTINGS_JS__
   $('bClear').onclick=function(){lines=[];renderLines();act('/api/clear')};
   $('autoOn').onchange=function(){setting('schedule_on',this.checked)};
   $('bRefresh').onclick=function(){$('pcoRead').textContent='Reading…';pco({action:'sync'})};
-  $('lyricsTrack').onchange=function(){setting('lyrics_track',this.value)};
-  $('lyricsEs').onchange=function(){setting('lyrics_track_es',this.value)};
   function setView(v){view=v;try{localStorage.setItem('captionsView',v)}catch(e){}heroKey='';render()}
   $('vFull').onclick=function(){setView('full')};$('vSlim').onclick=function(){setView('slim')};
 
