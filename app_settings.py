@@ -379,8 +379,9 @@ JS = r"""
     menu(false);
     if(!S||!S.can_quit){note('Quit works in the SundayBridge app. A server started by hand stops in Terminal.');return}
     // while captions are live the app itself asks before closing
-    if(S.engine.state!=='running'&&!confirm('Quit SundayBridge? Scheduled captions will not start while it is closed.'))return;
-    api('/api/quit',{}).catch(fail);
+    var quit=function(){api('/api/quit',{}).catch(fail)};
+    if(S.engine.state==='running')quit();
+    else sure('Quit SundayBridge? Scheduled captions will not start while it is closed.','Quit',quit);
   }});
 
   // ---- every control with data-k is one setting ----------------------------
@@ -479,12 +480,12 @@ JS = r"""
     api('/api/profile',{action:action,name:name}).then(function(s){S=s;render()}).catch(fail);
   }
   $('bProfApply').onclick=function(){profile('apply',$('profSel').value)};
-  $('bProfDel').onclick=function(){var n=$('profSel').value;if(confirm('Delete the profile "'+n+'"?'))profile('delete',n)};
+  $('bProfDel').onclick=function(){var n=$('profSel').value;sure('Delete the profile "'+n+'"?','Delete',function(){profile('delete',n)})};
   $('bProfSave').onclick=function(){
     var n=$('profName').value.trim();
     if(!n){fail(new Error('Type a name for the profile first.'));return}
-    if((S.profiles||[]).indexOf(n)>=0&&!confirm('Replace the profile "'+n+'"?'))return;
-    profile('save',n);$('profName').value='';
+    var save=function(){profile('save',n);$('profName').value=''};
+    if((S.profiles||[]).indexOf(n)>=0)sure('Replace the profile "'+n+'"?','Replace',save);else save();
   };
   $('bMon').onclick=function(){act(S.engine.state==='monitoring'?'/api/stop':'/api/monitor')};
   $('bRestart').onclick=function(){act('/api/restart')};
@@ -644,14 +645,17 @@ JS = r"""
       box.appendChild(h('button',{class:'btn',text:'Show the file in Finder',on:function(){api('/api/campus',{action:'reveal',name:r.name}).catch(fail)}}));
     }
   }
-  // the Mac opens the file window itself; one inside the app crashed on Cancel
+  // the Mac opens the file window itself, outside the app
   $('bCampusFile').onclick=function(){
     var b=this;
-    if(S.public_url&&!confirm('This Mac publishes to '+S.public_url+' now. Replace it with the link in a campus file?'))return;
-    b.disabled=true;
-    api('/api/campus',{action:'pick'}).then(function(r){
-      b.disabled=false;if(r.link){$('campusState').textContent='This Mac now sends its captions to '+r.link;load()}
-    }).catch(function(e){b.disabled=false;fail(e)});
+    var pick=function(){
+      b.disabled=true;
+      api('/api/campus',{action:'pick'}).then(function(r){
+        b.disabled=false;if(r.link){$('campusState').textContent='This Mac now sends its captions to '+r.link;load()}
+      }).catch(function(e){b.disabled=false;fail(e)});
+    };
+    if(S.public_url)sure('This Mac publishes to '+S.public_url+' now. Replace it with the link in a campus file?','Choose file',pick);
+    else pick();
   };
   watchCampus();
 

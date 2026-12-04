@@ -14,7 +14,6 @@ import secrets
 import subprocess
 import sys
 import threading
-import traceback
 from pathlib import Path
 
 NAME = "SundayBridge"
@@ -59,26 +58,6 @@ def menu_model(state, title):
     items += [("Copy public link" if state.get("public_url") else "Copy link", "copy"), None,
               ("Start at login", "login"), (f"Quit {NAME}…" if k == "live" else f"Quit {NAME}", "quit")]
     return icon, " · ".join(header), items
-
-
-def answer_once(done, choose, otherwise):
-    """
-    Answers a question the web page asked the app. An error here must not escape: on a Mac it ends
-    the program. The answer is given exactly once, and any trouble is written down.
-    """
-    try:
-        answer = choose()
-    except Exception:  # noqa: BLE001
-        traceback.print_exc()
-        answer = otherwise
-    try:
-        done(answer)
-    except Exception:  # noqa: BLE001
-        traceback.print_exc()
-        try:
-            done(otherwise() if callable(otherwise) else otherwise)
-        except Exception:  # noqa: BLE001
-            traceback.print_exc()
 
 
 # ---- start at login ------------------------------------------------------------------------
@@ -184,11 +163,9 @@ def run():
             nsapp.activateIgnoringOtherApps_(True)
             self.window.makeKeyAndOrderFront_(None)
 
-        # -- things a web page needs from the app around it
-        def webView_runJavaScriptConfirmPanelWithMessage_initiatedByFrame_completionHandler_(
-                self, web, message, frame, done):
-            answer_once(done, lambda: bool(ask(message, "OK")), False)
-
+        # -- links that open a new window
+        # No confirm or file-window handlers: answering WebKit from here ended the app. The page
+        # asks its own questions, and files are chosen by a separate program.
         def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(
                 self, web, config, action, features):
             AppKit.NSWorkspace.sharedWorkspace().openURL_(action.request().URL())  # the real browser

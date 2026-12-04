@@ -19,6 +19,7 @@ The operator login is user "operator" and the PIN printed at startup (also
 saved in settings.json). All settings are saved to settings.json.
 
 Version history (newest first; bump __version__ below on every change):
+  1.38.2 Yes-or-no questions are drawn by the page: the Mac window's confirm box ended the app.
   1.38.1 In the Mac app, files are chosen in a window run by a separate program: canceling the old
          one crashed the app.
   1.38.0 A "Live lyrics" switch on the dashboard turns song lyrics off. Add on Schedule opens a chooser that adds
@@ -123,7 +124,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.38.1"
+__version__ = "1.38.2"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
