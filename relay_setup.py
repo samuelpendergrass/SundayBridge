@@ -59,6 +59,23 @@ def choose_file(prompt, run=subprocess.run):
     return done.stdout.rstrip("\n")
 
 
+def choose_new_file(prompt, name, run=subprocess.run):
+    """The Mac's "save as" window, apart from the app like choose_file. Returns the path, or None."""
+    try:
+        done = run(["/usr/bin/osascript", "-e", "tell me to activate",
+                    "-e", f'POSIX path of (choose file name with prompt "{prompt}" default name "{name}")'],
+                   capture_output=True, text=True, timeout=55)
+    except subprocess.TimeoutExpired:
+        raise ValueError("The file window closed after a minute. Try again.") from None
+    except OSError as e:
+        raise ValueError(f"Couldn't open the file window: {e}") from None
+    if done.returncode != 0:
+        if "-128" in (done.stderr or ""):  # Cancel
+            return None
+        raise ValueError("Couldn't open the file window: " + (done.stderr or "").strip()[-200:])
+    return done.stdout.rstrip("\n")
+
+
 def runner(run=subprocess.run):
     """subprocess.run for ssh and scp that can never sit waiting for someone to type."""
     def go(cmd, **kw):
