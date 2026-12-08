@@ -103,9 +103,39 @@ with tempfile.TemporaryDirectory() as tmp:
     eng.start(True)
     wait(running)
 
+    cleared = []
+    publish = eng.pub_hub.publish
+    eng.pub_hub.publish = lambda ev: (cleared.append(1) if ev["type"] == "clear" else None, publish(ev))
     now[0] = at(6, "11:30")
     sch.tick()
     assert down()
+    # phones keep the last lines for a minute after the end, then are cleared, once
+    clock[0] += schedule.CLEAR_AFTER - 1
+    sch.tick()
+    assert not cleared and sch.lines_to_clear()
+    clock[0] += 1
+    sch.tick()
+    clock[0] += 100
+    sch.tick()
+    assert len(cleared) == 1 and not sch.lines_to_clear()
+
+    # Stop by hand does the same; starting again within the minute keeps the lines
+    for restart in (False, True):
+        del cleared[:]
+        sch.operator("start")
+        eng.start(True)
+        wait(running)
+        sch.operator("stop")
+        eng.stop()
+        if restart:
+            sch.operator("start")
+            eng.start(True)
+            wait(running)
+        clock[0] += schedule.CLEAR_AFTER
+        sch.tick()
+        assert len(cleared) == (0 if restart else 1), (restart, cleared)
+        eng.stop()
+    eng.pub_hub.publish = publish
 
     # started by hand outside the schedule: left alone
     eng.start(True)

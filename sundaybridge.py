@@ -287,10 +287,7 @@ def run():
                 # the window is somewhere else (signing in, say), so the Mac's own box asks
                 if not ask(f"Captions are live. Quitting {NAME} stops them on every phone.", "Quit"):
                     return AppKit.NSTerminateCancel
-            app.scheduler.close()
-            app.planning.close()
-            app.lyrics.close()
-            app.engine.stop()
+            server.shut_down(app)
             return AppKit.NSTerminateNow
 
         def applicationShouldTerminateAfterLastWindowClosed_(self, sender):

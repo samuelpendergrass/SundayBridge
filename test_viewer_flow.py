@@ -148,6 +148,26 @@ setTimeout(function(){
 </script>"""
 
 
+TRIM_DRIVE = """<script>
+setTimeout(function(){
+var slid=[],real=Element.prototype.animate,main=document.querySelector('main');
+Element.prototype.animate=function(k){if(this===main)slid.push(parseFloat(k[0].transform.slice(11)));return real.apply(this,arguments)};
+function send(o){window.__es.onmessage({data:JSON.stringify(o)})}
+function slides(o){main.getAnimations().forEach(function(a){a.cancel()});slid.length=0;send(o);return slid.slice()}
+send({type:'status',live:true,translate:true});
+var out=[];
+// Spanish, past 400 lines: a line still waiting for its Spanish must not move the page, and the
+// Spanish arriving must only ever slide it up
+for(var i=1;i<=406;i++){
+  var heard=slides({type:'final',id:i,seq:i,text:'x'});
+  var came=slides({type:'translation',keys:[i],seq:i,text:i%3?'Vino a los que eran suyos. Los suyos no lo recibieron.':'Dios les dio.'});
+  if(i>400)out.push({heard:heard,came:came,kept:document.querySelectorAll('#log p').length});
+}
+var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify(out);document.body.appendChild(pre);
+},50);
+</script>"""
+
+
 def main():
     chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
     if not chrome:
@@ -248,6 +268,21 @@ def main():
     assert a[1] == {"rows": 1, "anim": 1, "words": 0}, a[1]                # a later line starts; the first one is left alone
     assert a[2]["first"] == {"rows": 2, "anim": 1, "words": 0}, a[2]       # its final text arrives late: the new row appears, no animation
     assert a[2]["second"] == {"rows": 2, "anim": 2, "words": 0}, a[2]      # the newest line still rises in, row by row together
+    # A long service: dropping the oldest line does not shift the page
+    es = STUB_ANIM.replace("<script>", "<script>localStorage.setItem('lang','es');", 1)
+    h6 = server.VIEWER_HTML.replace("<script>", es + "<script>", 1).replace("</body>", TRIM_DRIVE + "</body>", 1)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "trim.html")
+        open(path, "w", encoding="utf-8").write(h6)
+        dom = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=430,880",
+                              "--virtual-time-budget=8000", "--dump-dom", "file://" + path],
+                             capture_output=True, text=True, timeout=180).stdout
+    m = re.search(r'<pre id="res">(.*?)</pre>', dom, re.S)
+    assert m, "the long page did not run: " + dom[-300:]
+    long = json.loads(html.unescape(m.group(1)))
+    for t in long:
+        assert t["kept"] == 400 and all(abs(d) <= 2 for d in t["heard"]), t
+        assert t["came"] and all(d > 0 for d in t["came"]), t
     print("viewer flow ok"); return 0
 
 

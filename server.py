@@ -20,6 +20,9 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.53.0 Phones are cleared a minute after captions end (a scheduled end or Stop), and at once on quitting.
+         Phone page: after 400 lines, new ones no longer hop or slide the wrong way. Public phones need
+         "Set up this campus" for that.
   1.52.0 Groundwork for the downloaded app: on a Mac, settings and other local data live in
          ~/Library/Application Support/SundayBridge, copied there once from the project folder.
          The app can be packaged (packaging/, built on GitHub).
@@ -159,7 +162,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.52.0"
+__version__ = "1.53.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -1750,6 +1753,21 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
     if(!embed&&feed&&feed.close){feed.close();connect()}   // reconnect so this phone is counted under its language
   };
 
+  // Only the last 400 lines are kept. Taking one off the top moves everything below it up, so the page
+  // and the bar move with it, at once: otherwise each new line hopped and slid the wrong way.
+  function trim(){
+    while(log.children.length>400){
+      var tall=log.offsetHeight;
+      delete rows[log.firstChild.dataset.seq];log.removeChild(log.firstChild);
+      var by=log.offsetHeight-tall;
+      if(!by)continue;                                     // it was a hidden line
+      window.scrollBy(0,by);lastSetY=window.scrollY;
+      bar.style.transition='none';
+      bar.style.top=((parseFloat(bar.style.top)||0)+by)+'px';
+      bar.offsetHeight;                                    // apply it before transitions are back on
+      bar.style.transition='';
+    }
+  }
   function refreshIdle(){idle.style.display=(log.children.length||live)?'none':'block'}
   function handle(ev){
     if(ev.type==='status'){
@@ -1824,7 +1842,7 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
           if(dotsFor===ev.seq){dotsFor=0;part.textContent=''}
           markFocus();if(stick)toSlot(true);
         },SPANISH_WAIT);
-        while(log.children.length>400){delete rows[log.firstChild.dataset.seq];log.removeChild(log.firstChild)}
+        trim();
         refreshIdle();
       }else if(pv2)dropProv(ev.id);                            // nothing left to say: the preview goes
     }else if(ev.type==='clear'){
@@ -2772,6 +2790,18 @@ def connect_relay(app, folder=None):
         print(f"relay.json can't be used ({e}); captions stay on this network.", file=sys.stderr)
 
 
+def shut_down(app):
+    """Stops everything for quitting. Phones are cleared at once if they hold lines from these captions."""
+    app.scheduler.close()
+    app.planning.close()
+    app.lyrics.close()
+    clear = app.scheduler.lines_to_clear()
+    app.engine.stop()
+    if clear:
+        app.pub_hub.publish({"type": "clear"})
+        time.sleep(1.0)  # let it reach the phones and the public relay
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--viewer-port", type=int, default=8080)
@@ -2803,10 +2833,7 @@ def main():
             time.sleep(1)
     except KeyboardInterrupt:
         print("\nShutting down ...")
-        app.scheduler.close()
-        app.planning.close()
-        app.lyrics.close()
-        app.engine.stop()
+        shut_down(app)
         pub.shutdown()
         op.shutdown()
 

@@ -71,6 +71,9 @@ def _when(t, now):
     return f"{day} {t.hour % 12 or 12}:{t:%M %p}"
 
 
+CLEAR_AFTER = 60.0  # seconds phones keep the last lines after captions end
+
+
 class Scheduler:
     def __init__(self, settings, engine, now=datetime.now, clock=time.monotonic,
                  retry_delay=RETRY_DELAY):
@@ -82,6 +85,7 @@ class Scheduler:
         self.held = False       # the operator stopped captions during this scheduled time
         self.by_hand = False    # captions were started by hand, so the app offers Stop
         self.down_since = None
+        self.clear_at = None    # when to clear phones, after captions ended
         self.last_failure = ""
         self._quit = threading.Event()
 
@@ -95,18 +99,37 @@ class Scheduler:
         t = self.engine.thread
         return t is not None and t.is_alive()
 
+    def _captioning(self):
+        return self._alive() and self.engine.transcribing
+
+    def _clear_when_due(self):
+        if self.clear_at is None or self.clock() < self.clear_at:
+            return
+        self.clear_at = None
+        if not self._captioning():
+            self.engine.pub_hub.publish({"type": "clear"})
+
+    def lines_to_clear(self):
+        """For quitting: True when phones are showing, or still hold, lines from these captions."""
+        with self.lock:
+            return self.clear_at is not None or self._captioning()
+
     def tick(self):
         with self.lock:
+            self._clear_when_due()
             window, _ = self._current(self.now())
             if not self.s.d.get("schedule_on"):
                 self.inside, self.held = False, False  # switching it off stops nothing
                 return
             if window is None:
                 if self.inside:
+                    stopped_by_hand = self.held  # then Stop has already started the countdown
                     self.inside, self.held, self.down_since = False, False, None
                     if self._alive():
                         print("[schedule] stopping captions")
                         self.engine.stop()
+                    if not stopped_by_hand:
+                        self.clear_at = self.clock() + CLEAR_AFTER
                 return
             if not self.inside:
                 self.inside, self.held, self.down_since = True, False, None
@@ -138,6 +161,7 @@ class Scheduler:
 
     def _start(self):
         self.by_hand = False
+        self.clear_at = None
         print("[schedule] starting captions")
         self.engine.refresh_devices()
         self.engine.start(True)
@@ -150,6 +174,9 @@ class Scheduler:
                 self.engine.after_settings(self.s.update({"paused": False}))
             if action == "start":  # not "retry now" for a service the schedule is running
                 self.by_hand = not self.inside or self.held
+                self.clear_at = None
+            elif action == "stop" and self._captioning():
+                self.clear_at = self.clock() + CLEAR_AFTER
             self.held = action != "start" and self.inside
             self.down_since = None
 
