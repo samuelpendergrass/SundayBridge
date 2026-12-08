@@ -274,6 +274,15 @@ finished run. It needs an Apple silicon Mac with macOS 15 or later.
 Its log is `server.log` in the data folder. Replaying a recording still needs `brew install ffmpeg`.
 To update, quit and replace the app with a newer build.
 
+## Copying settings between campuses (server 1.54.0)
+
+In the app, Settings, Campuses: **Export settings** saves one file; on the other Mac, **Import settings**
+shows what would change and asks first. **Undo last import** puts back what it replaced. It carries the
+vocabulary hint, Always correct and ignored phrases, translation and glossary, the phone page's look and
+pictures, the sentence and filter settings and saved profiles, the Planning Center Client ID and timing,
+and the church name. Audio input, speech threshold, speech model, campus name, banner, schedule, lyrics,
+operator PIN and relay settings stay on each Mac. Import is refused while captions are live.
+
 ## Song lyrics from AbleSet (server 1.29.0)
 
 Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, Lyrics, type the address

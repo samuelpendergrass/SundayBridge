@@ -193,6 +193,17 @@ CAMPUSES = _area(
          '<button class="btn" id="bCampusOther">Make a file for another Mac</button></div>'
          '<div class="item"><span class="v">Loads the file made on another Mac.</span>'
          '<button class="btn" id="bCampusFile">Use a campus file on this Mac</button></div>', ident="campusBox"),
+    _box("Copy settings between Macs",
+         '<div class="hint">Shares the vocabulary hint, word lists, translation, the phone page\'s look and the sentence and '
+         'filter settings. Audio input, speech threshold, campus name, banner, schedule, lyrics and the relay link stay as '
+         'they are.</div>'
+         '<div class="item"><span class="v">Saves this Mac\'s shared settings as a file.</span>'
+         '<button class="btn" id="bExport">Export settings</button></div>'
+         '<div class="item"><span class="v">Loads a file made on another Mac. Shows what changes first.</span>'
+         '<button class="btn" id="bImport">Import settings</button></div>'
+         '<div class="item"><span class="v">Puts back what the last import replaced.</span>'
+         '<button class="btn" id="bImportUndo">Undo last import</button></div>'
+         '<div class="hint" id="transferState" role="status"></div>', ident="transferBox"),
     _box("Server access",
          '<div class="item" id="keyRow"><span class="k">SSH key</span><span class="v">How this Mac signs in to the server</span>'
          '<button class="btn" id="bKey">SSH key</button></div>'
@@ -483,7 +494,7 @@ JS = r"""
     $('bMon').disabled=!(idle||mon);$('bMon').textContent=mon?'Stop monitoring':'Monitor input only';
     if(idle){$('fill').style.width='0';$('db').textContent='— dBFS'}
     renderDevices();renderProfiles();renderAbout();renderLogo();
-    ['campusListBox','campusBox','keyRow'].forEach(function(id){$(id).style.display=S.can_quit?'':'none'});
+    ['campusListBox','campusBox','transferBox','keyRow'].forEach(function(id){$(id).style.display=S.can_quit?'':'none'});
     $('campusNote').style.display=S.can_quit?'none':'';
     if(area==='campuses'&&!campusAsked)loadCampuses();
     $('linkText').textContent=link()+(S.public_url?'':' · this network only; no public link set up');
@@ -787,6 +798,28 @@ JS = r"""
     else pick();
   }
   watchCampus();
+
+  // ---- settings as a file --------------------------------------------------
+  function transfer(action){
+    var said=$('transferState'),buttons=[$('bExport'),$('bImport'),$('bImportUndo')];
+    function busy(on){buttons.forEach(function(b){b.disabled=on})}
+    function failed(e){busy(false);said.textContent=e.message}
+    function send(a,then){busy(true);api('/api/transfer',{action:a}).then(function(r){busy(false);then(r)}).catch(failed)}
+    said.textContent='';
+    send(action,function(r){
+      if(r.saved){said.textContent='Saved to '+r.saved;return}
+      if(!r.changes)return;                                   // the file window was cancelled
+      if(!r.changes.length){said.textContent='This Mac already matches that file.';return}
+      var undo=action==='undo',source=(r.from?'From '+r.from+'. ':'')+(r.made?'Saved '+r.made.replace('T',' at ')+'. ':'');
+      sure(undo?'Undo the last import?':'Import these settings?',(undo?'':source)+'This changes: '+r.changes.join(', ')+'.',
+        undo?'Undo':'Import',function(){
+          send('apply',function(){said.textContent=undo?'The last import was undone.':'Settings imported.';load()});
+        });
+    });
+  }
+  $('bExport').onclick=function(){transfer('export')};
+  $('bImport').onclick=function(){transfer('pick')};
+  $('bImportUndo').onclick=function(){transfer('undo')};
 
   // ---- about this copy -----------------------------------------------------
   function renderAbout(){

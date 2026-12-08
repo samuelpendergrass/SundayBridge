@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.54.0 Settings, Campuses: export the settings campuses share to a file, import it on another Mac after
+         seeing what changes, and undo the last import (transfer.py).
   1.53.0 Phones are cleared a minute after captions end (a scheduled end or Stop), and at once on quitting.
          Phone page: after 400 lines, new ones no longer hop or slide the wrong way. Public phones need
          "Set up this campus" for that.
@@ -162,7 +164,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.53.0"
+__version__ = "1.54.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -188,6 +190,7 @@ import app_page
 import paths
 import guide
 import relay_setup
+import transfer
 import ssh_key
 import updates
 import lyrics
@@ -972,6 +975,7 @@ class App:
         self.relay = None  # push.Pusher when relay.json exists
         self.relay_url = ""  # the public link, when there is a relay
         self.campus = relay_setup.Setup()
+        self.pending_import = None  # a settings file that was picked and shown, not yet applied
         self.viewer_url = ""  # the link on this network
         self.local_key = ""  # set by the Mac app: its window signs in with this instead of the PIN
         self.on_quit = None  # set by the Mac app: closes it
@@ -1086,6 +1090,52 @@ def campus_action(app, body):
     found = app.campus.deploy(body, connect)
     app.s.set_internal(droplet=found["host"])
     return found
+
+
+def transfer_action(app, body):
+    """Export and import on the Campuses page. Only from the Mac app: it opens the Mac's file windows."""
+    if not app.local_key:
+        raise ValueError("Settings are exported and imported in the SundayBridge app.")
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    act = body.get("action")
+    if act == "export":
+        path = relay_setup.choose_new_file("Save these settings", "SundayBridge settings.json")
+        if path is None:
+            return {}
+        try:
+            transfer.write(path, transfer.export(app))
+        except OSError as e:
+            raise ValueError(f"Couldn't save the file: {e.strerror or e}") from None
+        return {"saved": path}
+    if act not in ("pick", "undo", "apply"):
+        raise ValueError("unknown action")
+    if app.engine.thread is not None and app.engine.thread.is_alive() and app.engine.transcribing:
+        raise ValueError("Captions are live on this Mac. Import outside a service.")
+    if act == "apply":  # what was last picked and shown
+        incoming, app.pending_import = app.pending_import, None
+        if incoming is None:
+            raise ValueError("Choose the settings file again.")
+        try:
+            transfer.apply(app, incoming)
+        except OSError as e:
+            raise ValueError(f"The import stopped part way: {e.strerror or e}. Use Undo last import.") from None
+        return {"done": True}
+    app.pending_import = None
+    if act == "undo":
+        path = app.s.path.parent / transfer.BACKUP
+        if not path.is_file():
+            raise ValueError("Nothing has been imported on this Mac yet.")
+    else:
+        path = relay_setup.choose_file("Choose a SundayBridge settings file")
+        if path is None:
+            return {}
+    try:
+        incoming = transfer.read(path, clean, PROFILE_KEYS, sniff_image, MAX_LOGO)
+    except OSError as e:
+        raise ValueError(f"Couldn't read the file: {e.strerror or e}") from None
+    app.pending_import = incoming
+    return {"changes": transfer.changes(app, incoming), "from": incoming["from"], "made": incoming["made"]}
 
 
 def pick_logo(app, kind="logo"):
@@ -1332,6 +1382,8 @@ def make_operator_handler(app):
                     app.login[1](bool(isinstance(body, dict) and body.get("on")))
                 elif path == "/api/campus":
                     return send_json(self, 200, campus_action(app, body))
+                elif path == "/api/transfer":
+                    return send_json(self, 200, transfer_action(app, body))
                 elif path == "/api/update-check":
                     return send_json(self, 200, updates.check())
                 elif path == "/api/clear":
