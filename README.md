@@ -261,8 +261,9 @@ a `relay-CAMPUS.json` written for another Mac is there too.
 
 ## The packaged app (unsigned test build)
 
-GitHub builds it: Actions, **Build SundayBridge app**, then download **SundayBridge-unsigned** from the
-finished run. It needs an Apple silicon Mac with macOS 15 or later.
+To make a release: Actions, **Build SundayBridge app**, **Run workflow** on `main`. When it finishes,
+download **SundayBridge.zip** from the repository's Releases page (sign in to GitHub first). Each version
+in `server.py` can be released once. It needs an Apple silicon Mac with macOS 15 or later.
 
 1. On a Mac that already runs captions from this folder, first `git pull` and run `python sundaybridge.py`
    once (this moves the data), then quit it.

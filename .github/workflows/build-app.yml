@@ -1,6 +1,8 @@
 name: Build SundayBridge app
 
-# Run by hand (Actions tab, "Run workflow"), and on pull requests that change what goes into the app.
+# Release: Actions tab, "Run workflow" on main. Publishes the app on the Releases page as v<version>,
+# taken from __version__ in server.py. Release files do not count against Actions artifact storage.
+# Pull requests that change the app are built and checked, but nothing is kept.
 # Mac build minutes are costly on a private repository, so not on every push.
 on:
   workflow_dispatch:
@@ -18,8 +20,25 @@ jobs:
   build:
     runs-on: macos-15  # Apple silicon; the app needs the same macOS or later
     timeout-minutes: 45
+    permissions:
+      contents: write  # to create the release
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check the version is new
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^__version__ = "\([^"]*\)"/\1/p' server.py)
+          test -n "$version" || { echo "::error::No __version__ found in server.py"; exit 1; }
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "v$version" <<<"$tags"; then
+            echo "::error::v$version is already released. Raise __version__ in server.py, or delete that release."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -45,10 +64,11 @@ jobs:
           codesign --verify --deep dist/SundayBridge.app
           ditto -c -k --keepParent dist/SundayBridge.app SundayBridge.zip
           pip freeze > build-versions.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SundayBridge-unsigned
-          path: |
-            SundayBridge.zip
-            build-versions.txt
-          retention-days: 30
+      - name: Publish the release
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" SundayBridge.zip build-versions.txt \
+            --target "$GITHUB_SHA" --title "SundayBridge $VERSION" --prerelease --generate-notes \
+            --notes "Unsigned test build. Apple silicon, macOS 15 or later. Install steps: README, The packaged app."
