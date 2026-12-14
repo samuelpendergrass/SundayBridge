@@ -30,7 +30,7 @@ GROUPS = (
         "hangover", "preroll", "min_speech", "max_utt", "partial_every", "cut_search", "cut_grace",
         "band_max_utt", "silent_text", "added_words", "band_filter", "band_auto", "band_gap_db",
         "band_min_level_db", "band_min_logprob", "vad_mode", "vad_threshold", "max_no_speech",
-        "min_logprob", "max_compression", "drop_annotations", "min_words", "context_words")),
+        "min_logprob", "max_compression", "drop_annotations", "mute_censored", "min_words", "context_words")),
     ("Planning Center Client ID and timing", ("pco_client_id", "pco_before", "pco_after")),
     ("Church name", ("church_name",)),
 )

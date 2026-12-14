@@ -21,6 +21,7 @@ Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
   1.9.13 Each finished line carries "delay": seconds from when its last words were heard until it was ready.
+  1.9.15 Words Whisper masks ("f***") and strong swear words are left out of the line ("mute_censored").
   1.9.14 Words for the day (cfg "week_words") are added to the vocabulary hint, after the names.
   1.9.12 Names of scheduled people (cfg "prompt_names") are added to the end of the vocabulary hint.
   1.9.11 A live input that delivers no audio for 10 s is an error (it used to wait forever, looking live).
@@ -64,7 +65,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.14"
+__version__ = "1.9.15"
 import argparse
 import json
 import re
@@ -332,6 +333,29 @@ def collapse_repeats(texts, drop=None, min_run=3):
     return out
 
 
+# Whisper sometimes masks a swear word itself ("f***"), often where it only misheard part of another word.
+# Showing that puts a word in the speaker's mouth, so the word is left out. The spelled-out list is short on
+# purpose: words a sermon can use ("damn", "hell", "ass") are not on it.
+_CENSORED = re.compile(r"[A-Za-z]\*|\*{2}|\[(?:bleep(?:ed)?|expletive|censored)\]|"
+                       r"\b(?:\w*fuck\w*|bullshit|shit(?:s|ty|ting)?|cunts?|assholes?)\b", re.I)
+
+
+def mute_censored(text):
+    """(text without masked or strong swear words, the words left out)."""
+    kept, gone = [], []
+    for word in text.split():
+        if not _CENSORED.search(word):
+            kept.append(word)
+            continue
+        gone.append(word)
+        end = word.rstrip("\"'”’)")[-1:]
+        if end in ".?!" and kept:  # the sentence still ends
+            kept[-1] = kept[-1].rstrip(",;:-—.?!") + end
+    if not any(c.isalnum() for c in " ".join(kept)):
+        kept = []
+    return (" ".join(kept), gone) if gone else (text, [])
+
+
 def filter_segments(segments, cfg, on_drop=None):
     """
     Turn Whisper's segments into final text, removing likely hallucinations.
@@ -366,6 +390,10 @@ def filter_segments(segments, cfg, on_drop=None):
             kept.append(text)
 
     text = " ".join(collapse_repeats(kept, drop)).strip()
+    if cfg.get("mute_censored", True):
+        text, gone = mute_censored(text)
+        for word in gone:
+            drop(word, "censored word")
     extra = {normalize(x) for x in str(cfg.get("blocklist", "")).splitlines() if x.strip()}
     if normalize(text) in HALLUCINATIONS | extra:
         drop(text, "on the ignore list")
