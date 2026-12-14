@@ -376,6 +376,8 @@ ADVANCED = _area(
                 "words. Transcribes most lines twice, so captions take longer."),
          _check("band_filter", "Over music, keep only text the model is sure of",
                 "Drops guessed lyrics. Detection can also react to fast speech, so the <em>Recommended</em> profile leaves this off."),
+         _check("mute_censored", "Mute censored words", "Leaves out a word the model writes with stars, like f***, and "
+                "strong swear words. The rest of the line still shows."),
          _check("drop_annotations", "Hide sound descriptions like [Music] and ♪", "Whisper labels non-speech sounds. Viewers do not need them."),
          "<details><summary>More: filter thresholds</summary>",
          _field("Music needs the line to be louder than (dB)", "A quiet room can look steady too. Below this level nothing counts "

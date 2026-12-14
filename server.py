@@ -20,6 +20,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.59.0 Mute censored words (on by default): a masked or strong swear word is left out instead of shown.
   1.58.0 Send settings to all campuses (Campuses page): the same as Export settings, applied by each campus when
          its captions are off, with Undo last import. Both send buttons say exactly what they send.
   1.57.0 The words for a weekend sit inside the next service on the Schedule page, closed until wanted, with a
@@ -173,7 +174,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.58.0"
+__version__ = "1.59.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -253,7 +254,7 @@ DEFAULTS = {
     "vad_mode": "energy", "vad_threshold": 0.5,
     # output filters (change live)
     "max_no_speech": 0.6, "min_logprob": -1.0, "max_compression": 2.4,
-    "drop_annotations": True, "min_words": 1,
+    "drop_annotations": True, "mute_censored": True, "min_words": 1,
     # mute captions (never saved: a restart always begins unmuted)
     "paused": False, "pause_label": "",  # what phones show while muted; empty = nothing
     # transcription
@@ -306,7 +307,7 @@ SPEC = {
     "band_min_logprob": ("num", -3, 0),
     "vad_mode": ("choice", ["energy", "neural"]), "vad_threshold": ("num", 0.05, 0.99),
     "max_no_speech": ("num", 0, 1), "min_logprob": ("num", -5, 0),
-    "max_compression": ("num", 1, 10), "drop_annotations": ("bool",),
+    "max_compression": ("num", 1, 10), "drop_annotations": ("bool",), "mute_censored": ("bool",),
     "min_words": ("num", 0, 20), "paused": ("bool",), "pause_label": ("str",),
     "model": ("str",), "language": ("str",), "prompt": ("str",),
     "context_words": ("num", 0, 80),
@@ -2356,6 +2357,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label class="sw"><input type="checkbox" data-k="band_filter"> Over music, keep only text the model is sure of</label>
       <div class="note">While music is detected, drops guessed lyrics and other low-confidence text. Detection can also react to fast speech, so the <em>Recommended</em> profile leaves this off.</div>
       <label class="sw"><input type="checkbox" data-k="drop_annotations"> Hide sound descriptions like [Music] and &#9834;</label>
+      <label class="sw"><input type="checkbox" data-k="mute_censored"> Mute censored words</label>
       <div class="note">Whisper labels non-speech sounds. Viewers do not need them.</div>
 
       <details>
