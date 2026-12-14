@@ -21,6 +21,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 
 Version history (newest first; bump __version__ below on every change):
   1.59.0 Mute censored words (on by default): a masked or strong swear word is left out instead of shown.
+         Phones no longer hop down a line when the oldest is dropped under the newest one.
   1.58.0 Send settings to all campuses (Campuses page): the same as Export settings, applied by each campus when
          its captions are off, with Undo last import. Both send buttons say exactly what they send.
   1.57.0 The words for a weekend sit inside the next service on the Schedule page, closed until wanted, with a
@@ -1927,11 +1928,11 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
   // and the bar move with it, at once: otherwise each new line hopped and slid the wrong way.
   function trim(){
     while(log.children.length>400){
-      var tall=log.offsetHeight;
+      var tall=log.offsetHeight,y=window.scrollY;
       delete rows[log.firstChild.dataset.seq];log.removeChild(log.firstChild);
       var by=log.offsetHeight-tall;
       if(!by)continue;                                     // it was a hidden line
-      window.scrollBy(0,by);lastSetY=window.scrollY;
+      window.scrollTo(0,y+by);lastSetY=window.scrollY;   // not scrollBy: a page at its end has already moved
       bar.style.transition='none';
       bar.style.top=((parseFloat(bar.style.top)||0)+by)+'px';
       bar.offsetHeight;                                    // apply it before transitions are back on
