@@ -20,6 +20,9 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.55.0 The downloaded app updates itself: it says when a newer version is on the Releases page and installs it
+         when Update is pressed, never during or just before captions. It asks for the microphone as it opens
+         and warns if it isn't allowed. Wrong operator PINs are slowed down.
   1.54.0 Settings, Campuses: export the settings campuses share to a file, import it on another Mac after
          seeing what changes, and undo the last import (transfer.py).
   1.53.0 Phones are cleared a minute after captions end (a scheduled end or Stop), and at once on quitting.
@@ -164,7 +167,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.54.0"
+__version__ = "1.55.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -979,10 +982,14 @@ class App:
         self.viewer_url = ""  # the link on this network
         self.local_key = ""  # set by the Mac app: its window signs in with this instead of the PIN
         self.on_quit = None  # set by the Mac app: closes it
+        self.mic = None  # set by the Mac app: () -> "" or why the microphone can't be used
+        self.pin_guard = PinGuard()
         self.login = None  # set by the Mac app: (is it on, turn it on or off)
         self.planning = planning.Planning(
             settings, pco_cache or Path(settings.path).with_name("pco_times.json"))
         self.scheduler.dated = self.planning.windows
+        self.updater = updates.Updater(__version__, Path(settings.path).parent, engine, self.scheduler,
+                                       paths.PACKAGED)
 
     def image_path(self, kind):
         """Where the "logo" or the "submark" is kept."""
@@ -1022,7 +1029,8 @@ class App:
     def state_for_menu(self):
         """What the Mac app's menu needs; cheap enough to ask every second."""
         return {"settings": self.s.public(), "engine": self.engine.snapshot(),
-                "schedule": self.scheduler.info(), "public_url": self.relay_url}
+                "schedule": self.scheduler.info(), "public_url": self.relay_url,
+                "update": self.updater.status()["available"]}
 
     def state(self):
         try:
@@ -1035,6 +1043,7 @@ class App:
                 "relay_status": self.relay.status if self.relay else "not set up",
                 "public_url": self.relay_url, "viewer_url": self.viewer_url,
                 "can_quit": bool(self.on_quit), "packaged": paths.PACKAGED, "login": self.login[0]() if self.login else None,
+                "update": self.updater.status(), "mic_problem": self.mic() if self.mic else "",
                 "schedule": self.scheduler.info(), "lyrics": self.lyrics.status(),
                 "devices": devices, "device_error": dev_err,
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
@@ -1230,6 +1239,40 @@ def make_public_handler(app):
     return H
 
 
+class PinGuard:
+    """
+    Slows down guessing the operator PIN from the local network. After a few wrong tries from one
+    address, or many from all of them, PIN sign-ins are refused for a while (the right PIN too).
+    The Mac app's own window does not use the PIN and is never locked out.
+    """
+    TRIES, ALL_TRIES, FIRST_WAIT, LONGEST_WAIT, FORGET = 5, 30, 60.0, 900.0, 3600.0
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.seen = {}  # address, or "" for everyone -> [wrong tries, locked until, last wrong try, locks so far]
+
+    def check(self, address, right):
+        """True to let this PIN sign-in through."""
+        with self.lock:
+            now = self.clock()
+            self.seen = {k: v for k, v in self.seen.items() if now - v[2] < self.FORGET or now < v[1]}
+            if any(now < self.seen.get(k, (0, 0))[1] for k in (address, "")):
+                return False
+            if right:
+                self.seen.pop(address, None)
+                return True
+            for key, limit in ((address, self.TRIES), ("", self.ALL_TRIES)):
+                e = self.seen.setdefault(key, [0, 0.0, now, 0])
+                e[0], e[2] = e[0] + 1, now
+                if e[0] >= limit:
+                    e[0], e[1] = 0, now + min(self.FIRST_WAIT * 2 ** e[3], self.LONGEST_WAIT)
+                    e[3] += 1
+                    print(f"[operator] too many wrong PINs from {key or 'the network'}; locked for a while",
+                          file=sys.stderr)
+            return False
+
+
 def make_operator_handler(app):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -1242,7 +1285,8 @@ def make_operator_handler(app):
                     _, _, pw = base64.b64decode(h[6:]).decode("utf-8").partition(":")
                 except Exception:  # noqa: BLE001
                     return False
-                return hmac.compare_digest(pw.encode(), app.pin.encode())
+                return app.pin_guard.check(self.client_address[0],
+                                           hmac.compare_digest(pw.encode(), app.pin.encode()))
             # the Mac app's own window: a cookie set from a one-time address, this computer only
             if app.local_key and self._local():
                 try:
@@ -1385,7 +1429,11 @@ def make_operator_handler(app):
                 elif path == "/api/transfer":
                     return send_json(self, 200, transfer_action(app, body))
                 elif path == "/api/update-check":
-                    return send_json(self, 200, updates.check())
+                    return send_json(self, 200, app.updater.check() if paths.PACKAGED else updates.check())
+                elif path == "/api/update-install":
+                    if not app.local_key:
+                        raise ValueError("Updates are installed from the SundayBridge app.")
+                    app.updater.install()
                 elif path == "/api/clear":
                     app.pub_hub.publish({"type": "clear"})
                 elif path in ("/api/logo/pick", "/api/submark/pick"):
@@ -2816,6 +2864,7 @@ def start_services(app):
     app.planning.start_thread()
     app.scheduler.start_thread()
     app.lyrics.start_thread()
+    app.updater.start_thread()
     connect_relay(app)
 
 

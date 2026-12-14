@@ -44,7 +44,10 @@ def menu_model(state, title):
     """(icon, header, [(label, action) or None for a divider])."""
     k = kind(state)
     paused = bool(state["settings"].get("paused"))
+    mic, update = state.get("mic") or "", state.get("update") or ""
     icon = {"live": "circle.fill", "problem": "exclamationmark.triangle.fill"}.get(k, "circle")
+    if mic:
+        icon = "exclamationmark.triangle.fill"
     # the same rule as the window: only captions the schedule runs carry the plan's title
     sched = state["schedule"]
     if k == "ready" or not sched.get("window") or sched.get("by_hand") or sched.get("held"):
@@ -62,6 +65,8 @@ def menu_model(state, title):
         items.append(("Retry now", "start"))
     elif k == "ready":
         items.append(("Start captions now", "start"))
+    if update and k != "live":
+        items.append((f"Update to {update}…", "open"))
     items += [("Copy public link" if state.get("public_url") else "Copy link", "copy"), None,
               ("Start at login", "login"), (f"Quit {NAME}…" if k == "live" else f"Quit {NAME}", "quit")]
     return icon, " · ".join(header), items
@@ -129,6 +134,16 @@ def page_can_ask(path, loading):
     return path == "/app" and not loading
 
 
+def mic_problem(status):
+    """What to say for macOS's answer about the microphone (AVAuthorizationStatus), or ""."""
+    if status == 0:  # not asked yet, or an updated app it takes for a new one
+        return "macOS is asking to let SundayBridge use the microphone. Choose Allow."
+    if status in (1, 2):  # restricted or denied
+        return ("SundayBridge isn't allowed to use the microphone, so captions would be silent. Turn it on in "
+                "System Settings, Privacy & Security, Microphone, then open SundayBridge again.")
+    return ""
+
+
 # ---- the Mac app -----------------------------------------------------------------------------
 def run():
     try:
@@ -162,6 +177,14 @@ def run():
         return alert.runModal() == AppKit.NSAlertFirstButtonReturn
 
     app = server.build(data / "settings.json")
+    if paths.PACKAGED:  # ask now, with someone at the Mac, not when a service starts
+        import AVFoundation
+
+        audio = AVFoundation.AVMediaTypeAudio
+        mic = lambda: int(AVFoundation.AVCaptureDevice.authorizationStatusForMediaType_(audio))
+        if mic() == 0:
+            AVFoundation.AVCaptureDevice.requestAccessForMediaType_completionHandler_(audio, lambda granted: None)
+        app.mic = lambda: mic_problem(mic())
     app.local_key = secrets.token_urlsafe(32)
     try:
         server.serve(app, ("0.0.0.0", VIEWER_PORT), ("127.0.0.1", OPERATOR_PORT))
@@ -217,6 +240,7 @@ def run():
         # -- menu bar
         def refresh_(self, timer):
             state = app.state_for_menu()
+            state["mic"] = app.mic() if app.mic else ""
             card = app.planning.card()
             model = menu_model(state, (card or {}).get("title") or (card or {}).get("name"))
             seen = (model, starts_at_login())
@@ -313,6 +337,7 @@ def run():
     controller = Controller.alloc().init()
     nsapp.setDelegate_(controller)
     # the window's Quit and Start at login; quitting has to happen on the app's main thread
+    app.updater.quit = lambda: app.on_quit()
     app.on_quit = lambda: controller.performSelectorOnMainThread_withObject_waitUntilDone_("quitFromPage:", None, False)
     app.login = (starts_at_login, set_start_at_login)
     controller.item = AppKit.NSStatusBar.systemStatusBar().statusItemWithLength_(

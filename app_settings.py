@@ -396,7 +396,8 @@ ABOUT = _area(
     _box("Version",
          '<div class="item"><span class="k">Installed</span><span class="v" id="versions"></span></div>'
          '<div class="item"><span class="k">Updates</span><span class="v" id="updateText" role="status">Not checked yet.</span>'
-         '<button class="btn" id="bUpdate">Check for updates</button></div>'),
+         '<button class="btn" id="bUpdate">Check for updates</button>'
+         '<button class="btn" id="bInstall" style="display:none">Update</button></div>'),
     _box("This Mac",
          '<label class="check" id="loginRow"><input type="checkbox" id="loginOn"><span><b>Start at login</b>'
          '<small>Opens SundayBridge when this Mac user signs in, so scheduled captions can start.</small></span></label>'))
@@ -826,16 +827,33 @@ JS = r"""
     $('versions').textContent='server '+S.versions.server+' · live '+S.versions.live;
     $('loginRow').style.display=S.login===null||S.login===undefined?'none':'';
     $('loginOn').checked=!!S.login;
-    if(S.packaged){
-      $('bUpdate').style.display='none';
-      $('updateText').textContent='Download the newest build from GitHub.';
+    if(S.packaged)renderUpdate();
+  }
+  var asked='';  // the version the person has already been asked about
+  function renderUpdate(){
+    var u=S.update||{},free=S.can_quit&&u.available&&!u.stage;
+    $('updateText').textContent=u.stage?u.stage+(u.stage==='Downloading'?' '+u.percent+'%':'…'):
+      u.error?u.error:u.available?'Version '+u.available+' is available.':u.checked?'You have the latest version.':'Not checked yet.';
+    $('bUpdate').disabled=!!u.stage;
+    $('bInstall').style.display=free?'':'none';
+    $('bInstall').textContent='Update to '+u.available;
+    // asked once for each new version, never over another question or while captions are live
+    if(free&&asked!==u.available&&S.engine.state!=='running'&&S.engine.state!=='loading'&&$('veil').style.display!=='flex'){
+      asked=u.available;askUpdate();$('sureNo').textContent='Later';
     }
   }
+  function askUpdate(){
+    sure('Update to '+S.update.available+'?','SundayBridge closes and opens again. This takes a few minutes. macOS may ask you '+
+      'to allow it again afterward, so stay at this Mac until it is back.','Update',
+      function(){api('/api/update-install',{}).then(function(s){S=s;render()}).catch(fail)});
+  }
+  $('bInstall').onclick=askUpdate;
   $('loginOn').onchange=function(){api('/api/login',{on:this.checked}).then(function(s){S=s;render()}).catch(fail)};
   $('bUpdate').onclick=function(){
     var b=this;b.disabled=true;$('updateText').textContent='Checking…';
     api('/api/update-check',{}).then(function(u){
       b.disabled=false;
+      if(S.packaged){S.update=u;renderUpdate();return}
       $('updateText').textContent=u.error?'Could not check: '+u.error:
         u.behind?'Version '+u.latest+' is available. Outside a service: quit, run git pull in the project folder, and open the app again.':
         'You have the latest version.';
