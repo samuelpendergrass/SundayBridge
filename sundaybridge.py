@@ -162,7 +162,7 @@ def run():
 
     data = paths.prepare()
     nsapp = AppKit.NSApplication.sharedApplication()
-    nsapp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+    nsapp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)  # in the Dock and Command-Tab
     info = Foundation.NSBundle.mainBundle().infoDictionary()
     info["CFBundleName"] = NAME
 
@@ -229,6 +229,38 @@ def run():
             nsapp.activateIgnoringOtherApps_(True)
             self.window.makeKeyAndOrderFront_(None)
 
+        # -- the Dock picture: the submark (or logo) from Appearance, on a dark tile
+        iconed = None
+
+        @objc.python_method
+        def dockIcon(self):
+            kind = "submark" if app.s.d.get("submark_type") else "logo"
+            seen = (kind, app.s.d.get(f"{kind}_type"), app.s.d.get(f"{kind}_ver"))
+            if seen == self.iconed:
+                return
+            self.iconed = seen
+            try:
+                found = app.logo(kind)
+                mark = found and AppKit.NSImage.alloc().initWithData_(
+                    Foundation.NSData.dataWithBytes_length_(found[0], len(found[0])))
+                if not mark or not mark.size().width or not mark.size().height:
+                    nsapp.setApplicationIconImage_(None)
+                    return
+                tile = AppKit.NSImage.alloc().initWithSize_(Foundation.NSMakeSize(512, 512))
+                tile.lockFocus()
+                light = app.s.d.get("logo_plate")
+                (AppKit.NSColor.whiteColor() if light else
+                 AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.08, 0.05, 0.14, 1.0)).setFill()
+                AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+                    Foundation.NSMakeRect(50, 50, 412, 412), 92, 92).fill()
+                scale = min(300 / mark.size().width, 300 / mark.size().height)
+                w, h = mark.size().width * scale, mark.size().height * scale
+                mark.drawInRect_(Foundation.NSMakeRect(256 - w / 2, 256 - h / 2, w, h))
+                tile.unlockFocus()
+                nsapp.setApplicationIconImage_(tile)
+            except Exception as e:  # noqa: BLE001  (a picture must never stop the app)
+                print(f"[dock icon] {type(e).__name__}: {e}", file=sys.stderr)
+
         # -- links that open a new window
         # No confirm or file-window handlers: answering WebKit from here ended the app. The page
         # asks its own questions, and files are chosen by a separate program.
@@ -239,6 +271,7 @@ def run():
 
         # -- menu bar
         def refresh_(self, timer):
+            self.dockIcon()
             state = app.state_for_menu()
             state["mic"] = app.mic() if app.mic else ""
             card = app.planning.card()
@@ -316,6 +349,12 @@ def run():
 
         def applicationShouldTerminateAfterLastWindowClosed_(self, sender):
             return False
+
+        def applicationDidBecomeActive_(self, note):
+            # Command-Tab back after the window was closed brings it back
+            w = self.window
+            if w is not None and not w.isVisible() and not w.isMiniaturized() and nsapp.modalWindow() is None:
+                self.show()
 
         def applicationShouldHandleReopen_hasVisibleWindows_(self, sender, visible):
             self.show()

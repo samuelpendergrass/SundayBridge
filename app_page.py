@@ -24,6 +24,9 @@ body{background:radial-gradient(90% 55% at 100% 0%,rgba(109,40,217,.34),transpar
 header{display:flex;gap:10px;align-items:center;padding:10px 16px;background:rgba(30,22,46,.82);border-bottom:1px solid #0009}
 header>div{flex:1 1 90px;min-width:0}
 header strong{display:block;text-align:right;text-wrap:balance}
+#brandLogo{display:block;height:30px;max-width:100%;object-fit:contain;object-position:left}
+#brandLogo.plate{background:#fff;padding:3px 8px;border-radius:6px;box-sizing:content-box;height:26px;max-width:calc(100% - 16px)}
+#brandLogo[hidden],header strong[hidden]{display:none}
 #campus{display:block;text-align:right}
 .right{display:flex;gap:10px;align-items:center;justify-content:flex-end}
 .right>div:first-child{min-width:0}
@@ -146,6 +149,14 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .node.plan b{font-weight:500;margin-right:8px}
 .node.plan[aria-pressed=true]{background:#ffffff24;box-shadow:inset 0 0 0 1px #ffffff40}
 .quiet{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:8px 10px;color:var(--dim)}
+#dialog.picker #foundList{flex:1;min-height:0;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px}
+#foundList h2{padding:8px 8px 2px}
+.found{display:flex;gap:10px;align-items:center;padding:4px 8px}
+.found input[type=checkbox]{flex:none;width:16px;height:16px;accent-color:#7b2ff0}
+.found input[type=text]{flex:none;width:160px}
+.found span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bFoundAdd{background:var(--btn);border-color:transparent;color:#fff}
+#bFoundAdd:disabled{opacity:.5}
 .picker .said{color:var(--red)}
 .picker .said:empty{display:none}
 .foot{display:flex;gap:12px;align-items:center;justify-content:space-between}
@@ -156,7 +167,7 @@ __SETTINGS_CSS__</style>
 </head>
 <body>
 <header>
-  <div><strong style="text-align:left">SundayBridge</strong></div>
+  <div><img id="brandLogo" alt="" hidden><strong id="brandName" style="text-align:left">SundayBridge</strong></div>
   <nav class="seg" aria-label="Main">
     <button data-tab="dash" aria-pressed="true">Dashboard</button>
     <button data-tab="sched" aria-pressed="false">Schedule</button>
@@ -194,7 +205,7 @@ __SETTINGS_CSS__</style>
         <div class="row" id="wordChips"></div>
         <div class="row" id="wordRemoved"></div>
         <div class="row"><input type="text" id="wordNew" placeholder="Add an author, name or place" aria-label="Words to add"><button class="btn" id="bWordAdd">Add</button></div>
-        <div class="row"><button class="pill" id="bWordSend">Send to all campuses</button><span class="dim" id="wordState" role="status"></span><span class="dim" id="wordRoom"></span><span class="end"><button type="button" class="textlink" id="bWordBack" hidden>Back to the next service</button><button class="btn" id="bGeneral">General vocabulary →</button></span></div>
+        <div class="row"><button class="pill" id="bWordSend">Send to all campuses</button><span class="dim" id="wordState" role="status"></span><span class="dim" id="wordRoom"></span><span class="end"><button type="button" class="textlink" id="bWordBack" hidden>Back to the next service</button><button class="btn" id="bManuscript" hidden>Read manuscript…</button><button class="btn" id="bGeneral">General vocabulary →</button></span></div>
       </div>
     </div></div>
     <div class="box"><h2>Coming up · caption times · pick a date to edit its words</h2><div id="coming"></div></div>
@@ -421,6 +432,7 @@ __SETTINGS__
     $('wordTitle').textContent=(wordDay?'Words for '+W.label:weekend?'Weekend words':'Words for '+W.label)+' · '+W.words.length;
     $('wordSum').textContent=W.words.map(function(w){return w.text}).join(', ')||'Authors, names and places';
     $('bWordBack').hidden=!wordDay;
+    $('bManuscript').hidden=!W.can_read;
     var box=$('wordChips');box.textContent='';
     W.words.forEach(function(w){
       box.appendChild(h('span',{class:'chip',style:'padding-left:12px'},h('span',{text:w.text+(w.here&&W.can_send===false?' · added here':'')}),
@@ -448,6 +460,43 @@ __SETTINGS__
   function pickDate(date){wordDay=date;sentNote='';wordKey='';$('wordNew').value='';words('get')}
   $('wordHead').onclick=function(){openWords($('wordBody').hidden)};
   $('bWordBack').onclick=function(){pickDate('')};
+  // the manuscript is only read for suggestions: nothing is added until it is ticked
+  $('bManuscript').onclick=function(){
+    var b=this,day=W.date;
+    b.disabled=true;$('wordState').textContent='Choose the file, then wait a few seconds…';
+    api('/api/words',{action:'manuscript',date:day}).then(function(r){
+      if(r.found)showFound(r);
+    }).catch(fail).then(function(){b.disabled=false;wordKey='';words('get')});
+  };
+  function showFound(r){
+    var d=open('Words from the manuscript'),rows=[];d.className='picker';
+    d.appendChild(h('div',{class:'dim',text:r.found.file+' · for '+r.label+'. Tick what to add, and fix any spelling.'}));
+    var list=h('div',{id:'foundList'});
+    var go=h('button',{class:'btn go',id:'bFoundAdd',on:function(){
+      var picked=rows.filter(function(x){return x.tick.checked&&x.text.value.trim()}).map(function(x){return x.text.value.replace(/[,;]/g,' ').trim()});
+      go.disabled=true;
+      api('/api/words',{action:'add',date:r.date,text:picked.join(', ')}).then(function(){close();wordKey='';words('get')})
+        .catch(function(e){go.disabled=false;said.textContent=e.message});
+    }});
+    function count(){
+      var n=rows.filter(function(x){return x.tick.checked}).length;
+      go.textContent=n?'Add '+n+' word'+(n===1?'':'s'):'Add';go.disabled=!n;
+    }
+    [['Names',r.found.names],['Unusual words',r.found.words]].forEach(function(g){
+      if(!g[1].length)return;
+      list.appendChild(h('h2',{text:g[0]}));
+      g[1].forEach(function(w){
+        var tick=h('input',{type:'checkbox','aria-label':'Choose '+w.text}),text=h('input',{type:'text',value:w.text,'aria-label':'Spelling of '+w.text});
+        tick.addEventListener('change',count);rows.push({tick:tick,text:text});
+        list.appendChild(h('div',{class:'found'},tick,text,h('span',{class:'dim',text:w.context,title:w.context})));
+      });
+    });
+    if(!rows.length)list.appendChild(h('div',{class:'quiet',text:'Nothing new found in this file.'}));
+    var said=h('div',{class:'said',role:'alert'});
+    d.appendChild(list);d.appendChild(said);
+    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},h('button',{class:'btn',text:'Cancel',on:close}),go));
+    count();
+  }
   $('bGeneral').onclick=function(){
     go('advanced');
     var t=document.querySelector('[data-k="prompt"]');t.scrollIntoView({block:'center'});t.focus();
@@ -570,6 +619,10 @@ __SETTINGS__
   function renderRest(){
     var e=S.engine,relay=S.relay_status;
     $('church').textContent=S.settings.church_name||'';
+    var mine=!!S.settings.logo_type,logo=$('brandLogo'),src='/logo?v='+S.settings.logo_ver;
+    if(mine&&logo.getAttribute('src')!==src)logo.src=src;
+    logo.alt=S.settings.church_name||'Logo';logo.className=S.settings.logo_plate?'plate':'';
+    logo.hidden=!mine;$('brandName').hidden=mine;
     $('campus').textContent=S.settings.campus_name||'';
     var bad=[];
     if(S.mic_problem)bad.push(S.mic_problem);

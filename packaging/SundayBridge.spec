@@ -16,7 +16,8 @@ version = re.search(r'^__version__ = "([^"]+)"', (root / "server.py").read_text(
 datas = [(str(root / f), ".") for f in deploy_relay.FILES]
 binaries = []
 hidden = ["bench", "selftest", "tiktoken_ext.openai_public"]
-for package in ("AVFoundation", "mlx", "mlx_whisper", "mlx_lm", "silero_vad_lite", "sentencepiece", "_sounddevice_data"):
+for package in ("AVFoundation", "mlx", "mlx_whisper", "mlx_lm", "silero_vad_lite", "sentencepiece", "_sounddevice_data",
+                "spacy", "en_core_web_sm", "thinc", "wordfreq", "spacy_legacy", "spacy_loggers", "srsly"):
     d, b, h = collect_all(package)
     datas += d
     binaries += b
@@ -29,7 +30,8 @@ datas += d + copy_metadata("kernels", recursive=True)
 binaries += b
 hidden += h
 for package in ("transformers", "tokenizers", "huggingface_hub", "safetensors", "numpy", "regex",
-                "requests", "tqdm", "filelock", "pyyaml", "packaging", "torch"):
+                "requests", "tqdm", "filelock", "pyyaml", "packaging", "torch", "spacy", "en_core_web_sm", "thinc",
+                "spacy_legacy", "spacy_loggers", "wordfreq"):
     try:
         datas += copy_metadata(package)
     except Exception:  # noqa: BLE001  (not every version depends on all of these)
@@ -47,7 +49,6 @@ app = BUNDLE(
     version=version,
     info_plist={
         "CFBundleShortVersionString": version,
-        "LSUIElement": True,  # menu bar app, no Dock icon
         "LSMinimumSystemVersion": "15.0",
         "NSHighResolutionCapable": True,
         "NSMicrophoneUsageDescription": "SundayBridge listens to the chosen audio input to write live captions.",

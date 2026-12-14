@@ -300,6 +300,15 @@ sending. Each campus picks it up within 5 minutes and applies it when its captio
 import** puts back what it replaced. The server needs **Set up this campus** once after updating, outside any
 service, and every campus needs 1.58.0 or later.
 
+## Manuscript word finder (server 1.60.0)
+
+In the words row, **Read manuscript…** takes a Word (.docx) or text file and lists names and unusual words,
+with where each appears. Nothing is added until it is ticked. It runs on the Mac; the file goes nowhere. It
+misses some and suggests some you do not need.
+
+The Mac app is in the Dock and Command-Tab, with the submark from Appearance as its picture while it runs.
+The window shows the logo from Appearance in its top left corner.
+
 ## Words for a weekend (server 1.56.0)
 
 On the Schedule page, the words row in the next service's card holds quoted authors, names and places.

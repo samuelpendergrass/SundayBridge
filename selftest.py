@@ -44,6 +44,12 @@ def main(argv):
     SileroVAD(16000)
     print("ok  translation and voice detection load", flush=True)
 
+    import finder
+
+    found = finder.find("As Eugene Peterson writes, God moved into the neighborhood.")
+    assert any(w["text"] == "Eugene Peterson" for w in found["names"]), found
+    print("ok  manuscript word finder", flush=True)
+
     import deploy_relay
 
     missing = [f for f in deploy_relay.FILES if not (deploy_relay.HERE / f).is_file()]
