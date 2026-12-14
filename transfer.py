@@ -117,6 +117,19 @@ def _image_changes(app, kind, blob):
     return (now[0] if now else None) != blob
 
 
+def contents(app):
+    """What export() holds on this Mac, in words: shown before settings are sent to the campuses."""
+    out = []
+    for label, keys in GROUPS:
+        filled = [k for k in keys if k not in KEEP_IF_BLANK or str(app.s.d[k]).strip()]
+        if filled:
+            out.append("Planning Center timing" if "pco_before" in filled and "pco_client_id" not in filled else label)
+    if app.s.d.get("profiles"):
+        out.append("Saved profiles")
+    out += ["Logo" if kind == "logo" else "Submark" for kind in IMAGES if app.logo(kind)]
+    return out
+
+
 def changes(app, incoming):
     """What importing would change here, in words."""
     new = incoming["settings"]

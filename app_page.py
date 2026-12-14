@@ -455,8 +455,9 @@ __SETTINGS__
   $('bWordSend').onclick=function(){
     if(!W)return;
     var b=this,day=W.date;
-    sure('Send to all campuses?',(W.words.length?W.words.length+' word'+(W.words.length===1?'':'s'):'An empty list')+' for '+W.label+
-      ' becomes the shared list. A campus keeps its own additions and removals.','Send',function(){
+    var list=W.words.map(function(w){return w.text}).join(', ');
+    sure('Send words to all campuses?',(list?'Sends only these words for '+W.label+': '+list+'.':'Sends an empty list for '+W.label+', which clears the shared words for that date.')+
+      ' No settings are sent. A campus keeps its own additions and removals.','Send',function(){
         b.disabled=true;$('wordState').textContent='Sending…';
         wordDay=day;
         words('send').then(function(ok){
