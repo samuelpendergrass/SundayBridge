@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.60.0 Read manuscript: suggests names and unusual words from a Word or text file for the weekend's words.
+         The app window shows the Appearance logo, and the Mac app is in the Dock and Command-Tab.
   1.59.0 Mute censored words (on by default): a masked or strong swear word is left out instead of shown.
          Phones no longer hop down a line when the oldest is dropped under the newest one.
   1.58.0 Send settings to all campuses (Campuses page): the same as Export settings, applied by each campus when
@@ -175,7 +177,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.59.0"
+__version__ = "1.60.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -205,6 +207,7 @@ import relay_setup
 import transfer
 import ssh_key
 import updates
+import finder
 import sharing
 import words
 import lyrics
@@ -1149,9 +1152,27 @@ def words_action(app, body):
         if not app.local_key or not host:
             raise ValueError("Words are sent from a SundayBridge app that is set up for the server (Campuses).")
         app.words.send(relay_setup.Setup.values({"host": host, "domain": "example.org", "name": "words"})[0], key)
+    elif act == "manuscript":
+        return read_manuscript(app, key)
     elif act != "get":
         raise ValueError("unknown action")
-    return {**app.words.view(key), "can_send": bool(app.local_key and host)}
+    return {**app.words.view(key), "can_send": bool(app.local_key and host), "can_read": bool(app.local_key)}
+
+
+def read_manuscript(app, key):
+    """Asks for a manuscript with the Mac's own file window and lists what may be worth adding. Adds nothing."""
+    if not app.local_key:
+        raise ValueError("Manuscripts are read in the SundayBridge app.")
+    path = relay_setup.choose_file("Choose the manuscript (Word or text)")
+    if path is None:  # Cancel
+        return {"found": None}
+    text = finder.read_text(path)
+    known = " ".join([str(app.s.d.get("prompt") or ""), str(app.s.d.get("prompt_names") or ""), *app.words.words(key)])
+    try:
+        found = finder.find(text, known)
+    except ImportError:
+        raise ValueError("The word finder is missing: pip install -r requirements-app.txt") from None
+    return {"found": {**found, "file": Path(path).name}, "date": key, "label": words.label(key)}
 
 
 def sharing_action(app, body):
