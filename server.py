@@ -21,7 +21,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 
 Version history (newest first; bump __version__ below on every change):
   1.57.0 The words for a weekend sit inside the next service on the Schedule page, closed until wanted, with a
-         shortcut to the general vocabulary. A date under Coming up picks another day to edit.
+         shortcut to the general vocabulary (the new name for the vocabulary hint). A date under Coming up picks another day to edit.
   1.56.0 Words for a weekend or a day, on the Schedule page: added to the vocabulary hint on that date only, sent to
          every campus through the server, with each campus's own changes kept on top.
   1.55.0 The downloaded app updates itself: it says when a newer version is on the Releases page and installs it
@@ -2280,7 +2280,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <input type="text" data-k="language" list="langs">
       <datalist id="langs"><option value="en"><option value="es"></datalist>
       <div class="note">The language being spoken, as a two-letter code: en for English. Spanish translation expects English.</div>
-      <label>Vocabulary hint</label>
+      <label>General vocabulary</label>
       <div class="note">Words the model should expect: names, places, books of the Bible. Helps it spell them right, without guaranteeing it. Scheduled people's names are added automatically.</div>
       <textarea data-k="prompt"></textarea>
       <label>Context words from the previous line</label>

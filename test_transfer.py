@@ -67,7 +67,7 @@ refused(b, "apply", "again")
 before = dict(b.s.d)
 seen = act(b, "pick")
 assert seen["from"] == "North" and b.s.d == before
-assert {"Vocabulary hint", "Always correct", "Sentence and filter settings", "Church name", "Saved profiles",
+assert {"General vocabulary", "Always correct", "Sentence and filter settings", "Church name", "Saved profiles",
         "Logo"} <= set(seen["changes"]), seen
 assert "Planning Center Client ID and timing" not in seen["changes"]  # a blank ID in the file empties nothing
 assert act(b, "apply") == {"done": True}

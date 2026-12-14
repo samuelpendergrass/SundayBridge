@@ -288,7 +288,7 @@ A copy older than 1.55.0 has no Update button: replace it by hand once.
 
 In the app, Settings, Campuses: **Export settings** saves one file; on the other Mac, **Import settings**
 shows what would change and asks first. **Undo last import** puts back what it replaced. It carries the
-vocabulary hint, Always correct and ignored phrases, translation and glossary, the phone page's look and
+general vocabulary, Always correct and ignored phrases, translation and glossary, the phone page's look and
 pictures, the sentence and filter settings and saved profiles, the Planning Center Client ID and timing,
 and the church name. Audio input, speech threshold, speech model, campus name, banner, schedule, lyrics,
 operator PIN and relay settings stay on each Mac. Import is refused while captions are live.
@@ -296,7 +296,7 @@ operator PIN and relay settings stay on each Mac. Import is refused while captio
 ## Words for a weekend (server 1.56.0)
 
 On the Schedule page, the words row in the next service's card holds quoted authors, names and places.
-Pick a date under **Coming up** to edit another one. **General vocabulary** opens the everyday hint. They are added
+Pick a date under **Coming up** to edit another one. **General vocabulary** opens the everyday list. They are added
 to the speech model's hint on that date only. Saturday and Sunday count as one weekend.
 
 - **Send to all campuses** (on a Mac with the server's SSH key, after Campuses has been used on it) makes the list

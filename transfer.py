@@ -19,7 +19,7 @@ IMAGES = ("logo", "submark")
 
 # (what the person is told changes, the settings it covers)
 GROUPS = (
-    ("Vocabulary hint", ("prompt",)),
+    ("General vocabulary", ("prompt",)),
     ("Always correct", ("corrections",)),
     ("Ignored phrases", ("blocklist",)),
     ("Spanish translation", ("translate", "translate_model", "translate_group")),

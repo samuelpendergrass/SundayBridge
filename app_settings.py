@@ -194,7 +194,7 @@ CAMPUSES = _area(
          '<div class="item"><span class="v">Loads the file made on another Mac.</span>'
          '<button class="btn" id="bCampusFile">Use a campus file on this Mac</button></div>', ident="campusBox"),
     _box("Copy settings between Macs",
-         '<div class="hint">Shares the vocabulary hint, word lists, translation, the phone page\'s look and the sentence and '
+         '<div class="hint">Shares the general vocabulary, word lists, translation, the phone page\'s look and the sentence and '
          'filter settings. Audio input, speech threshold, campus name, banner, schedule, lyrics and the relay link stay as '
          'they are.</div>'
          '<div class="item"><span class="v">Saves this Mac\'s shared settings as a file.</span>'
@@ -262,7 +262,7 @@ PLANNING = _area(
          '<div id="pcoLinks"></div><div class="row"><button class="btn" id="pcoAdd">Add service type or folder</button>'
          '<button class="btn" id="pcoOne">Add a one-off plan</button></div>', ident="pcoBox"),
     _box("Names in captions",
-         '<div class="hint">Up to 5 scheduled people per service are added to the vocabulary hint, so their names are '
+         '<div class="hint">Up to 5 scheduled people per service are added to the general vocabulary, so their names are '
          'more often spelled right. Pick them on the Schedule tab.</div><div id="nameList"></div>'
          '<div class="row"><button class="btn" id="bToSchedule">Choose names on Schedule</button></div>'))
 
@@ -340,7 +340,7 @@ ADVANCED = _area(
                 '<option value="mlx-community/whisper-small-mlx"><option value="mlx-community/whisper-base-mlx"></datalist>'),
          _field("Spoken language", "Two-letter code of the language being spoken: en for English. Spanish translation expects English.",
                 _text("language", 'list="spoken"') + '<datalist id="spoken"><option value="en"><option value="es"></datalist>'),
-         _field("Vocabulary hint", "Words the model should expect: names, places, books of the Bible. Helps it spell them right, "
+         _field("General vocabulary", "Words the model should expect: names, places, books of the Bible. Helps it spell them right, "
                 "without guaranteeing it. Scheduled people's names are added automatically.", '<textarea data-k="prompt"></textarea>'),
          _field("Context words from the previous line", "The model is given this many words just said, which helps sentences "
                 "that carry across lines. 0 = off.", _number("context_words", 0, 80, 5)),
