@@ -18,6 +18,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import server
@@ -71,6 +72,7 @@ class Relay:
         self.session = None
         self.seen = None
         self.expected_since = None
+        self.words_file = Path(__file__).resolve().parent / "words.json"  # written over SSH by a campus Mac
         self.images = {}  # "logo" / "submark" -> (url in the status event, bytes, mime)
 
     def authorized(self, header):
@@ -145,6 +147,14 @@ def make_handler(relay):
                                 {"Cache-Control": "public, max-age=86400",
                                  "X-Content-Type-Options": "nosniff",
                                  "Content-Security-Policy": "sandbox"})
+                elif path == "/words":  # the words for coming dates, for campus Macs only
+                    if not relay.authorized(self.headers.get("Authorization", "")):
+                        return server.send(self, 403, "Forbidden", "text/plain")
+                    try:
+                        text = relay.words_file.read_text(encoding="utf-8")
+                    except FileNotFoundError:
+                        text = "{}"
+                    server.send(self, 200, text, "application/json", {"Cache-Control": "no-store"})
                 elif path == "/healthz":
                     server.send(self, 200, "ok", "text/plain")
                 elif path == "/mac-health":

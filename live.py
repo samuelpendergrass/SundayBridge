@@ -21,6 +21,7 @@ Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
   1.9.13 Each finished line carries "delay": seconds from when its last words were heard until it was ready.
+  1.9.14 Words for the day (cfg "week_words") are added to the vocabulary hint, after the names.
   1.9.12 Names of scheduled people (cfg "prompt_names") are added to the end of the vocabulary hint.
   1.9.11 A live input that delivers no audio for 10 s is an error (it used to wait forever, looking live).
   1.9.10 The added-words check can now only remove. Captions come from the same transcription as with
@@ -63,7 +64,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.13"
+__version__ = "1.9.14"
 import argparse
 import json
 import re
@@ -502,8 +503,9 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
         return filter_segments(segs, cfg, collect), drops, segs
 
     def fn(audio):
-        # names of the people scheduled today go last: Whisper keeps the end of a long prompt
-        hint = f'{cfg.get("prompt", INITIAL_PROMPT)} {cfg.get("prompt_names", "")}'.strip()
+        # scheduled people's names, then today's words, go last: Whisper keeps the end of a long prompt
+        hint = " ".join(x for x in (cfg.get("prompt", INITIAL_PROMPT), cfg.get("prompt_names", ""),
+                                    cfg.get("week_words", "")) if x).strip()
         ctx = context_tail(prev["text"], time.time() - prev["t"],
                            cfg.get("context_words", 0))
         text, drops, segs = run(audio, f"{hint} {ctx}".strip() if ctx else hint)
