@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.57.0 The words for a weekend sit inside the next service on the Schedule page, closed until wanted, with a
+         shortcut to the general vocabulary. A date under Coming up picks another day to edit.
   1.56.0 Words for a weekend or a day, on the Schedule page: added to the vocabulary hint on that date only, sent to
          every campus through the server, with each campus's own changes kept on top.
   1.55.0 The downloaded app updates itself: it says when a newer version is on the Releases page and installs it
@@ -169,7 +171,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.56.0"
+__version__ = "1.57.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64

@@ -105,7 +105,18 @@ button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
 .item .k{width:170px;font-weight:600}
 .item .v{flex:1 1 220px;color:var(--dim)}
 #wordNew{flex:1 1 220px}
-#wordBox .row{flex-wrap:wrap}
+#wordBox.names{gap:0}
+#wordHead{display:flex;align-items:center;gap:10px;width:100%;min-height:28px;padding:0;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+#wordHead .k{font-size:11px;font-weight:600;color:var(--dim);white-space:nowrap}
+#wordHead .sum{flex:1;min-width:0;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#wordHead[aria-expanded=true] .sum{visibility:hidden}
+#wordFlag{color:#f2c14e;white-space:nowrap}
+#wordHead .chev{font-size:18px;line-height:1;color:var(--dim);transform:rotate(90deg)}
+#wordHead[aria-expanded=true] .chev{transform:rotate(-90deg)}
+#wordBody{display:flex;flex-direction:column;gap:10px;padding-top:8px}
+#wordBody[hidden],#wordRemoved:empty{display:none}
+#wordBody .end{display:flex;gap:14px;align-items:center;margin-left:auto}
+.wordDate{width:110px;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-weight:700;text-align:left;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 input[type=date],input[type=text],input[type=search],input[type=number],input[type=time],select{height:30px;padding:0 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
 input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
 input[type=number]{width:80px}
@@ -177,16 +188,16 @@ __SETTINGS_CSS__</style>
     <div class="dim" id="schedLine"></div>
     <div id="planCard"></div>
     <div class="row"><button class="pill" id="bAdd" title="Add times from Planning Center or weekly times">Add</button><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span></div>
-    <div class="box" id="wordBox">
-      <div class="row between"><h2>Words for captions</h2><input type="date" id="wordDate" aria-label="Date the words are for"></div>
-      <div class="dim" id="wordLabel"></div>
-      <div class="row" id="wordChips"></div>
-      <div class="row" id="wordRemoved"></div>
-      <div class="row"><input type="text" id="wordNew" placeholder="Authors, names or places, separated by commas" aria-label="Words to add"><button class="btn" id="bWordAdd">Add</button></div>
-      <div class="dim" id="wordRoom"></div>
-      <div class="row"><button class="pill" id="bWordSend">Send to all campuses</button><span class="dim" id="wordState" role="status"></span></div>
-    </div>
-    <div class="box"><h2>Coming up · caption times</h2><div id="coming"></div></div>
+    <div id="wordHome"><div id="wordBox" class="box">
+      <button type="button" id="wordHead" aria-expanded="false" aria-controls="wordBody"><span class="k" id="wordTitle">Words for captions</span><span class="sum" id="wordSum"></span><span id="wordFlag"></span><span class="chev" aria-hidden="true">›</span></button>
+      <div id="wordBody" hidden>
+        <div class="row" id="wordChips"></div>
+        <div class="row" id="wordRemoved"></div>
+        <div class="row"><input type="text" id="wordNew" placeholder="Add an author, name or place" aria-label="Words to add"><button class="btn" id="bWordAdd">Add</button></div>
+        <div class="row"><button class="pill" id="bWordSend">Send to all campuses</button><span class="dim" id="wordState" role="status"></span><span class="dim" id="wordRoom"></span><span class="end"><button type="button" class="textlink" id="bWordBack" hidden>Back to the next service</button><button class="btn" id="bGeneral">General vocabulary →</button></span></div>
+      </div>
+    </div></div>
+    <div class="box"><h2>Coming up · caption times · pick a date to edit its words</h2><div id="coming"></div></div>
   </section>
 
 __SETTINGS__
@@ -382,12 +393,15 @@ __SETTINGS__
     cardKey=key;
     var next=$('nextCard');next.textContent='';
     if(c&&k==='ready')next.appendChild(planBox('Next service · '+c.date,c,false,300));
-    var plan=$('planCard');plan.textContent='';
+    var plan=$('planCard'),words=$('wordBox'),held=words.contains(document.activeElement)?document.activeElement:null;
+    $('wordHome').appendChild(words);words.className='box';plan.textContent='';
     if(c){
       var box=planBox((live?'Live now · ':'Next · ')+c.date,c,live,200);
       if(P.names)box.appendChild(namesRow(P.names));
       plan.appendChild(box);
+      words.className='names';box.appendChild(words);  // the words belong to this service
     }
+    if(held)held.focus();
   }
 
   // ---- words for one weekend or day ---------------------------------------
@@ -403,8 +417,10 @@ __SETTINGS__
     var key=JSON.stringify(W);
     if(key===wordKey)return;
     wordKey=key;
-    if(document.activeElement!==$('wordDate'))$('wordDate').value=W.date;
-    $('wordLabel').textContent=W.label+(W.today?' · in use today':' · used on that date only');
+    var weekend=W.label.indexOf('Weekend')===0;
+    $('wordTitle').textContent=(wordDay?'Words for '+W.label:weekend?'Weekend words':'Words for '+W.label)+' · '+W.words.length;
+    $('wordSum').textContent=W.words.map(function(w){return w.text}).join(', ')||'Authors, names and places';
+    $('bWordBack').hidden=!wordDay;
     var box=$('wordChips');box.textContent='';
     W.words.forEach(function(w){
       box.appendChild(h('span',{class:'chip',style:'padding-left:12px'},h('span',{text:w.text+(w.here&&W.can_send===false?' · added here':'')}),
@@ -419,7 +435,8 @@ __SETTINGS__
     $('wordRoom').textContent=W.room<0?'Too long: the start of your general vocabulary will be cut off. Remove some words here or there.'
       :'Room for about '+Math.floor(W.room/4)+' more names.';
     $('bWordSend').style.display=W.can_send?'':'none';
-    $('wordState').textContent=W.message||(W.can_send&&W.unsent?'Not sent to the campuses yet.':sentNote);
+    $('wordState').textContent=W.message||sentNote;
+    $('wordFlag').textContent=W.message?'Not updating':W.can_send&&W.unsent?'Not sent yet':'';
   }
   function addWords(){
     var t=$('wordNew').value;if(!t.trim())return;
@@ -427,7 +444,14 @@ __SETTINGS__
   }
   $('bWordAdd').onclick=addWords;
   $('wordNew').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();addWords()}});
-  $('wordDate').addEventListener('change',function(){wordDay=this.value;sentNote='';words('get')});
+  function openWords(open){$('wordHead').setAttribute('aria-expanded',open);$('wordBody').hidden=!open}
+  function pickDate(date){wordDay=date;sentNote='';wordKey='';$('wordNew').value='';words('get')}
+  $('wordHead').onclick=function(){openWords($('wordBody').hidden)};
+  $('bWordBack').onclick=function(){pickDate('')};
+  $('bGeneral').onclick=function(){
+    go('advanced');
+    var t=document.querySelector('[data-k="prompt"]');t.scrollIntoView({block:'center'});t.focus();
+  };
   $('bWordSend').onclick=function(){
     if(!W)return;
     var b=this,day=W.date;
@@ -530,7 +554,10 @@ __SETTINGS__
     rows.sort(function(x,y){return x.a-y.a});
     var box=$('coming');box.textContent='';
     rows.filter(function(r){return r.b>now}).slice(0,12).forEach(function(r){
-      var item=h('div',{class:'item'},h('strong',{style:'width:110px',text:day(r.a)}),h('span',{style:'width:150px',text:clock(r.a)+' – '+clock(r.b)}),
+      var item=h('div',{class:'item'},h('button',{type:'button',class:'wordDate',text:day(r.a),title:'Edit the caption words for this date',on:function(){
+          pickDate(r.a.getFullYear()+'-'+('0'+(r.a.getMonth()+1)).slice(-2)+'-'+('0'+r.a.getDate()).slice(-2));
+          openWords(true);document.querySelector('main').scrollTop=0;
+        }}),h('span',{style:'width:150px',text:clock(r.a)+' – '+clock(r.b)}),
         h('span',{style:'flex:1 1 180px'},r.name,h('span',{class:'dim',text:' · '+r.from+(r.skipped?' · skipped':'')})),
         r.id?h('button',{class:'btn',text:r.skipped?'Restore':'Skip',on:function(){pco({action:r.skipped?'unskip':'skip',id:r.id})}}):null);
       if(r.skipped)item.style.opacity=.55;

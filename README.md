@@ -295,7 +295,8 @@ operator PIN and relay settings stay on each Mac. Import is refused while captio
 
 ## Words for a weekend (server 1.56.0)
 
-On the Schedule page, **Words for captions** holds quoted authors, names and places for one date. They are added
+On the Schedule page, the words row in the next service's card holds quoted authors, names and places.
+Pick a date under **Coming up** to edit another one. **General vocabulary** opens the everyday hint. They are added
 to the speech model's hint on that date only. Saturday and Sunday count as one weekend.
 
 - **Send to all campuses** (on a Mac with the server's SSH key, after Campuses has been used on it) makes the list
