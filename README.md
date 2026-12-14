@@ -293,6 +293,13 @@ pictures, the sentence and filter settings and saved profiles, the Planning Cent
 and the church name. Audio input, speech threshold, speech model, campus name, banner, schedule, lyrics,
 operator PIN and relay settings stay on each Mac. Import is refused while captions are live.
 
+## Send settings to all campuses (server 1.58.0)
+
+**Settings, Campuses, Send to all campuses** sends what **Export settings** saves. It shows the list before
+sending. Each campus picks it up within 5 minutes and applies it when its captions are off; **Undo last
+import** puts back what it replaced. The server needs **Set up this campus** once after updating, outside any
+service, and every campus needs 1.58.0 or later.
+
 ## Words for a weekend (server 1.56.0)
 
 On the Schedule page, the words row in the next service's card holds quoted authors, names and places.

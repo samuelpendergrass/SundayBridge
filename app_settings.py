@@ -197,11 +197,14 @@ CAMPUSES = _area(
          '<div class="hint">Shares the general vocabulary, word lists, translation, the phone page\'s look and the sentence and '
          'filter settings. Audio input, speech threshold, campus name, banner, schedule, lyrics and the relay link stay as '
          'they are.</div>'
+         '<div class="item" id="shareRow" style="display:none"><span class="v">Sends this Mac\'s shared settings to every '
+         'campus.</span><button class="pill" id="bShare">Send to all campuses</button></div>'
+         '<div class="hint" id="shareState" role="status"></div>'
          '<div class="item"><span class="v">Saves this Mac\'s shared settings as a file.</span>'
          '<button class="btn" id="bExport">Export settings</button></div>'
          '<div class="item"><span class="v">Loads a file made on another Mac. Shows what changes first.</span>'
          '<button class="btn" id="bImport">Import settings</button></div>'
-         '<div class="item"><span class="v">Puts back what the last import replaced.</span>'
+         '<div class="item"><span class="v">Puts back what the last import, or settings sent here, replaced.</span>'
          '<button class="btn" id="bImportUndo">Undo last import</button></div>'
          '<div class="hint" id="transferState" role="status"></div>', ident="transferBox"),
     _box("Server access",
@@ -424,6 +427,7 @@ JS = r"""
     });
     document.querySelector('main').scrollTop=0;
     campusAsked=false;
+    if(key==='campuses'){shareSent='';share().catch(function(){})}
     if(key==='campuses'&&S)loadCampuses();     // the list is read from the server each time the page opens
   }
   function menu(open){$('gearMenu').hidden=!open;$('gear').setAttribute('aria-expanded',open)}
@@ -818,6 +822,26 @@ JS = r"""
         });
     });
   }
+  var shareSent='';
+  function share(action){
+    return api('/api/share',{action:action||'get'}).then(function(r){
+      $('shareRow').style.display=r.can_send?'':'none';
+      $('shareState').textContent=shareSent||r.message;
+      return r;
+    });
+  }
+  $('bShare').onclick=function(){
+    shareSent='';
+    share().then(function(r){
+      sure('Send settings to all campuses?','Sends: '+r.sends.join(', ')+'. Each campus replaces its own with these when its captions are off. '+
+        'Not sent: weekend words, audio input, speech threshold, campus name, banner, schedule, names, lyrics and the server link.','Send',function(){
+          $('bShare').disabled=true;$('shareState').textContent='Sending…';
+          share('send').then(function(){
+            shareSent='Sent. Campuses pick it up within 5 minutes.';$('shareState').textContent=shareSent;$('bShare').disabled=false;
+          }).catch(function(e){$('bShare').disabled=false;$('shareState').textContent=e.message});
+        });
+    }).catch(fail);
+  };
   $('bExport').onclick=function(){transfer('export')};
   $('bImport').onclick=function(){transfer('pick')};
   $('bImportUndo').onclick=function(){transfer('undo')};

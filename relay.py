@@ -73,6 +73,7 @@ class Relay:
         self.seen = None
         self.expected_since = None
         self.words_file = Path(__file__).resolve().parent / "words.json"  # written over SSH by a campus Mac
+        self.settings_file = self.words_file.parent / "shared-settings.json"
         self.images = {}  # "logo" / "submark" -> (url in the status event, bytes, mime)
 
     def authorized(self, header):
@@ -152,6 +153,14 @@ def make_handler(relay):
                         return server.send(self, 403, "Forbidden", "text/plain")
                     try:
                         text = relay.words_file.read_text(encoding="utf-8")
+                    except FileNotFoundError:
+                        text = "{}"
+                    server.send(self, 200, text, "application/json", {"Cache-Control": "no-store"})
+                elif path == "/shared-settings":  # settings sent to every campus, for campus Macs only
+                    if not relay.authorized(self.headers.get("Authorization", "")):
+                        return server.send(self, 403, "Forbidden", "text/plain")
+                    try:
+                        text = relay.settings_file.read_text(encoding="utf-8")
                     except FileNotFoundError:
                         text = "{}"
                     server.send(self, 200, text, "application/json", {"Cache-Control": "no-store"})

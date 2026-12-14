@@ -52,7 +52,7 @@ jobs:
         run: |
           mkdir -p "$SUNDAYBRIDGE_DATA"
           for t in test_app test_lyrics test_planning test_profiles test_relay test_schedule \
-                   test_translation_flow test_live_cut test_viewer_split test_paths test_transfer test_updates test_words; do
+                   test_translation_flow test_live_cut test_viewer_split test_paths test_transfer test_updates test_words test_sharing; do
             echo "== $t"; python "$t.py"
           done
       - name: Build

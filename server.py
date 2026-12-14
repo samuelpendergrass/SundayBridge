@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.58.0 Send settings to all campuses (Campuses page): the same as Export settings, applied by each campus when
+         its captions are off, with Undo last import. Both send buttons say exactly what they send.
   1.57.0 The words for a weekend sit inside the next service on the Schedule page, closed until wanted, with a
          shortcut to the general vocabulary (the new name for the vocabulary hint). A date under Coming up picks another day to edit.
   1.56.0 Words for a weekend or a day, on the Schedule page: added to the vocabulary hint on that date only, sent to
@@ -171,7 +173,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.57.0"
+__version__ = "1.58.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -201,6 +203,7 @@ import relay_setup
 import transfer
 import ssh_key
 import updates
+import sharing
 import words
 import lyrics
 import planning
@@ -996,6 +999,8 @@ class App:
             settings, pco_cache or Path(settings.path).with_name("pco_times.json"))
         self.scheduler.dated = self.planning.windows
         self.words = words.Words(settings, Path(settings.path).parent, run=relay_setup.runner())
+        self.sharing = sharing.Sharing(self, Path(settings.path).parent, clean, PROFILE_KEYS, sniff_image,
+                                       MAX_LOGO, run=relay_setup.runner())
         self.updater = updates.Updater(__version__, Path(settings.path).parent, engine, self.scheduler,
                                        paths.PACKAGED)
 
@@ -1145,6 +1150,20 @@ def words_action(app, body):
     elif act != "get":
         raise ValueError("unknown action")
     return {**app.words.view(key), "can_send": bool(app.local_key and host)}
+
+
+def sharing_action(app, body):
+    """Send to all campuses on the Campuses page: only from a Mac app set up for the server."""
+    if not isinstance(body, dict) or body.get("action") not in ("get", "send"):
+        raise ValueError("unknown action")
+    host = str(app.s.d.get("droplet") or "")
+    can_send = bool(app.local_key and host)
+    if body["action"] == "send":
+        if not can_send:
+            raise ValueError("Settings are sent from a SundayBridge app that is set up for the server (Campuses).")
+        app.sharing.send(relay_setup.Setup.values({"host": host, "domain": "example.org", "name": "settings"})[0])
+    return {"can_send": can_send, "sends": transfer.contents(app) if can_send else [],
+            "message": app.sharing.message()}
 
 
 def transfer_action(app, body):
@@ -1474,6 +1493,8 @@ def make_operator_handler(app):
                     return send_json(self, 200, campus_action(app, body))
                 elif path == "/api/transfer":
                     return send_json(self, 200, transfer_action(app, body))
+                elif path == "/api/share":
+                    return send_json(self, 200, sharing_action(app, body))
                 elif path == "/api/words":
                     return send_json(self, 200, words_action(app, body))
                 elif path == "/api/update-check":
@@ -2915,6 +2936,7 @@ def start_services(app):
     app.updater.start_thread()
     connect_relay(app)
     app.words.start_thread()
+    app.sharing.start_thread()
 
 
 def disconnect_relay(app):
@@ -2936,6 +2958,7 @@ def connect_relay(app, folder=None):
             app.relay.start_thread()
             app.relay_url = cfg[0].rstrip("/") + "/"
             app.words.wake.set()  # fetch this campus's shared words now
+            app.sharing.wake.set()
             print(f"  Public   : {cfg[0]}\n")
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"relay.json can't be used ({e}); captions stay on this network.", file=sys.stderr)
