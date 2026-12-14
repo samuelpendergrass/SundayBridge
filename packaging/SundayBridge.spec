@@ -16,7 +16,7 @@ version = re.search(r'^__version__ = "([^"]+)"', (root / "server.py").read_text(
 datas = [(str(root / f), ".") for f in deploy_relay.FILES]
 binaries = []
 hidden = ["bench", "selftest", "tiktoken_ext.openai_public"]
-for package in ("mlx", "mlx_whisper", "mlx_lm", "silero_vad_lite", "sentencepiece", "_sounddevice_data"):
+for package in ("AVFoundation", "mlx", "mlx_whisper", "mlx_lm", "silero_vad_lite", "sentencepiece", "_sounddevice_data"):
     d, b, h = collect_all(package)
     datas += d
     binaries += b

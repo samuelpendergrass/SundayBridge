@@ -262,7 +262,7 @@ a `relay-CAMPUS.json` written for another Mac is there too.
 ## The packaged app (unsigned test build)
 
 To make a release: Actions, **Build SundayBridge app**, **Run workflow** on `main`. When it finishes,
-download **SundayBridge.zip** from the repository's Releases page (sign in to GitHub first). Each version
+download **SundayBridge.zip** from the repository's Releases page. Each version
 in `server.py` can be released once. It needs an Apple silicon Mac with macOS 15 or later.
 
 1. On a Mac that already runs captions from this folder, first `git pull` and run `python sundaybridge.py`
@@ -273,7 +273,16 @@ in `server.py` can be released once. It needs an Apple silicon Mac with macOS 15
 5. To have it start at login, tick **Start at login** (this replaces the project folder's entry).
 
 Its log is `server.log` in the data folder. Replaying a recording still needs `brew install ffmpeg`.
-To update, quit and replace the app with a newer build.
+### Updating (server 1.55.0)
+
+The app looks at this repository's Releases page when it opens and every few hours, so **the repository
+has to be public**. When there is a newer version it asks; the same button is under Settings, About.
+**Update** downloads it, checks it, replaces the app and opens it again. It is refused while captions are
+live or due within 30 minutes. The app is unsigned, so macOS may ask for the microphone or the network
+again: stay at the Mac until it is back. If an update does not open, download the zip from the Releases
+page and replace the app by hand.
+
+A copy older than 1.55.0 has no Update button: replace it by hand once.
 
 ## Copying settings between campuses (server 1.54.0)
 

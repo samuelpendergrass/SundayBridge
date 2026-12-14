@@ -482,6 +482,9 @@ __SETTINGS__
     $('church').textContent=S.settings.church_name||'';
     $('campus').textContent=S.settings.campus_name||'';
     var bad=[];
+    if(S.mic_problem)bad.push(S.mic_problem);
+    if(S.update&&S.update.available)bad.push('Version '+S.update.available+' is available under Settings, About.');
+    else if(S.update&&S.update.error&&S.update.error.indexOf("didn't install")>0)bad.push(S.update.error);
     if(!S.settings.publish)bad.push('Captions are not being sent to phones. Turn on Publish to viewers under Settings, Public link and relay.');
     if(S.public_url&&relay.indexOf('not connected')===0)bad.push('The public link is offline.');
     if(P&&P.error)bad.push('Planning Center: '+P.error);

@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-PARTS = ("AppKit", "Foundation", "WebKit", "objc", "numpy", "scipy.signal", "sounddevice",
+PARTS = ("AppKit", "Foundation", "WebKit", "AVFoundation", "objc", "numpy", "scipy.signal", "sounddevice",
          "silero_vad_lite", "mlx.core", "mlx_whisper", "mlx_lm", "torch", "sentencepiece",
          "transformers", "bench", "server")
 
