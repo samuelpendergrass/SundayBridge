@@ -104,7 +104,9 @@ button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
 .item:last-child{border-bottom:0}
 .item .k{width:170px;font-weight:600}
 .item .v{flex:1 1 220px;color:var(--dim)}
-input[type=text],input[type=search],input[type=number],input[type=time],select{height:30px;padding:0 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
+#wordNew{flex:1 1 220px}
+#wordBox .row{flex-wrap:wrap}
+input[type=date],input[type=text],input[type=search],input[type=number],input[type=time],select{height:30px;padding:0 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
 input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
 input[type=number]{width:80px}
 code{background:#00000059;padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
@@ -175,6 +177,15 @@ __SETTINGS_CSS__</style>
     <div class="dim" id="schedLine"></div>
     <div id="planCard"></div>
     <div class="row"><button class="pill" id="bAdd" title="Add times from Planning Center or weekly times">Add</button><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span></div>
+    <div class="box" id="wordBox">
+      <div class="row between"><h2>Words for captions</h2><input type="date" id="wordDate" aria-label="Date the words are for"></div>
+      <div class="dim" id="wordLabel"></div>
+      <div class="row" id="wordChips"></div>
+      <div class="row" id="wordRemoved"></div>
+      <div class="row"><input type="text" id="wordNew" placeholder="Authors, names or places, separated by commas" aria-label="Words to add"><button class="btn" id="bWordAdd">Add</button></div>
+      <div class="dim" id="wordRoom"></div>
+      <div class="row"><button class="pill" id="bWordSend">Send to all campuses</button><span class="dim" id="wordState" role="status"></span></div>
+    </div>
     <div class="box"><h2>Coming up · caption times</h2><div id="coming"></div></div>
   </section>
 
@@ -378,6 +389,57 @@ __SETTINGS__
       plan.appendChild(box);
     }
   }
+
+  // ---- words for one weekend or day ---------------------------------------
+  var W=null,wordDay='',wordKey='',sentNote='';
+  function words(action,more){
+    var body={action:action,date:wordDay};for(var k in more||{})body[k]=more[k];
+    return api('/api/words',body).then(function(w){
+      if(body.date!==wordDay)return true;  // another date was picked meanwhile
+      W=w;renderWords();return true;
+    }).catch(function(e){if(action!=='get')fail(e);return false});
+  }
+  function renderWords(){
+    var key=JSON.stringify(W);
+    if(key===wordKey)return;
+    wordKey=key;
+    if(document.activeElement!==$('wordDate'))$('wordDate').value=W.date;
+    $('wordLabel').textContent=W.label+(W.today?' · in use today':' · used on that date only');
+    var box=$('wordChips');box.textContent='';
+    W.words.forEach(function(w){
+      box.appendChild(h('span',{class:'chip',style:'padding-left:12px'},h('span',{text:w.text+(w.here&&W.can_send===false?' · added here':'')}),
+        h('button',{type:'button',class:'x',text:'×','aria-label':'Remove '+w.text,on:function(){words('remove',{text:w.text})}})));
+    });
+    if(!W.words.length)box.appendChild(h('span',{class:'dim',text:'No words for this date yet.'}));
+    var gone=$('wordRemoved');gone.textContent='';
+    if(W.removed.length){
+      gone.appendChild(h('span',{class:'dim',text:'Removed on this Mac:'}));
+      W.removed.forEach(function(w){gone.appendChild(h('button',{type:'button',class:'textlink',text:'Restore '+w,on:function(){words('add',{text:w})}}))});
+    }
+    $('wordRoom').textContent=W.room<0?'Too long: the start of your general vocabulary will be cut off. Remove some words here or there.'
+      :'Room for about '+Math.floor(W.room/4)+' more names.';
+    $('bWordSend').style.display=W.can_send?'':'none';
+    $('wordState').textContent=W.message||(W.can_send&&W.unsent?'Not sent to the campuses yet.':sentNote);
+  }
+  function addWords(){
+    var t=$('wordNew').value;if(!t.trim())return;
+    words('add',{text:t}).then(function(ok){if(ok&&$('wordNew').value===t)$('wordNew').value=''});
+  }
+  $('bWordAdd').onclick=addWords;
+  $('wordNew').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();addWords()}});
+  $('wordDate').addEventListener('change',function(){wordDay=this.value;sentNote='';words('get')});
+  $('bWordSend').onclick=function(){
+    if(!W)return;
+    var b=this,day=W.date;
+    sure('Send to all campuses?',(W.words.length?W.words.length+' word'+(W.words.length===1?'':'s'):'An empty list')+' for '+W.label+
+      ' becomes the shared list. A campus keeps its own additions and removals.','Send',function(){
+        b.disabled=true;$('wordState').textContent='Sending…';
+        wordDay=day;
+        words('send').then(function(ok){
+          b.disabled=false;sentNote=ok?'Sent. Campuses pick it up within 5 minutes.':'';wordKey='';words('get');
+        });
+      });
+  };
 
   // ---- dialogs ------------------------------------------------------------
   function close(){$('veil').style.display='none';$('dialog').textContent=''}
@@ -801,6 +863,7 @@ __SETTINGS_JS__
   function load(){
     api('/api/state').then(function(s){S=s;lyricsUp=s.lyrics.live;if(failed>1)note('');failed=0;render()}).catch(function(){if(++failed>1)note('The captions program is not answering.')});
     api('/api/pco').then(function(p){P=p;render()}).catch(function(){});
+    words('get');
   }
   var es=new EventSource('events');
   es.onmessage=function(m){

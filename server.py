@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.56.0 Words for a weekend or a day, on the Schedule page: added to the vocabulary hint on that date only, sent to
+         every campus through the server, with each campus's own changes kept on top.
   1.55.0 The downloaded app updates itself: it says when a newer version is on the Releases page and installs it
          when Update is pressed, never during or just before captions. It asks for the microphone as it opens
          and warns if it isn't allowed. Wrong operator PINs are slowed down.
@@ -167,7 +169,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.55.0"
+__version__ = "1.56.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -182,6 +184,7 @@ import threading
 import time
 import urllib.parse
 from collections import deque
+from datetime import datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -196,6 +199,7 @@ import relay_setup
 import transfer
 import ssh_key
 import updates
+import words
 import lyrics
 import planning
 import push
@@ -262,6 +266,7 @@ DEFAULTS = {
     "pco_links": [], "pco_plans": [], "pco_skip": [],  # edited only through /api/pco
     "pco_slots": {}, "pco_added": {}, "pco_removed": {},  # whose names go in the prompt, per service
     "prompt_names": "",  # worked out by planning.py; never saved
+    "week_words": "",  # today's words, from words.py; never saved
     # viewers
     "show_guess": False,
     "show_guess_es": True,  # the purple "…" on Spanish phones while someone is speaking
@@ -328,7 +333,7 @@ RECOMMENDED = {k: DEFAULTS[k] for k in PROFILE_KEYS}
 RECOMMENDED.update(band_filter=False)
 
 # Settings that are never written to settings.json.
-EPHEMERAL = {"paused", "prompt_names"}
+EPHEMERAL = {"paused", "prompt_names", "week_words"}
 
 # Changing these while running needs a restart of the audio/model.
 RESTART_KEYS = {"source", "device", "channels", "file", "file_start",
@@ -988,6 +993,7 @@ class App:
         self.planning = planning.Planning(
             settings, pco_cache or Path(settings.path).with_name("pco_times.json"))
         self.scheduler.dated = self.planning.windows
+        self.words = words.Words(settings, Path(settings.path).parent, run=relay_setup.runner())
         self.updater = updates.Updater(__version__, Path(settings.path).parent, engine, self.scheduler,
                                        paths.PACKAGED)
 
@@ -1099,6 +1105,44 @@ def campus_action(app, body):
     found = app.campus.deploy(body, connect)
     app.s.set_internal(droplet=found["host"])
     return found
+
+
+def next_word_date(app):
+    """The date the words box opens on: the next planned service, else the next scheduled time or Sunday."""
+    today = app.words.today()
+    event = app.planning.current_event()
+    if event:
+        return words.day_key(max(today, planning.local(event["start"]).date()))
+    upcoming = app.scheduler.info()
+    start = (upcoming.get("window") or upcoming.get("next") or [""])[0]
+    if start:
+        return words.day_key(max(today, datetime.fromisoformat(start).date()))
+    return words.day_key(today + timedelta(days=(6 - today.weekday()) % 7))
+
+
+def words_action(app, body):
+    """The words box on the Schedule page. Sending to the campuses is only for the Mac app: it uses ssh."""
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    act = body.get("action")
+    try:
+        key = words.day_key(str(body["date"])) if body.get("date") else next_word_date(app)
+    except ValueError:
+        raise ValueError("That isn't a date.") from None
+    host = str(app.s.d.get("droplet") or "")
+    if act == "add":
+        app.words.add(key, body.get("text") or "")
+    elif act == "remove":
+        app.words.remove(key, str(body.get("text") or ""))
+    elif act == "refresh":
+        app.words.fetch()
+    elif act == "send":
+        if not app.local_key or not host:
+            raise ValueError("Words are sent from a SundayBridge app that is set up for the server (Campuses).")
+        app.words.send(relay_setup.Setup.values({"host": host, "domain": "example.org", "name": "words"})[0], key)
+    elif act != "get":
+        raise ValueError("unknown action")
+    return {**app.words.view(key), "can_send": bool(app.local_key and host)}
 
 
 def transfer_action(app, body):
@@ -1428,6 +1472,8 @@ def make_operator_handler(app):
                     return send_json(self, 200, campus_action(app, body))
                 elif path == "/api/transfer":
                     return send_json(self, 200, transfer_action(app, body))
+                elif path == "/api/words":
+                    return send_json(self, 200, words_action(app, body))
                 elif path == "/api/update-check":
                     return send_json(self, 200, app.updater.check() if paths.PACKAGED else updates.check())
                 elif path == "/api/update-install":
@@ -2866,6 +2912,7 @@ def start_services(app):
     app.lyrics.start_thread()
     app.updater.start_thread()
     connect_relay(app)
+    app.words.start_thread()
 
 
 def disconnect_relay(app):
@@ -2886,6 +2933,7 @@ def connect_relay(app, folder=None):
             app.relay = push.Pusher(app, *cfg)
             app.relay.start_thread()
             app.relay_url = cfg[0].rstrip("/") + "/"
+            app.words.wake.set()  # fetch this campus's shared words now
             print(f"  Public   : {cfg[0]}\n")
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"relay.json can't be used ({e}); captions stay on this network.", file=sys.stderr)

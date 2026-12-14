@@ -293,6 +293,18 @@ pictures, the sentence and filter settings and saved profiles, the Planning Cent
 and the church name. Audio input, speech threshold, speech model, campus name, banner, schedule, lyrics,
 operator PIN and relay settings stay on each Mac. Import is refused while captions are live.
 
+## Words for a weekend (server 1.56.0)
+
+On the Schedule page, **Words for captions** holds quoted authors, names and places for one date. They are added
+to the speech model's hint on that date only. Saturday and Sunday count as one weekend.
+
+- **Send to all campuses** (on a Mac with the server's SSH key, after Campuses has been used on it) makes the list
+  the shared one. Each campus picks it up within 5 minutes, using its own campus key.
+- A campus can add and remove words. Its changes stay when the list is sent again.
+- **Once, after updating:** the server needs the new code, so use **Set up this campus** outside any service.
+  Every campus Mac needs 1.56.0 or later.
+- The speech model reads only a limited hint. The box says how much room is left.
+
 ## Song lyrics from AbleSet (server 1.29.0)
 
 Needs AbleSet Standard or Pro on the same network. In SundayBridge, under Settings, Lyrics, type the address
