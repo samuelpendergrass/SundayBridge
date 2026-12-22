@@ -354,10 +354,10 @@ ADVANCED = _area(
                 "an English / Español switch.",
                 '<select data-k="translate"><option value="off">Off (English only)</option>'
                 '<option value="marian">Marian: small and fast</option><option value="llm">LLM (MLX): more natural</option></select>'),
-         _field("Translation model", "Leave blank to use the translator's usual model.",
-                _text("translate_model", 'list="tmodels"') +
-                '<datalist id="tmodels"><option value="Helsinki-NLP/opus-mt-en-es"><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">'
-                '<option value="mlx-community/Qwen2.5-3B-Instruct-4bit"></datalist>'),
+         _field("Translation model", "Which LLM to use when Translator is LLM. Qwen 3B uses about half the memory of 7B and "
+                "is faster, with slightly less polished Spanish. A new one is downloaded the first time. A change needs a restart.",
+                '<select data-k="translate_model">'
+                '<option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option></select>'),
          _field("Glossary", "Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.",
                 '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
          _check("translate_group", "Retranslate the whole sentence when a line continues",
@@ -459,7 +459,7 @@ JS = r"""
         .catch(function(e){delete pending[k];fail(e)});
     },delay||0);
   }
-  var WHOLE=['lyrics_host','pco_client_id','model','language','translate_model','file'];  // half-typed values do harm
+  var WHOLE=['lyrics_host','pco_client_id','model','language','file'];  // half-typed values do harm
   function typed(el){
     return el.tagName!=='SELECT'&&el.type!=='checkbox'&&el.type!=='number'&&WHOLE.indexOf(el.getAttribute('data-k'))<0;
   }
@@ -491,6 +491,7 @@ JS = r"""
     each('[data-k]',function(el){
       var k=el.getAttribute('data-k');
       if(document.activeElement===el||pending[k]||!(k in set)||k==='device')return;
+      if(el.tagName==='SELECT'&&!el.querySelector('option[value="'+String(set[k]).replace(/"/g,'')+'"]')){var o=document.createElement('option');o.value=o.textContent=set[k];el.appendChild(o)}
       if(el.type==='checkbox')el.checked=!!set[k];else if(el.value!==String(set[k]))el.value=set[k];
     });
     each('[data-out]',function(o){o.textContent=set[o.getAttribute('data-out')]});
