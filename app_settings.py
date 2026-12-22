@@ -181,6 +181,8 @@ APPEARANCE = _area(
          _field("Announcement banner", "A message shown above the captions on phones. Blank = none.",
                 _text("banner", 'placeholder="Welcome! Service starts at 10:00"')),
          _field("Message while captions are off", "What phones show while Live captions is switched off. Blank = nothing.", _text("pause_label")),
+         _check("short_rows", "Short rows for English",
+                "Changes only how the text looks: rows of about 5 words instead of 8. The model hears the same audio, so accuracy stays the same. Español rows change only when Español line breaks is Match English rows."),
          _check("show_guess", "Show guessed words on English phones",
                 "Off: only confirmed text. On: unconfirmed words also appear in purple, and may change."),
          _check("show_guess_es", "Show “…” on Español phones",
@@ -358,25 +360,19 @@ ADVANCED = _area(
          _field('Voice threshold <output data-out="vad_threshold"></output>', "How sure the detector must be that it hears a "
                 "voice. It helps ignore instruments; sung vocals can still look like speech to it.",
                 _range("vad_threshold", 0.05, 0.95, 0.05))),
-    _box("Chunk size: when lines are cut",
-         _field("Longest sentence before a forced cut (s)", "Speech with no pause is cut after this long so the text keeps "
-                "flowing. Shorter = smaller chunks on screen, but each has less context for the model.", _number("max_utt", 3, 30, 1)),
-         _field("Longest line while music plays under the speaker (s)", "Used only while music is detected, because a band "
-                "gives no pauses to cut on. 0 = use the limit above.", _number("band_max_utt", 0, 30, 0.5)),
+    _box("Sentence length: when speech is cut",
+         _field("Longest sentence before a forced cut (s)", "Changes the audio the model hears. Speech with no pause is cut and transcribed after about this long. Shorter: finished English and Español arrive sooner, in smaller pieces, but the model hears less at a time, so accuracy can drop. To change only how the text looks, use Short rows (Appearance).", _number("max_utt", 3, 30, 1)),
+         _field("Longest line while music plays under the speaker (s)", "Changes the audio the model hears. The same limit, used only while music is detected, because a band gives no pauses to cut on. 0 = use the limit above.", _number("band_max_utt", 0, 30, 0.5)),
          "<details><summary>More: pauses and timing</summary>",
-         _field("Pause that ends a sentence (s)", "How long it must be quiet before a sentence is finished and sent to the "
-                "model. Lower = faster, but a breath can split a sentence.", _number("hangover", 0.2, 3, 0.1)),
+         _field("Pause that ends a sentence (s)", "Changes the audio the model hears. How long it must be quiet before a sentence counts as finished. Shorter: captions arrive sooner, but a breath can split a sentence, which can lower accuracy.", _number("hangover", 0.2, 3, 0.1)),
          _field("Lead-in kept before speech (s)", "Audio saved from just before the speech began, so the first word is not "
                 "clipped.", _number("preroll", 0, 1.5, 0.1)),
          _field("Minimum speech to trigger (s)", "Sounds shorter than this (a cough, a door) do not start a line.",
                 _number("min_speech", 0.1, 1, 0.05)),
-         _field("Live preview refresh (s)", "How often the preview of a sentence still being spoken is updated. Lower = more "
-                "live, more computer work. While an LLM Español translation is running, at most every 3 seconds.",
+         _field("Live preview refresh (s)", "Does not change how sentences are cut or transcribed. How often the app takes an early look at a sentence still being spoken. Shorter: English words appear sooner and fewer at a time, for more computer work. Longer: more words land at once. While an LLM Español translation is running, at most every 3 seconds.",
                 _number("partial_every", 0.5, 10, 0.5)),
-         _field("Forced cut looks back for a pause (s)", "When a line must be cut, the program looks this far back for the "
-                "quietest spot and cuts there, so words are not split.", _number("cut_search", 0, 8, 0.5)),
-         _field("Wait past the limit for a real pause (s)", "Lines may run this much longer than the limit if a pause is "
-                "about to come. 0 = cut right at the limit. Over music this wait is capped at 1 s.", _number("cut_grace", 0, 6, 0.5)),
+         _field("Forced cut looks back for a pause (s)", "Changes where the audio is cut. When a sentence reaches the limit, the app looks this far back for the quietest spot and cuts there, so words are not split.", _number("cut_search", 0, 8, 0.5)),
+         _field("Wait past the limit for a real pause (s)", "Changes the audio the model hears. A sentence may run this much past the limit while the app waits for a real pause. Longer: cleaner cuts, but a longer wait. 0 = cut right at the limit. Over music this wait is capped at 1 s.", _number("cut_grace", 0, 6, 0.5)),
          "</details>")),
     _group("vocab", "Vocabulary", "Words the model should expect, and terms to translate your way.",
     _box("Vocabulary",

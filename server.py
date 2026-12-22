@@ -285,6 +285,7 @@ DEFAULTS = {
     "week_words": "",  # today's words, from words.py; never saved
     # viewers
     "show_guess": False,
+    "short_rows": False,  # English on phones in rows of about 5 words instead of 8; display only
     "show_guess_es": True,  # the purple "…" on Spanish phones while someone is speaking
     "lyrics_on": True,  # the dashboard switch
     "lyrics_host": "", "lyrics_track": "", "lyrics_track_es": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
@@ -325,7 +326,7 @@ SPEC = {
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_style": ("choice", list(translate.STYLES)), "translate_glossary": ("str",),
     "translate_group": ("bool",), "english_first": ("bool",), "spanish_breaks": ("choice", ["natural", "chunks", "rows"]),
-    "show_guess": ("bool",), "show_guess_es": ("bool",),
+    "short_rows": ("bool",), "show_guess": ("bool",), "show_guess_es": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
     "lyrics_on": ("bool",), "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
@@ -664,7 +665,7 @@ class Engine:
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
             "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "show_guess_es": bool(d["show_guess_es"]), "pause_label": d["pause_label"].strip() or " ",
             "translate": d["translate"] != "off" and not self.trans_failed,
-            "spanish_breaks": d["spanish_breaks"]})
+            "spanish_breaks": d["spanish_breaks"], "short_rows": bool(d["short_rows"])})
 
     def _set_state(self, state, error=""):
         self.state, self.error = state, error
@@ -1811,26 +1812,28 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
     if(r.key!==key){                    // rows already showing this text are left exactly as they are
       r.key=key;
       var words=(txt||'').split(/\s+/).filter(Boolean);
-      var like=(es&&r.es&&breaks==='rows')?matchRows(words,rowsOf((r.en||'').split(/\s+/).filter(Boolean),true)):null;
+      var like=(es&&r.es&&breaks==='rows')?matchRows(words,rowsOf((r.en||'').split(/\s+/).filter(Boolean),true)):(es&&r.es)?rowsOf(words,true,true):null;
       renderRows(r.p,words,r.animFrom==null?1e9:r.animFrom,like);
     }
     r.animFrom=null;
     r.p.className=(es&&!r.es)?'wait':'';  // English, dimmed: the Spanish did not come
   }
   // Short rows (about 8 words), cut left to right so a finished row never changes while the line grows.
-  var MAXW=8,MINW=3,GUESSW=10,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
+  var MAXW=8,SHORTW=5,shortRows=false,MINW=3,GUESSW=10,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
   function wnorm(w){return w.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f']/g,'')}
-  function rowsOf(words,done){
-    var rows=[],cur=[];
+  function rowMax(es){return shortRows&&!es?SHORTW:MAXW}        // "Short rows" is for English
+  function rowBreak(es){return shortRows&&!es?3:4}              // a comma or an "and" can end a row this long
+  function rowsOf(words,done,es){
+    var rows=[],cur=[],max=rowMax(es),brk=rowBreak(es);
     for(var i=0;i<words.length;i++){
       var w=words[i];
-      if(cur.length>=4&&JOIN.test(wnorm(w))){rows.push(cur);cur=[]}      // break before and/but/so/that...
+      if(cur.length>=brk&&JOIN.test(wnorm(w))){rows.push(cur);cur=[]}      // break before and/but/so/that...
       cur.push(w);
-      if(cur.length>=MAXW||(/[.?!\u2026]$/.test(w)&&cur.length>=MINW)||(/[,;:\u2014]$/.test(w)&&cur.length>=4)){rows.push(cur);cur=[]}
+      if(cur.length>=max||(/[.?!\u2026]$/.test(w)&&cur.length>=MINW)||(/[,;:\u2014]$/.test(w)&&cur.length>=brk)){rows.push(cur);cur=[]}
     }
     if(cur.length)rows.push(cur);
     var n=rows.length;
-    if(done&&n>1&&rows[n-1].length<MINW&&rows[n-2].length+rows[n-1].length<=MAXW+3){rows[n-2]=rows[n-2].concat(rows.pop())}
+    if(done&&n>1&&rows[n-1].length<MINW&&rows[n-2].length+rows[n-1].length<=max+(max===MAXW?3:1)){rows[n-2]=rows[n-2].concat(rows.pop())}
     return rows;
   }
   // Spanish in as many rows as the English has, each taking about the same share of the sentence,
@@ -1908,7 +1911,7 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
     var rs=rowsOf(words,false),n=rs.length;
     if(n){
       var l=rs[n-1],w=l[l.length-1];
-      if(!(l.length>=MAXW||(/[.?!\u2026]$/.test(w)&&l.length>=MINW)||(/[,;:\u2014]$/.test(w)&&l.length>=4)))rs.pop();
+      if(!(l.length>=rowMax()||(/[.?!\u2026]$/.test(w)&&l.length>=MINW)||(/[,;:\u2014]$/.test(w)&&l.length>=rowBreak())))rs.pop();
     }
     return rs;
   }
@@ -1996,7 +1999,7 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
       showDots=ev.show_guess_es!==false;
       if(!((ev.translate&&lang==='es')?showDots:showGuess))part.textContent='';
       live=!!ev.live;
-      canTr=!!ev.translate;breaks=ev.spanish_breaks||'natural';langBtn();paintAll();
+      canTr=!!ev.translate;breaks=ev.spanish_breaks||'natural';shortRows=!!ev.short_rows;langBtn();paintAll();
       brand(ev);
       music.textContent=(ev.pause_label||'').trim();
       music.style.display=ev.paused&&music.textContent?'block':'none';
@@ -2306,16 +2309,18 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     <div class="card">
       <h2>Sentence detection (applies instantly)</h2>
       <label>Longest sentence before a forced cut (s)</label>
-      <div class="note">Speech with no pause is cut after this long so the text keeps flowing. Shorter = smaller chunks on screen, but each chunk has less context for the model.</div>
+      <div class="note">Changes the audio the model hears. Speech with no pause is cut and transcribed after about this long. Shorter: finished English and Español arrive sooner, in smaller pieces, but the model hears less at a time, so accuracy can drop. To change only how the text looks, use Short rows (below).</div>
       <input type="number" data-k="max_utt" min="3" max="30" step="1">
       <label>Longest line while music plays under the speaker (s)</label>
-      <div class="note">Same as above but used only while music is detected, because a band gives no pauses to cut on. 0 = use the limit above.</div>
+      <div class="note">Changes the audio the model hears. The same limit, used only while music is detected, because a band gives no pauses to cut on. 0 = use the limit above.</div>
       <input type="number" data-k="band_max_utt" min="0" max="30" step="0.5">
+      <label class="sw"><input type="checkbox" data-k="short_rows"> Short rows for English</label>
+      <div class="note">Changes only how the text looks: rows of about 5 words instead of 8. The model hears the same audio, so accuracy stays the same. Español rows change only when Español line breaks is Match English rows.</div>
 
       <details>
         <summary>More: pauses and timing</summary>
         <label>Pause that ends a sentence (s)</label>
-        <div class="note">How long it must be quiet before a sentence is finished and sent to the model. Lower = faster, but a breath can split a sentence.</div>
+        <div class="note">Changes the audio the model hears. How long it must be quiet before a sentence counts as finished. Shorter: captions arrive sooner, but a breath can split a sentence, which can lower accuracy.</div>
         <input type="number" data-k="hangover" min="0.2" max="3" step="0.1">
         <label>Lead-in kept before speech (s)</label>
         <div class="note">Audio saved from just before the speech began, so the first word is not clipped.</div>
@@ -2327,13 +2332,13 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <label class="sw"><input type="checkbox" data-k="show_guess_es"> Show &ldquo;&hellip;&rdquo; (purple) on Español phones while someone speaks</label>
         <div class="note">Off: phones show only white text. On: unconfirmed words also appear in purple below it, and may change.</div>
         <label>Live preview refresh (s)</label>
-        <div class="note">How often the preview of a sentence still being spoken is updated. Lower = more live, more computer work. While an LLM Espa&ntilde;ol translation is running, at most every 3 seconds.</div>
+        <div class="note">Does not change how sentences are cut or transcribed. How often the app takes an early look at a sentence still being spoken. Shorter: English words appear sooner and fewer at a time, for more computer work. Longer: more words land at once. While an LLM Español translation is running, at most every 3 seconds.</div>
         <input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
         <label>Forced cut looks back for a pause (s)</label>
-        <div class="note">When a line must be cut, the program looks this far back for the quietest spot and cuts there, so words are not split.</div>
+        <div class="note">Changes where the audio is cut. When a sentence reaches the limit, the app looks this far back for the quietest spot and cuts there, so words are not split.</div>
         <input type="number" data-k="cut_search" min="0" max="8" step="0.5">
         <label>Wait past the limit for a real pause (s)</label>
-        <div class="note">Lines may run this much longer than the limit if a natural pause is about to come. 0 = cut right at the limit. Over music this wait is capped at 1 s.</div>
+        <div class="note">Changes the audio the model hears. A sentence may run this much past the limit while the app waits for a real pause. Longer: cleaner cuts, but a longer wait. 0 = cut right at the limit. Over music this wait is capped at 1 s.</div>
         <input type="number" data-k="cut_grace" min="0" max="6" step="0.5">
       </details>
     </div>

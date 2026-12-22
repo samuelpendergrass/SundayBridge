@@ -27,6 +27,11 @@ def main():
             assert cur[len(prev) - 1][:len(prev[-1])] == prev[-1] or len(cur) > len(prev), (n, prev, cur)
         prev = cur
     assert run_js("console.log(rowsOf([],true).length)") == "0"
+    # "Short rows": the same words in rows of about 5; Spanish is cut as before
+    short, spanish = json.loads(run_js(
+        "shortRows=true;var w=%s.split(' ');console.log(JSON.stringify([rowsOf(w,true),rowsOf(w,true,true)]))" % json.dumps(t)))
+    assert all(len(r) <= 6 for r in short) and len(short) > len(rows), short
+    assert " ".join(w for r in short for w in r) == t and spanish == rows, (short, spanish)
     print("viewer split ok"); return 0
 
 if __name__ == "__main__":

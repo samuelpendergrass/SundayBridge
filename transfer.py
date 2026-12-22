@@ -25,7 +25,7 @@ GROUPS = (
     ("Spanish translation", ("translate", "translate_model", "translate_style", "translate_group", "english_first")),
     ("Spanish glossary", ("translate_glossary",)),
     ("Phone page look", ("title", "pause_label", "accent", "accent_style", "background", "phone_header",
-                         "logo_size", "logo_plate", "show_guess", "show_guess_es", "spanish_breaks")),
+                         "logo_size", "logo_plate", "show_guess", "show_guess_es", "short_rows", "spanish_breaks")),
     ("Sentence and filter settings", (
         "hangover", "preroll", "min_speech", "max_utt", "partial_every", "cut_search", "cut_grace",
         "band_max_utt", "silent_text", "added_words", "band_filter", "band_auto", "band_gap_db",
