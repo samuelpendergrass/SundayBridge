@@ -9,7 +9,8 @@ spacy>=3.8,<3.9
 en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
 wordfreq
 mlx-lm
-torch<2.16  # 2.16 can no longer load the Marian checkpoint through transformers 5.27
+# torch 2.16 refuses the Marian model's old-format weights file (UnpicklingError in the self-test)
+torch<2.16
 transformers
 sentencepiece
 certifi

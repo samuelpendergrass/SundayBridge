@@ -52,6 +52,14 @@ found = updates.latest(github([release("v1.9.0"), release("v1.55.0"), release("v
                                elsewhere, {"tag_name": "v3.0.0", "assets": []}]))
 assert found["version"] == "1.55.0", found  # pre-releases count; drafts, other sites and empty ones don't
 assert updates.latest(github([])) is None
+# test builds: only a Mac on a test build sees them; they rank above their base and below the next version
+assert updates.numbers("v1.61.0-test.12") == (1, 61, 0, 12) and updates.is_test("1.61.0-test.12")
+assert not updates.is_test("1.61.0") and updates.numbers("1.61.0-beta") is None
+assert updates.numbers("1.61.0") < updates.numbers("1.61.0-test.3") < updates.numbers("1.61.0-test.12") < updates.numbers("1.62.0")
+mix = [release("v1.61.0"), release("v1.61.0-test.12"), release("v1.61.0-test.9")]
+assert updates.latest(github(mix))["version"] == "1.61.0"
+assert updates.latest(github(mix), tests=True)["version"] == "1.61.0-test.12"
+assert updates.latest(github(mix + [release("v1.62.0")]), tests=True)["version"] == "1.62.0"
 for code, words in ((404, "public"), (403, "limiting"), (500, "500")):
     try:
         updates.latest(github([], code=code))

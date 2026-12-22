@@ -2,10 +2,17 @@ name: Build SundayBridge app
 
 # Release: Actions tab, "Run workflow" on main. Publishes the app on the Releases page as v<version>,
 # taken from __version__ in server.py. Release files do not count against Actions artifact storage.
+# Test build: tick "Test build" and pick any branch. Publishes v<version>-test.<run number>, which only Macs
+# already running a test build are offered; the service Macs never see it. Install one by hand once.
 # Pull requests that change the app are built and checked, but nothing is kept.
 # Mac build minutes are costly on a private repository, so not on every push.
 on:
   workflow_dispatch:
+    inputs:
+      test_build:
+        description: "Test build (only for Macs already on test builds; any branch)"
+        type: boolean
+        default: false
   pull_request:
     paths: ["*.py", "packaging/**", "requirements-app.txt", ".github/workflows/build-app.yml"]
 
@@ -27,7 +34,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the version is new
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.test_build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -38,6 +45,15 @@ jobs:
             echo "::error::v$version is already released. Raise __version__ in server.py, or delete that release."
             exit 1
           fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Mark it as a test build
+        if: github.event_name == 'workflow_dispatch' && inputs.test_build
+        run: |
+          base=$(sed -n 's/^__version__ = "\([0-9.]*\)"/\1/p' server.py)
+          test -n "$base" || { echo "::error::No __version__ found in server.py"; exit 1; }
+          version="$base-test.$GITHUB_RUN_NUMBER"
+          sed -i '' "s/^__version__ = \".*\"/__version__ = \"$version\"/" server.py
+          grep -qx "__version__ = \"$version\"" server.py
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v6
         with:
@@ -65,10 +81,18 @@ jobs:
           ditto -c -k --keepParent dist/SundayBridge.app SundayBridge.zip
           pip freeze > build-versions.txt
       - name: Publish the release
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.test_build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "v$VERSION" SundayBridge.zip build-versions.txt \
             --target "$GITHUB_SHA" --title "SundayBridge $VERSION" --prerelease --generate-notes \
             --notes "Unsigned test build. Apple silicon, macOS 15 or later. Install steps: README, The packaged app."
+      - name: Publish the test build
+        if: github.event_name == 'workflow_dispatch' && inputs.test_build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" SundayBridge.zip build-versions.txt \
+            --target "$GITHUB_SHA" --title "SundayBridge $VERSION (test, $GITHUB_REF_NAME)" --prerelease \
+            --notes "TEST BUILD from branch $GITHUB_REF_NAME. Not for service Macs: only Macs already running a test build are offered it."
