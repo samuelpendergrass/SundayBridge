@@ -40,7 +40,8 @@ def wait_for(cond, secs=3):
 def main():
     test_guard_script()
     test_foreign_token_ids()
-    translate.make_translator = lambda backend, model=None: Stub(model)
+    test_styles_and_thinking()
+    translate.make_translator = lambda backend, model=None, style="standard": Stub(model)
     import server
 
     tmp = tempfile.mkdtemp()
@@ -102,7 +103,7 @@ def main():
     assert any(x["type"] == "translation" for x in lines)
 
     # a broken translator must not stop English captions
-    def boom(backend, model=None):
+    def boom(backend, model=None, style="standard"):
         raise RuntimeError("no model")
     eng.trans.close()
     eng.trans = None
@@ -123,7 +124,7 @@ def main():
     assert translate.clean_output('Spanish: "Hola."') == "Hola."
     assert translate.parse_glossary("a => b\nbad\n => x") == [("a", "b")]
     # sentence groups: a lower-case line continues the previous one
-    translate.make_translator = lambda backend, model=None: Stub(model)
+    translate.make_translator = lambda backend, model=None, style="standard": Stub(model)
     eng.trans_failed = False
     app.s.update({"translate_group": True})
     eng._load_translator()
@@ -283,5 +284,16 @@ def test_foreign_token_ids():
     assert foreign_token_ids(Tok(), 6) == [2, 5]
 
 
+def test_styles_and_thinking():
+    assert translate.clean_output("<think>\n\n</think>\n\nHola a todos.") == "Hola a todos."
+    assert translate.clean_output("<think>hmm") == ""
+    plain = translate.MlxLlmTranslator("x")._messages("Hi.", (), "")[0]["content"]
+    chat = translate.MlxLlmTranslator("x", "conversational")._messages("Hi.", (), "")[0]["content"]
+    assert plain == translate.SYSTEM_PROMPT and chat.endswith(translate.CONVERSATIONAL_PROMPT)
+    assert translate.MlxLlmTranslator("x", "bogus").style == "standard"
+    print("ok  prompt styles and Qwen3 thinking")
+
+
 if __name__ == "__main__":
     main()
+    test_styles_and_thinking()

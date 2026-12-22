@@ -27,6 +27,9 @@ afterwards. Terms that Marian leaves in English are also fixed afterwards.
 Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.6.0  Newer LLM choices (Qwen3 4B, Gemma 3 4B): Qwen3's thinking mode is
+         turned off and any <think> block is removed. A "conversational" prompt
+         style asks for spoken Spanish as a live interpreter would say it.
   1.5.0  Script guard: the LLM can no longer pick tokens in other alphabets
          (Chinese, Japanese, Korean, Cyrillic...), and any that still slip
          through are removed. A line that is mostly foreign script is dropped,
@@ -74,6 +77,21 @@ SYSTEM_PROMPT = (
     "Reply with ONLY the Spanish translation: no notes, no quotation marks, "
     "no English."
 )
+
+# Optional extra instructions, picked in Settings so people can compare styles.
+STYLES = ("standard", "conversational")
+CONVERSATIONAL_PROMPT = (
+    "\nSound like a fluent bilingual interpreter speaking to people, not like a "
+    "written translation. Render the meaning, not the words: reorder and rephrase "
+    "freely, use everyday spoken Spanish and natural idioms instead of English "
+    "word order or calques, and keep it short enough to read live. Address the "
+    "congregation with ustedes. Match the speaker's tone: warm, casual or "
+    "solemn as they are. Recent sentences come first so pronouns, tone and topic "
+    "carry over; translate only the last one."
+)
+
+# Qwen3 thinks aloud in <think>...</think> unless told not to.
+_THINK = re.compile(r"<think>.*?(</think>|$)", re.S)
 
 
 def parse_glossary(text):
@@ -282,7 +300,7 @@ def foreign_token_ids(tok, vocab_size):
 
 def clean_output(text):
     """Strip things a chatty model adds around the translation."""
-    t = text.strip()
+    t = _THINK.sub("", text).strip()
     t = re.sub(r"^(spanish|español|traducci[oó]n)\s*:\s*", "", t, flags=re.I)
     if len(t) > 1 and t[0] in "\"“«" and t[-1] in "\"”»":
         t = t[1:-1].strip()
@@ -360,9 +378,10 @@ class MarianTranslator(Translator):
 class MlxLlmTranslator(Translator):
     name = "llm"
 
-    def __init__(self, model=None):
+    def __init__(self, model=None, style="standard"):
         super().__init__(model)
         self.mdl = self.tok = None
+        self.style = style if style in STYLES else "standard"
 
     def load(self):
         if self.mdl is not None:
@@ -399,7 +418,7 @@ class MlxLlmTranslator(Translator):
         return ban
 
     def _messages(self, text, context, glossary):
-        system = SYSTEM_PROMPT
+        system = SYSTEM_PROMPT + (CONVERSATIONAL_PROMPT if self.style == "conversational" else "")
         rules = parse_glossary(glossary)
         if rules:
             system += "\nAlways use these translations:\n" + "\n".join(
@@ -417,9 +436,13 @@ class MlxLlmTranslator(Translator):
             return ""
         self.load()
         from mlx_lm import generate
-        prompt = self.tok.apply_chat_template(
-            self._messages(text, context, glossary),
-            add_generation_prompt=True, tokenize=False)
+        msgs = self._messages(text, context, glossary)
+        try:   # Qwen3 reads enable_thinking; other templates ignore it
+            prompt = self.tok.apply_chat_template(
+                msgs, add_generation_prompt=True, tokenize=False, enable_thinking=False)
+        except TypeError:
+            prompt = self.tok.apply_chat_template(
+                msgs, add_generation_prompt=True, tokenize=False)
         # Spanish is ~1.3x the tokens of English; leave generous headroom but
         # cap it so a runaway generation cannot stall the captions.
         limit = max(48, int(len(text.split()) * 4))
@@ -434,11 +457,11 @@ class MlxLlmTranslator(Translator):
         print(f"\n[translate] foreign script removed: {text!r}", file=sys.stderr)
 
 
-def make_translator(backend, model=None):
+def make_translator(backend, model=None, style="standard"):
     if backend == "marian":
         return MarianTranslator(model or None)
     if backend == "llm":
-        return MlxLlmTranslator(model or None)
+        return MlxLlmTranslator(model or None, style)
     raise ValueError(f"unknown translation backend: {backend!r} (use {BACKENDS})")
 
 

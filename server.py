@@ -269,7 +269,7 @@ DEFAULTS = {
     "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "",
     "context_words": 30,
     # Spanish translation: "off", "marian" or "llm" (see translate.py)
-    "translate": "off", "translate_model": "", "translate_glossary": "",
+    "translate": "off", "translate_model": "", "translate_style": "standard", "translate_glossary": "",
     "translate_group": True,
     "spanish_breaks": "natural",  # or "chunks" or "rows": laid out like the English
     # weekly start/stop times (see schedule.py)
@@ -320,7 +320,7 @@ SPEC = {
     "context_words": ("num", 0, 80),
     "blocklist": ("str",), "corrections": ("str",),
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
-    "translate_model": ("str",), "translate_glossary": ("str",),
+    "translate_model": ("str",), "translate_style": ("choice", list(translate.STYLES)), "translate_glossary": ("str",),
     "translate_group": ("bool",), "spanish_breaks": ("choice", ["natural", "chunks", "rows"]),
     "show_guess": ("bool",), "show_guess_es": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
@@ -351,7 +351,7 @@ EPHEMERAL = {"paused", "prompt_names", "week_words"}
 # Changing these while running needs a restart of the audio/model.
 RESTART_KEYS = {"source", "device", "channels", "file", "file_start",
                 "file_speed", "model", "language", "translate",
-                "translate_model"}
+                "translate_model", "translate_style"}
 
 
 def clean(key, v):
@@ -896,7 +896,7 @@ class Engine:
             m = d["translate_model"] or None
             if d["translate"] == "marian" and m and m.startswith("mlx-community/"):
                 m = None   # the menu's Qwen choice is only for the LLM translator
-            tr = translate.make_translator(d["translate"], m)
+            tr = translate.make_translator(d["translate"], m, d["translate_style"])
             tr.load()
         except Exception as e:  # noqa: BLE001
             self.trans_failed = True
@@ -2350,7 +2350,10 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       </select>
       <label>Model</label>
       <div class="note">Which LLM to use when Translator is LLM. Qwen 3B is lighter and faster. A change needs a restart.</div>
-      <select data-k="translate_model"><option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option></select>
+      <select data-k="translate_model"><option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Spanish, about 3 GB (to test)</option></select>
+      <label>Spanish style</label>
+      <div class="note">LLM only. Conversational asks for spoken Spanish the way an interpreter would say it, rephrased freely. A change needs a restart.</div>
+      <select data-k="translate_style"><option value="standard">Standard</option><option value="conversational">Conversational</option></select>
       <label>Glossary</label>
       <div class="note">Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.</div>
       <textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos&#10;Pastor Jon =&gt; Pastor Jon"></textarea>
