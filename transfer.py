@@ -22,7 +22,7 @@ GROUPS = (
     ("General vocabulary", ("prompt",)),
     ("Always correct", ("corrections",)),
     ("Ignored phrases", ("blocklist",)),
-    ("Spanish translation", ("translate", "translate_model", "translate_style", "translate_group")),
+    ("Spanish translation", ("translate", "translate_model", "translate_style", "translate_group", "english_first")),
     ("Spanish glossary", ("translate_glossary",)),
     ("Phone page look", ("title", "pause_label", "accent", "accent_style", "background", "phone_header",
                          "logo_size", "logo_plate", "show_guess", "show_guess_es", "spanish_breaks")),

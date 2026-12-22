@@ -392,7 +392,11 @@ ADVANCED = _area(
                 '<option value="conversational">Conversational</option></select>'),
          _check("translate_group", "Retranslate the whole sentence when a line continues",
                 "When a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish may change. "
-                "Only used when Spanish line breaks (under Appearance) is Natural."))),
+                "Only used when Spanish line breaks (under Appearance) is Natural."),
+         _check("english_first", "English first",
+                "Spanish pauses while English is being heard, so it never slows the English captions. When Spanish falls "
+                "behind, it skips older lines (phones show those in English) instead of getting further behind. "
+                "Turn off to translate every line, even if English slows down."))),
     _group("filters", "Filters and clean-up", "Corrections, hallucination filters, and what was filtered out.",
     _box("Text clean-up",
          _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored.",
