@@ -45,7 +45,7 @@ for kind in ("partial", "final"):
     eng._emit({"type": kind, "id": 1, "text": "Jesus's love", "t": 0, "lag": 0.1})
 assert seen == [("partial", "Jesus' love"), ("final", "Jesus' love")], seen
 
-# Change on screen only: people read it, Whisper and the translator don't
+# Text cleanup: people read it, Whisper and the translator don't
 class Seen:
     enabled = True
 

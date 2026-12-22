@@ -374,10 +374,13 @@ ADVANCED = _area(
          _field("Forced cut looks back for a pause (s)", "Changes where the audio is cut. When a sentence reaches the limit, the app looks this far back for the quietest spot and cuts there, so words are not split.", _number("cut_search", 0, 8, 0.5)),
          _field("Wait past the limit for a real pause (s)", "Changes the audio the model hears. A sentence may run this much past the limit while the app waits for a real pause. Longer: cleaner cuts, but a longer wait. 0 = cut right at the limit. Over music this wait is capped at 1 s.", _number("cut_grace", 0, 6, 0.5)),
          "</details>")),
-    _group("vocab", "Vocabulary", "Words the model should expect, and terms to translate your way.",
+    _group("vocab", "Vocabulary", "Words the model should expect, corrections, and terms to translate your way.",
     _box("Vocabulary",
          _field("General vocabulary", "Words the model should expect: names, places, books of the Bible. Helps it spell them right, "
                 "without guaranteeing it. Scheduled people's names are added automatically.", '<textarea data-k="prompt"></textarea>'),
+         _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. "
+                "Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.",
+                '<textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>'),
          _field("Context words from the previous line", "The model is given this many words just said, which helps sentences "
                 "that carry across lines. 0 = off.", _number("context_words", 0, 80, 5)),
          _field("Español glossary", "Terms to translate your way, one per line: English =&gt; Español. Repeat a name on both sides to keep it untranslated.",
@@ -414,13 +417,10 @@ ADVANCED = _area(
                 "Español pauses while English is being heard, so it never slows the English captions. When Español falls "
                 "behind, it skips older lines (phones show those in English) instead of getting further behind. "
                 "Turn off to translate every line, even if English slows down."))),
-    _group("filters", "Filters and clean-up", "Corrections, hallucination filters, and what was filtered out.",
-    _box("Text clean-up",
-         _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. "
-                "Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.",
-                '<textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>'),
-         _field("Change on screen only", "For style, written the same way. Changes only the English people read, after everything "
-                "else. The speech model and the Español translation never see it.",
+    _group("filters", "Filters and cleanup", "Text cleanup, hallucination filters, and what was filtered out.",
+    _box("Caption text",
+         _field("Text cleanup", "Changes how the English reads on screen, one per line: heard =&gt; shown. Whole words only, capitals "
+                "ignored. For style, not mistakes: the speech model and the Español translation never see it.",
                 '<textarea data-k="screen_rules" placeholder="jesus\'s =&gt; jesus\'"></textarea>'),
          _field("Ignore these phrases", "One per line. A line is thrown away only when the whole of it is one of these. Common "
                 "false phrases are already ignored.", '<textarea data-k="blocklist" placeholder="thanks for watching"></textarea>')),

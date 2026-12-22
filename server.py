@@ -20,7 +20,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
-  1.63.0 "Change on screen only", a second list beside Always correct: its rules change the English people read,
+  1.63.0 "Text cleanup", a list under Filters and cleanup; Always correct moved to Vocabulary. Cleanup rules change the English people read,
          and neither Whisper nor the translator sees them. Always correct feeds the previous line given to
          Whisper, so a matter of style there (Jesus's => Jesus') could change what it wrote next. The captions
          log keeps what Whisper wrote ("heard") when either list changed a line.
@@ -2390,6 +2390,9 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>General vocabulary</label>
       <div class="note">Words the model should expect: names, places, books of the Bible. Helps it spell them right, without guaranteeing it. Scheduled people's names are added automatically.</div>
       <textarea data-k="prompt"></textarea>
+      <label>Always correct</label>
+      <div class="note">Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.</div>
+      <textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>
       <label>Context words from the previous line</label>
       <div class="note">The model is given this many words just said, which helps sentences that carry across lines. 0 = off.</div>
       <input type="number" data-k="context_words" min="0" max="80" step="5">
@@ -2423,12 +2426,9 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     </div>
 
     <div class="card">
-      <h2>Text clean-up</h2>
-      <label>Always correct</label>
-      <div class="note">Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.</div>
-      <textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>
-      <label>Change on screen only</label>
-      <div class="note">For style, written the same way. Changes only the English people read, after everything else. The speech model and the Espa&ntilde;ol translation never see it.</div>
+      <h2>Caption text</h2>
+      <label>Text cleanup</label>
+      <div class="note">Changes how the English reads on screen, one per line: heard =&gt; shown. Whole words only, capitals ignored. For style, not mistakes: the speech model and the Espa&ntilde;ol translation never see it.</div>
       <textarea data-k="screen_rules" placeholder="jesus's =&gt; jesus'"></textarea>
       <label>Ignore these phrases</label>
       <div class="note">One per line. A line is thrown away only when the whole of it is one of these. Common false phrases are already ignored.</div>
