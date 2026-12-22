@@ -20,8 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
-  1.63.0 "Text cleanup", a list under Filters and cleanup; Always correct moved to Vocabulary. Cleanup rules change the English people read,
-         and neither Whisper nor the translator sees them. Always correct feeds the previous line given to
+  1.63.0 "Text cleanup", a list under Filters and cleanup; Always correct moved to Vocabulary. Cleanup rules
+         change what people read, and the Spanish translated from it, but Whisper never sees them. Always correct feeds the previous line given to
          Whisper, so a matter of style there (Jesus's => Jesus') could change what it wrote next. The captions
          log keeps what Whisper wrote ("heard") when either list changed a line.
   1.62.1 Always correct: a rule with an apostrophe works whether it is typed straight or curly (a Mac types
@@ -978,9 +978,9 @@ class Engine:
             return  # a late guess must not sit under the lyrics
         heard = ev["text"]
         fixed = self._fix(heard)
-        base, led = strip_ellipses(fixed)  # what Whisper and the translator are given
+        base, led = strip_ellipses(fixed)  # what Whisper is given for context
         shown = self._fix(base, "screen_rules")
-        text = shown.strip()  # what people read
+        text = shown.strip()  # what people read, and what is translated
         ev = {**ev, "text": text}
         if led and ev["type"] == "final":
             ev["cont"] = True  # keep the "carries on" mark the dots stood for (Spanish grouping)
@@ -1008,7 +1008,7 @@ class Engine:
             # matching the English means one piece of Spanish for each piece of English
             groups.enabled = bool(self.s.d["translate_group"]) and self.s.d["spanish_breaks"] == "natural"
             gpu.enabled = bool(self.s.d["english_first"])
-            grp, cont = groups.add(base, ev.get("cont", False))
+            grp, cont = groups.add(text, ev.get("cont", False))
             if pev is not None and cont:
                 pev["cont"] = True  # tells the phone this line continues the one above
         if pev is not None:
@@ -2428,7 +2428,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     <div class="card">
       <h2>Caption text</h2>
       <label>Text cleanup</label>
-      <div class="note">Changes how the English reads on screen, one per line: heard =&gt; shown. Whole words only, capitals ignored. For style, not mistakes: the speech model and the Espa&ntilde;ol translation never see it.</div>
+      <div class="note">Changes how captions read, one per line: heard =&gt; shown. Whole words only, capitals ignored. For style, not mistakes: Espa&ntilde;ol is translated from the cleaned text, but the speech model never sees it.</div>
       <textarea data-k="screen_rules" placeholder="jesus's =&gt; jesus'"></textarea>
       <label>Ignore these phrases</label>
       <div class="note">One per line. A line is thrown away only when the whole of it is one of these. Common false phrases are already ignored.</div>

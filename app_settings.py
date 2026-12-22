@@ -419,8 +419,8 @@ ADVANCED = _area(
                 "Turn off to translate every line, even if English slows down."))),
     _group("filters", "Filters and cleanup", "Text cleanup, hallucination filters, and what was filtered out.",
     _box("Caption text",
-         _field("Text cleanup", "Changes how the English reads on screen, one per line: heard =&gt; shown. Whole words only, capitals "
-                "ignored. For style, not mistakes: the speech model and the Español translation never see it.",
+         _field("Text cleanup", "Changes how captions read, one per line: heard =&gt; shown. Whole words only, capitals "
+                "ignored. For style, not mistakes: Español is translated from the cleaned text, but the speech model never sees it.",
                 '<textarea data-k="screen_rules" placeholder="jesus\'s =&gt; jesus\'"></textarea>'),
          _field("Ignore these phrases", "One per line. A line is thrown away only when the whole of it is one of these. Common "
                 "false phrases are already ignored.", '<textarea data-k="blocklist" placeholder="thanks for watching"></textarea>')),
