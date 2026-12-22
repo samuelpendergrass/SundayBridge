@@ -103,7 +103,7 @@ see "…" while the preview is running.
 ### Previous line as context for Whisper
 
 Whisper is given the last 30 words of the previous finished line (after your
-corrections) after the vocabulary hint, so it knows how a sentence began and which
+*Always correct* rules, but never *Change on screen only*) after the vocabulary hint, so it knows how a sentence began and which
 names are in play. Change it in the operator panel (*Words of the previous line
 given to Whisper*, 0 = off); it applies from the next line. The context is dropped
 after a 30 s gap and when you restart.
@@ -303,7 +303,7 @@ A Mac that runs from the project folder can test a branch with `git checkout <br
 
 In the app, Settings, Campuses: **Export settings** saves one file; on the other Mac, **Import settings**
 shows what would change and asks first. **Undo last import** puts back what it replaced. It carries the
-general vocabulary, Always correct and ignored phrases, translation and glossary, the phone page's look and
+general vocabulary, Always correct, Change on screen only and ignored phrases, translation and glossary, the phone page's look and
 pictures, the sentence and filter settings and saved profiles, the Planning Center Client ID and timing,
 and the church name. Audio input, speech threshold, speech model, campus name, banner, schedule, lyrics,
 operator PIN and relay settings stay on each Mac. Import is refused while captions are live.

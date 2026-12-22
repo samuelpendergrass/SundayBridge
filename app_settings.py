@@ -416,8 +416,12 @@ ADVANCED = _area(
                 "Turn off to translate every line, even if English slows down."))),
     _group("filters", "Filters and clean-up", "Corrections, hallucination filters, and what was filtered out.",
     _box("Text clean-up",
-         _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored.",
+         _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. "
+                "Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.",
                 '<textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>'),
+         _field("Change on screen only", "For style, written the same way. Changes only the English people read, after everything "
+                "else. The speech model and the Español translation never see it.",
+                '<textarea data-k="screen_rules" placeholder="jesus\'s =&gt; jesus\'"></textarea>'),
          _field("Ignore these phrases", "One per line. A line is thrown away only when the whole of it is one of these. Common "
                 "false phrases are already ignored.", '<textarea data-k="blocklist" placeholder="thanks for watching"></textarea>')),
     _box("Hallucination filters",
