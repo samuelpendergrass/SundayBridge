@@ -301,7 +301,6 @@ SCHEDULE = _area(
 ADVANCED = _area(
     "advanced",
     '<div class="hint">Most changes save by themselves and apply right away.</div>',
-    _group("profile", "Settings profile", "Save, apply or go back to a set of these settings.",
     _box("Settings profile",
          '<div class="hint">A saved set of the sound detection, line length, music and filter settings. <em>Apply</em> switches '
          'to the chosen set; <em>Recommended</em> is the tested starting point. Input, models, word lists, translation and '
@@ -310,8 +309,8 @@ ADVANCED = _area(
          '<div class="row"><select id="profSel" aria-label="Profile"></select><button class="btn" id="bProfApply">Apply</button>'
          '<button class="btn" id="bProfDel">Delete</button></div>'
          '<div class="row"><input type="text" id="profName" maxlength="40" placeholder="Name, e.g. Slow speaker" aria-label="New profile name">'
-         '<button class="btn" id="bProfSave">Save current settings</button></div>')),
-    _group("sound", "Sound and timing", "Music and voice detection, and when lines are cut.",
+         '<button class="btn" id="bProfSave">Save current settings</button></div>'),
+    _group("sound", "Music, voice and timing", "When music or a voice is heard, and how long lines can get.",
     _box("Music detection",
          '<div class="hint">Music never goes quiet, so the program watches the last 3 seconds. When the quietest moments are '
          'almost as loud as the rest, a band is playing. Then lines are cut shorter and low-confidence text is dropped. '
@@ -334,7 +333,7 @@ ADVANCED = _area(
          _field('Voice threshold <output data-out="vad_threshold"></output>', "How sure the detector must be that it hears a "
                 "voice. It helps ignore instruments; sung vocals can still look like speech to it.",
                 _range("vad_threshold", 0.05, 0.95, 0.05))),
-    _box("Sentence detection",
+    _box("Chunk size: when lines are cut",
          _field("Longest sentence before a forced cut (s)", "Speech with no pause is cut after this long so the text keeps "
                 "flowing. Shorter = smaller chunks on screen, but each has less context for the model.", _number("max_utt", 3, 30, 1)),
          _field("Longest line while music plays under the speaker (s)", "Used only while music is detected, because a band "
@@ -353,7 +352,16 @@ ADVANCED = _area(
          _field("Wait past the limit for a real pause (s)", "Lines may run this much longer than the limit if a pause is "
                 "about to come. 0 = cut right at the limit. Over music this wait is capped at 1 s.", _number("cut_grace", 0, 6, 0.5)),
          "</details>")),
-    _group("words", "Transcription and translation", "Speech model, vocabulary and Spanish.",
+    _group("vocab", "Vocabulary", "Words the model should expect, and terms to translate your way.",
+    _box("Vocabulary",
+         _field("General vocabulary", "Words the model should expect: names, places, books of the Bible. Helps it spell them right, "
+                "without guaranteeing it. Scheduled people's names are added automatically.", '<textarea data-k="prompt"></textarea>'),
+         _field("Context words from the previous line", "The model is given this many words just said, which helps sentences "
+                "that carry across lines. 0 = off.", _number("context_words", 0, 80, 5)),
+         _field("Spanish glossary", "Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.",
+                '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
+         '<div class="hint">Changes apply from the next sentence.</div>')),
+    _group("models", "Models", "Speech-to-text and Spanish translation. Most changes need a restart.",
     _box("Transcription",
          _field("Model", "The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small "
                 "and base are lighter but make more mistakes. A new one is downloaded the first time.",
@@ -362,11 +370,7 @@ ADVANCED = _area(
                 '<option value="mlx-community/whisper-small-mlx"><option value="mlx-community/whisper-base-mlx"></datalist>'),
          _field("Spoken language", "Two-letter code of the language being spoken: en for English. Spanish translation expects English.",
                 _text("language", 'list="spoken"') + '<datalist id="spoken"><option value="en"><option value="es"></datalist>'),
-         _field("General vocabulary", "Words the model should expect: names, places, books of the Bible. Helps it spell them right, "
-                "without guaranteeing it. Scheduled people's names are added automatically.", '<textarea data-k="prompt"></textarea>'),
-         _field("Context words from the previous line", "The model is given this many words just said, which helps sentences "
-                "that carry across lines. 0 = off.", _number("context_words", 0, 80, 5)),
-         '<div class="hint">The hint, context and word lists apply from the next sentence. Model and language need a restart.</div>'),
+         '<div class="hint">Model and language need a restart.</div>'),
     _box("Spanish translation",
          _field("Translator", "Turns the captions into Spanish on this computer. Marian is quick and literal. LLM reads more "
                 "naturally but is slower and needs much more memory. A change needs a restart. With a translator on, phones get "
@@ -381,8 +385,6 @@ ADVANCED = _area(
                 "rephrased freely. A change needs a restart.",
                 '<select data-k="translate_style"><option value="standard">Standard</option>'
                 '<option value="conversational">Conversational</option></select>'),
-         _field("Glossary", "Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.",
-                '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
          _check("translate_group", "Retranslate the whole sentence when a line continues",
                 "When a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish may change. "
                 "Only used when Spanish line breaks (under Appearance) is Natural."))),
