@@ -371,7 +371,8 @@ ADVANCED = _area(
          _field("Minimum speech to trigger (s)", "Sounds shorter than this (a cough, a door) do not start a line.",
                 _number("min_speech", 0.1, 1, 0.05)),
          _field("Live preview refresh (s)", "How often the preview of a sentence still being spoken is updated. Lower = more "
-                "live, more computer work.", _number("partial_every", 0.5, 10, 0.5)),
+                "live, more computer work. While an LLM Español translation is running, at most every 3 seconds.",
+                _number("partial_every", 0.5, 10, 0.5)),
          _field("Forced cut looks back for a pause (s)", "When a line must be cut, the program looks this far back for the "
                 "quietest spot and cuts there, so words are not split.", _number("cut_search", 0, 8, 0.5)),
          _field("Wait past the limit for a real pause (s)", "Lines may run this much longer than the limit if a pause is "

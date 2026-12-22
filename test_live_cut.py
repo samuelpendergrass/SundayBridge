@@ -18,6 +18,80 @@ def quiet():
     return (rng.standard_normal(SR // 10) * 0.002).astype(np.float32)
 
 
+def check_head_start():
+    """A pause starts the transcription early; if the line ends there, that result is used, not a second run."""
+    ran, out, dropped = [], [], []
+
+    def fn(audio):
+        ran.append(audio)
+        tx.held.append((f"noise {len(ran)}", "why")) if tx.kind == "ahead" else None
+        return f"text {len(ran)}"
+
+    tx = live.Transcriber(fn, out.append)
+    tx.on_held = lambda *a: dropped.append(a)
+    sent = []
+    final = tx.submit_final
+    tx.submit_final = lambda uid, audio, cont=False: (tx.wait_idle(), sent.append(audio), final(uid, audio, cont))
+    ahead = tx.submit_ahead
+    tx.submit_ahead = lambda uid, audio: (ahead(uid, audio), tx.wait_idle())
+    args = types.SimpleNamespace(threshold_db=-45.0, hangover=0.7, preroll=0.3, min_speech=0.2,
+                                 max_utt=7.0, partial_every=999, cut_search=2.5)
+    # speech, a 0.4 s breath, more speech, then a pause that ends the line
+    src = [loud()] * 20 + [quiet()] * 4 + [loud()] * 15 + [quiet()] * 12
+    live.run(iter(src), args, tx)
+    tx.close()
+    assert len(sent) == 1 and len(ran) == 2, (len(sent), len(ran))    # the breath, the end; no third run
+    assert np.array_equal(ran[1], sent[0])                            # exactly the audio of the finished line
+    assert [e["text"] for e in out if e["type"] == "final"] == ["text 2"], out
+    assert [e["text"] for e in out if e["type"] == "partial"] == ["text 1", "text 2"], out
+    assert dropped == [("noise 2", "why")], dropped                   # only what the finished line lost
+
+    # other audio, or another line, is transcribed again
+    tx = live.Transcriber(lambda a: str(len(a)), out.append)
+    for uid, n in ((1, 9000), (2, 8000)):
+        out.clear()
+        tx.submit_ahead(1, np.zeros(8000, dtype=np.float32))
+        tx.wait_idle()
+        tx.submit_final(uid, np.ones(n, dtype=np.float32))
+        tx.wait_idle()
+        assert out[-1]["text"] == str(n) and tx.ahead is None, out
+    tx.close()
+
+
+def check_preview_pace():
+    """Previews come less often while the Spanish is waiting, and none starts during a pause."""
+    now = [0.0]
+    real, live.time = live.time, types.SimpleNamespace(time=lambda: now[0])
+    try:
+        def previews(waiting, chunks):
+            at = []
+
+            class T:
+                def submit_final(self, uid, audio, cont=False):
+                    pass
+
+                def submit_partial(self, uid, audio):
+                    at.append(round(now[0], 1))
+
+                def wait_idle(self):
+                    pass
+
+            def src():
+                for c in chunks:
+                    now[0] += 0.1
+                    yield c
+            now[0] = 0.0
+            live.run(src(), types.SimpleNamespace(
+                threshold_db=-45.0, hangover=0.7, preroll=0.3, min_speech=0.2, max_utt=30.0,
+                partial_every=1.5, cut_search=2.5, previews_yield=lambda: waiting), T())
+            return at
+        talk = [loud()] * 100
+        assert len(previews(False, talk)) == 6 and len(previews(True, talk)) == 3
+        assert all(t < 1.65 or t > 2.25 for t in previews(False, [loud()] * 16 + [quiet()] * 6 + [loud()] * 30))
+    finally:
+        live.time = real
+
+
 def main():
     # 7.0 s of speech with a short dip (0.2 s) at 5.6 s: the cut should fall there
     chunks = [loud() for _ in range(70)]
@@ -330,6 +404,9 @@ def main():
     assert told == ["text"], told
     assert 0.7 <= out[-1]["delay"] < out[-1]["lag"] + 0.8 and tx.tail == 0, out[-1]
     tx.close()
+
+    check_head_start()
+    check_preview_pace()
 
     # bench_cuts.replay: the same pipeline over a (fake) file, one fresh function per run
     import bench_cuts

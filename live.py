@@ -20,6 +20,9 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.16 A line's transcription starts 0.3 s into a pause instead of when the pause is long enough to end
+         the line; it is the same audio, so the text is the same, sooner. No preview starts during a pause,
+         and previews come less often while the Spanish has work waiting ("previews_yield").
   1.9.13 Each finished line carries "delay": seconds from when its last words were heard until it was ready.
   1.9.15 Words Whisper masks ("f***") and strong swear words are left out of the line ("mute_censored").
   1.9.14 Words for the day (cfg "week_words") are added to the vocabulary hint, after the names.
@@ -65,7 +68,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.15"
+__version__ = "1.9.16"
 import argparse
 import json
 import re
@@ -82,6 +85,8 @@ import gpu
 import numpy as np
 
 SR = 16000  # Whisper's sample rate
+TAIL_SECONDS = 0.3    # silence kept at the end of a line
+YIELD_EVERY = 3.0     # at most one preview in this many seconds while the Spanish has work waiting
 STALL_SECONDS = 10.0  # a live input that sends nothing for this long has failed
 
 # Reuse the church vocabulary you edited in bench.py.
@@ -191,6 +196,9 @@ class Transcriber(threading.Thread):
     """
     One worker thread. Finals are never dropped. Only the newest partial is
     kept, so a slow model never builds up a backlog of stale partials.
+
+    A line can be sent ahead of time (submit_ahead) when a pause may be its end. If
+    the line then ends there, the same audio is not transcribed a second time.
     """
 
     def __init__(self, fn, emit):
@@ -199,6 +207,9 @@ class Transcriber(threading.Thread):
         self.cv = threading.Condition()
         self.finals, self.partial, self.busy = deque(), None, False
         self.closed = False
+        self.ahead = None    # (uid, audio, text) of the last line transcribed ahead of time
+        self.held = []       # what the filters removed from it, reported only if it is used
+        self.on_held = None  # called with (text, reason) for each of those
         self.tail = 0.0  # audio heard after the end of the next line submitted, in seconds
         self.start()
 
@@ -217,10 +228,30 @@ class Transcriber(threading.Thread):
             self.finals.append((None, done, 0.0, False, 0.0))
             self.cv.notify_all()
 
-    def submit_partial(self, uid, audio):
+    def submit_partial(self, uid, audio, ahead=False):
         with self.cv:
-            self.partial = (uid, audio, time.time())
+            self.partial = (uid, audio, time.time(), ahead)
             self.cv.notify_all()
+
+    def submit_ahead(self, uid, audio):
+        """The whole line, if the pause that has begun turns out to end it. Shown as a preview until then."""
+        self.submit_partial(uid, audio, ahead=True)
+
+    def _text(self, kind, uid, audio):
+        """Transcribe, or use what was already transcribed from exactly this audio."""
+        if kind == "final" and self.ahead:
+            (was, heard, text), held = self.ahead, self.held
+            self.ahead, self.held = None, []
+            if was == uid and np.array_equal(heard, audio):
+                for item in held if self.on_held else ():
+                    self.on_held(*item)
+                return text
+        if kind == "ahead":
+            self.ahead, self.held = None, []
+        text = self.fn(audio)
+        if kind == "ahead":
+            self.ahead = (uid, audio, text)
+        return text
 
     def close(self):
         """Finish queued finals, drop any pending preview, then end the thread."""
@@ -245,8 +276,8 @@ class Transcriber(threading.Thread):
                     kind = "final"
                     uid, audio, t0, cont, heard = self.finals.popleft()
                 else:
-                    kind = "partial"
-                    uid, audio, t0 = self.partial
+                    uid, audio, t0, ahead = self.partial
+                    kind = "ahead" if ahead else "partial"
                     cont = False
                     self.partial = None
                 self.busy = True
@@ -258,14 +289,14 @@ class Transcriber(threading.Thread):
                 continue
             self.kind = kind  # lets the filter know whether this is a preview or a final
             try:
-                text = self.fn(audio)
+                text = self._text(kind, uid, audio)
             except Exception as e:  # noqa: BLE001
                 print(f"\n[transcribe error] {e}", file=sys.stderr)
                 text = ""
             if kind == "final" and text and hasattr(self.fn, "remember"):
                 self.fn.remember(text)  # context for the next line
             if kind == "final" or text:
-                ev = {"type": kind, "id": uid, "text": text,
+                ev = {"type": "final" if kind == "final" else "partial", "id": uid, "text": text,
                       "t": time.time(), "lag": time.time() - t0}
                 if kind == "final":
                     ev["delay"] = time.time() - heard  # includes the wait for a pause
@@ -284,6 +315,9 @@ class NullTranscriber:
         pass
 
     def submit_partial(self, uid, audio):
+        pass
+
+    def submit_ahead(self, uid, audio):
         pass
 
     def submit_mark(self, done):
@@ -847,6 +881,8 @@ def run(source, args, tx, on_level=None, detector=None):
     args.paused (optional): while true nothing is transcribed (muted).
     args.lyrics (optional): "line" while a song lyric is on screen, "gap" for the moment after
     one, before it is known whether the song carries on; None otherwise.
+    args.previews_yield (optional): callable; while it returns true previews come less often,
+    because the Spanish is waiting for the graphics chip they share.
     args.lyrics_taken (optional): called, through tx, once what was said before a song is out.
     """
     preroll, preroll_n = deque(), 0
@@ -857,16 +893,21 @@ def run(source, args, tx, on_level=None, detector=None):
     held = []     # audio from a gap after a lyric: speech if the lyrics don't come back
     in_song = False
 
-    def finish(trim_silence):
-        nonlocal buf, n_buf, in_speech, silence
+    def line_audio(trim_silence):
+        """The audio of the current line if it ends here, or None when there is nothing to transcribe."""
         audio = np.concatenate(buf)
-        cut = int(max(0.0, trim_silence - 0.3) * SR)  # keep 0.3 s of tail
+        cut = round(max(0.0, trim_silence - TAIL_SECONDS) * SR)
         audio = audio[: len(audio) - cut] if cut < len(audio) else audio
         # A forced cut that lands in a pause leaves only silence behind. Given silence,
         # Whisper can write the context again, so that piece is not transcribed.
         silent_tail = cont and sum(len(c) for c in buf if dbfs(c) > args.threshold_db) \
             < args.min_speech * SR
-        if len(audio) >= 0.5 * SR and not silent_tail:  # ignore blips
+        return audio if len(audio) >= 0.5 * SR and not silent_tail else None  # ignore blips
+
+    def finish(trim_silence):
+        nonlocal buf, n_buf, in_speech, silence
+        audio = line_audio(trim_silence)
+        if audio is not None:
             tx.tail = trim_silence
             tx.submit_final(uid, audio, cont)
         buf, n_buf, in_speech, silence = [], 0, False, 0.0
@@ -879,6 +920,10 @@ def run(source, args, tx, on_level=None, detector=None):
                 buf, getattr(args, "band_gap_db", 6.0), getattr(args, "band_min_level_db", -32.0)):
             return bm, min(grace, 1.0)
         return lim, grace
+
+    def preview_every():
+        yielding = getattr(args, "previews_yield", None)
+        return max(args.partial_every, YIELD_EVERY) if yielding and yielding() else args.partial_every
 
     def forced_cut(lim, grace):
         """
@@ -937,12 +982,20 @@ def run(source, args, tx, on_level=None, detector=None):
         else:
             buf.append(chunk)
             n_buf += len(chunk)
-            silence = 0.0 if loud else silence + dur
+            before, silence = silence, 0.0 if loud else silence + dur
             if silence >= args.hangover:
                 finish(silence)
             elif n_buf / SR >= limits()[0] and forced_cut(*limits()):
                 pass  # a long run-on was cut (see forced_cut)
-            elif time.time() - last_partial >= args.partial_every:
+            elif silence:
+                # No preview now: it would hold up the line if this pause ends it. Once the tail a line
+                # keeps has been heard, the line is complete, so it can be transcribed before that is known.
+                if before < TAIL_SECONDS - 1e-6 <= silence and hasattr(tx, "submit_ahead"):
+                    audio = line_audio(silence)
+                    if audio is not None:
+                        tx.submit_ahead(uid, audio)
+                        last_partial = time.time()
+            elif time.time() - last_partial >= preview_every():
                 tx.submit_partial(uid, np.concatenate(buf))
                 last_partial = time.time()
 

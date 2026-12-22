@@ -324,7 +324,110 @@ def test_english_first():
     print("ok  English first")
 
 
+def test_needs_gpu():
+    """Previews give way only to a translator on the graphics chip, and only while it has work."""
+    import threading
+    go = threading.Event()
+
+    class Slow(Stub):
+        shares_gpu = True
+
+        def translate(self, text, context=(), glossary=""):
+            go.wait(3)
+            return "ES"
+
+    for tr, expected in ((Slow(), True), (Stub(), False)):
+        done = []
+        w = translate.TranslationWorker(tr, lambda: "", lambda *a: done.append(a))
+        assert not w.needs_gpu()
+        w.submit(1, [1], "Hello.")
+        assert w.needs_gpu() is expected
+        go.set()
+        assert wait_for(lambda: done and not w.needs_gpu())
+        go.clear()
+        w.close()
+    assert translate.MlxLlmTranslator.shares_gpu and not translate.MarianTranslator.shares_gpu
+    print("ok  previews give way to Spanish")
+
+
+def test_prompt_memory():
+    """A tiny random model: keeping the read prompt gives the same words, and reads far less."""
+    try:
+        import mlx.core as mx
+        mx.set_default_device(mx.cpu)
+        import mlx_lm
+        from mlx_lm.models import gemma3_text, qwen2
+        from mlx_lm.sample_utils import make_logits_processors
+        from mlx_lm.tokenizer_utils import TokenizerWrapper
+    except ImportError:
+        print("skipped  prompt memory (mlx-lm is not installed)")
+        return
+
+    class Tok:   # one token per character
+        bos_token, eos_token_id, chat_template = None, 0, "x"
+        clean_up_tokenization_spaces = False
+
+        def encode(self, text, add_special_tokens=True):
+            return [1 + ord(c) % 250 for c in text]
+
+        def decode(self, ids, **kw):
+            return "".join(chr(96 + i % 26) for i in ids)
+
+        def get_vocab(self):
+            return {}
+
+        def apply_chat_template(self, msgs, **kw):
+            return "".join(f"<{m['role']}>{m['content']}" for m in msgs) + "<a>"
+
+    mx.random.seed(3)
+    small = dict(hidden_size=32, num_hidden_layers=2, intermediate_size=64, num_attention_heads=2,
+                 rms_norm_eps=1e-5, vocab_size=256)
+    models = [qwen2.Model(qwen2.ModelArgs(model_type="qwen2", num_key_value_heads=2, **small)),
+              # Gemma forgets text beyond its window, and then nothing can be kept
+              *(gemma3_text.Model(gemma3_text.ModelArgs(
+                  model_type="gemma3_text", head_dim=16, num_key_value_heads=1, sliding_window=w,
+                  **{**small, "num_hidden_layers": 6})) for w in (64, 4000))]
+    real, read = mlx_lm.stream_generate, []
+    scores = []   # how likely the model found every word it knows, at every step
+
+    def counted(*a, prompt, **kw):
+        read.append(len(prompt))
+        for r in real(*a, prompt=prompt, **kw):
+            scores.append(r.logprobs)
+            yield r
+
+    lines = ["Good morning, church.", "Turn with me to Romans.", "Amen.", "Grace is not a license to sin.",
+             "And so Paul writes.", "Let us pray."]
+    mlx_lm.stream_generate = counted
+    try:
+        for mdl in models:
+            def run(keep):
+                tr = translate.MlxLlmTranslator("x")
+                tr.mdl, tr.tok = mdl, TokenizerWrapper(Tok())
+                tr._rep = make_logits_processors(repetition_penalty=1.1)
+                read.clear()
+                scores.clear()
+                got, ctx = [], []
+                for text in lines:
+                    if not keep:
+                        tr._kept = None
+                    got.append(tr._generate(tr.tok.apply_chat_template(tr._messages(text, ctx, "")), 48))
+                    ctx.append((text, "Hola " + text))
+                return got, list(read), mx.stack(scores)
+            (fresh, all_read, a), (kept, less_read, b) = run(False), run(True)
+            assert kept == fresh and mx.allclose(a, b, atol=1e-4).item(), (fresh, kept)
+            assert less_read[0] == all_read[0], less_read
+            if mdl is not models[1]:
+                assert max(less_read[1:]) < min(all_read) / 2, (all_read, less_read)
+            print("  read", all_read, "->", less_read)
+    finally:
+        mlx_lm.stream_generate = real
+    print("ok  prompt memory")
+
+
 if __name__ == "__main__":
     main()
+    test_needs_gpu()
+    test_prompt_memory()
     test_styles_and_thinking()
     test_english_first()

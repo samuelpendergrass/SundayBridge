@@ -65,6 +65,7 @@ def replay(clip, start, duration, cfg, fn, times=None):
             lines.append(ev["text"])
 
     tx = live.Transcriber(fn, emit)
+    tx.submit_ahead = lambda *a: None  # a head start changes when a line is ready, not what it says
     if times is not None:
         send = tx.submit_final
 

@@ -402,6 +402,7 @@ words, so only words the model repeated are shown. It grows but never shrinks or
 correction waits for the final text, which replaces it in place and turns it white. If the final text is
 empty (the music filter or another filter removed it) the preview is removed. The preview rate is
 "Live preview refresh" on the operator page: a shorter time shows words sooner and uses more of the Mac.
+While an LLM Spanish translation is running, previews come at most every 3 seconds, so the Spanish is not held up.
 
 ### Fixed reading position (server 1.13.0)
 
