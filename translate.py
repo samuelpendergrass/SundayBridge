@@ -27,6 +27,9 @@ afterwards. Terms that Marian leaves in English are also fixed afterwards.
 Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.7.0  Runaway output ("iiiiiiii", seen with Qwen 3B) is caught: retried once
+         without the script ban, then dropped so phones keep the English. A
+         light repetition penalty is used for every LLM.
   1.6.0  Newer LLM choices (Qwen3 4B, Gemma 3 4B): Qwen3's thinking mode is
          turned off and any <think> block is removed. A "conversational" prompt
          style asks for spoken Spanish as a live interpreter would say it.
@@ -47,7 +50,7 @@ Version history (newest first; bump __version__ on every change):
          sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.5.0"
+__version__ = "1.7.0"
 
 import re
 import sys
@@ -298,6 +301,17 @@ def foreign_token_ids(tok, vocab_size):
     return ids
 
 
+def is_degenerate(text):
+    """A runaway generation: one character or a short piece repeated over and over."""
+    t = re.sub(r"\s+", "", text or "")
+    if len(t) < 12:
+        return False
+    if re.search(r"(.)\1{7,}", t):          # "iiiiiiii"
+        return True
+    if re.search(r"(.{2,6})\1{5,}", t):     # "sísísísísísí"
+        return True
+    return len(set(t)) <= 3
+
 def clean_output(text):
     """Strip things a chatty model adds around the translation."""
     t = _THINK.sub("", text).strip()
@@ -381,6 +395,7 @@ class MlxLlmTranslator(Translator):
     def __init__(self, model=None, style="standard"):
         super().__init__(model)
         self.mdl = self.tok = None
+        self._rep = []
         self.style = style if style in STYLES else "standard"
 
     def load(self):
@@ -392,6 +407,11 @@ class MlxLlmTranslator(Translator):
             raise RuntimeError("The llm backend needs: pip install mlx-lm") from e
         self.mdl, self.tok = load(self.model)
         self._ban = self._make_ban()
+        try:   # a light repetition penalty keeps small models out of loops
+            from mlx_lm.sample_utils import make_logits_processors
+            self._rep = make_logits_processors(repetition_penalty=1.1)
+        except Exception:  # noqa: BLE001
+            self._rep = []
         self.translate("Good morning.")  # warm-up
 
     def _make_ban(self):
@@ -446,11 +466,26 @@ class MlxLlmTranslator(Translator):
         # Spanish is ~1.3x the tokens of English; leave generous headroom but
         # cap it so a runaway generation cannot stall the captions.
         limit = max(48, int(len(text.split()) * 4))
-        extra = {"logits_processors": [self._ban]} if getattr(self, "_ban", None) else {}
-        with self.lock:
-            out = generate(self.mdl, self.tok, prompt=prompt,
-                           max_tokens=limit, verbose=False, **extra)
+        out = self._generate(prompt, limit, ban=True)
+        if is_degenerate(out):
+            # Seen with Qwen 3B: "iiiiiiii...". Try once more without the script
+            # ban; if that is no better, show nothing (phones keep the English).
+            print(f"\n[translate] runaway output, retrying: {out[:60]!r}", file=sys.stderr)
+            out = self._generate(prompt, limit, ban=False)
+            if is_degenerate(out):
+                print(f"\n[translate] runaway output again, line skipped: {out[:60]!r}",
+                      file=sys.stderr)
+                return ""
         return guard_script(clean_output(out), self._log_drop)
+
+    def _generate(self, prompt, limit, ban=True):
+        from mlx_lm import generate
+        procs = list(self._rep)
+        if ban and getattr(self, "_ban", None):
+            procs.append(self._ban)
+        with self.lock:
+            return generate(self.mdl, self.tok, prompt=prompt, max_tokens=limit,
+                            verbose=False, **({"logits_processors": procs} if procs else {}))
 
     @staticmethod
     def _log_drop(text):

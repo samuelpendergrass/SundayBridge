@@ -40,6 +40,7 @@ def wait_for(cond, secs=3):
 def main():
     test_guard_script()
     test_foreign_token_ids()
+    test_degenerate()
     test_styles_and_thinking()
     translate.make_translator = lambda backend, model=None, style="standard": Stub(model)
     import server
@@ -292,6 +293,15 @@ def test_styles_and_thinking():
     assert plain == translate.SYSTEM_PROMPT and chat.endswith(translate.CONVERSATIONAL_PROMPT)
     assert translate.MlxLlmTranslator("x", "bogus").style == "standard"
     print("ok  prompt styles and Qwen3 thinking")
+
+
+
+def test_degenerate():
+    from translate import is_degenerate
+    assert is_degenerate("iiiiiiiiiiiiiiiiiiiiiiii")
+    assert is_degenerate("sísísísísísísí")
+    assert not is_degenerate("Dios es amor, y su gracia es suficiente.")
+    assert not is_degenerate("¡Amén! ¡Amén!")
 
 
 if __name__ == "__main__":
