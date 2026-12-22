@@ -69,6 +69,16 @@ input[type=range]{accent-color:#7b2ff0}
 .logobox{width:150px;height:66px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);border-radius:8px}
 .logobox img{max-width:140px;max-height:58px;display:none}
 details summary{cursor:pointer;font-weight:600;padding:6px 0}
+details.group{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+details.group>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:12px 14px;font-weight:400}
+details.group>summary::-webkit-details-marker{display:none}
+details.group>summary::before{content:"";flex:none;width:7px;height:7px;border-right:2px solid var(--dim);border-bottom:2px solid var(--dim);transform:rotate(-45deg);transition:transform .15s}
+details.group[open]>summary::before{transform:rotate(45deg)}
+details.group>summary span{display:flex;flex-direction:column;gap:2px}
+details.group>summary b{font-weight:600;font-size:15px}
+details.group>summary small{color:var(--dim);font-size:12px}
+details.group>summary:hover{background:#ffffff0d;border-radius:10px}
+.groupBody{display:flex;flex-direction:column;gap:12px;padding:0 12px 12px}
 #dropped{max-height:220px;overflow:auto}
 #dropped div{padding:5px 0;border-bottom:1px solid #ffffff14}
 #dropped small{display:block;color:var(--dim)}
@@ -120,6 +130,12 @@ def _toggle(key, label, note, options, extra=""):
 def _area(key, *parts):
     title = dict(AREAS)[key]
     return f'<div class="area" data-area="{key}"><h1>{title}</h1>{"".join(parts)}</div>'
+
+
+def _group(key, title, desc, *boxes):
+    """A collapsible panel of related boxes. Closed at first; the app remembers which are open."""
+    return (f'<details class="group" data-group="{key}"><summary><span><b>{title}</b><small>{desc}</small></span></summary>'
+            f'<div class="groupBody">{"".join(boxes)}</div></details>')
 
 
 def _box(title, *parts, ident=""):
@@ -285,6 +301,7 @@ SCHEDULE = _area(
 ADVANCED = _area(
     "advanced",
     '<div class="hint">Most changes save by themselves and apply right away.</div>',
+    _group("profile", "Settings profile", "Save, apply or go back to a set of these settings.",
     _box("Settings profile",
          '<div class="hint">A saved set of the sound detection, line length, music and filter settings. <em>Apply</em> switches '
          'to the chosen set; <em>Recommended</em> is the tested starting point. Input, models, word lists, translation and '
@@ -293,7 +310,8 @@ ADVANCED = _area(
          '<div class="row"><select id="profSel" aria-label="Profile"></select><button class="btn" id="bProfApply">Apply</button>'
          '<button class="btn" id="bProfDel">Delete</button></div>'
          '<div class="row"><input type="text" id="profName" maxlength="40" placeholder="Name, e.g. Slow speaker" aria-label="New profile name">'
-         '<button class="btn" id="bProfSave">Save current settings</button></div>'),
+         '<button class="btn" id="bProfSave">Save current settings</button></div>')),
+    _group("sound", "Sound and timing", "Music and voice detection, and when lines are cut.",
     _box("Music detection",
          '<div class="hint">Music never goes quiet, so the program watches the last 3 seconds. When the quietest moments are '
          'almost as loud as the rest, a band is playing. Then lines are cut shorter and low-confidence text is dropped. '
@@ -334,7 +352,8 @@ ADVANCED = _area(
                 "quietest spot and cuts there, so words are not split.", _number("cut_search", 0, 8, 0.5)),
          _field("Wait past the limit for a real pause (s)", "Lines may run this much longer than the limit if a pause is "
                 "about to come. 0 = cut right at the limit. Over music this wait is capped at 1 s.", _number("cut_grace", 0, 6, 0.5)),
-         "</details>"),
+         "</details>")),
+    _group("words", "Transcription and translation", "Speech model, vocabulary and Spanish.",
     _box("Transcription",
          _field("Model", "The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small "
                 "and base are lighter but make more mistakes. A new one is downloaded the first time.",
@@ -366,7 +385,8 @@ ADVANCED = _area(
                 '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
          _check("translate_group", "Retranslate the whole sentence when a line continues",
                 "When a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish may change. "
-                "Only used when Spanish line breaks (under Appearance) is Natural.")),
+                "Only used when Spanish line breaks (under Appearance) is Natural."))),
+    _group("filters", "Filters and clean-up", "Corrections, hallucination filters, and what was filtered out.",
     _box("Text clean-up",
          _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored.",
                 '<textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>'),
@@ -398,7 +418,7 @@ ADVANCED = _area(
          "</details>"),
     _box("Filtered out (viewers never see these)",
          '<div class="hint">Text the filters removed, with the reason. If real speech shows up here, loosen the filter named.</div>'
-         '<div id="dropped"></div><div class="row"><button class="btn" id="bDropClear">Clear list</button></div>'))
+         '<div id="dropped"></div><div class="row"><button class="btn" id="bDropClear">Clear list</button></div>')))
 
 ABOUT = _area(
     "about",
@@ -417,6 +437,13 @@ HTML = ('<section class="page" id="set"><nav id="side" aria-label="Settings area
         + APPEARANCE + AUDIO + LYRICS + PLANNING + SCHEDULE + LINK + CAMPUSES + ADVANCED + ABOUT + "</div></section>")
 
 JS = r"""
+  // ---- Advanced settings panels: remember which are open --------------------
+  document.querySelectorAll('details.group').forEach(function(d){
+    var k='sbGroup.'+d.dataset.group;
+    try{if(localStorage.getItem(k)==='1')d.open=true;}catch(e){}
+    d.addEventListener('toggle',function(){try{localStorage.setItem(k,d.open?'1':'0');}catch(e){}});
+  });
+
   // ---- the gear menu and the side panel -----------------------------------
   var area='appearance';
   function each(sel,fn){Array.prototype.forEach.call(document.querySelectorAll(sel),fn)}
