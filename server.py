@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.64.0 "Show rows sooner" (Phone page, off by default): a full English row turns white after one preview, not
+         two. The last two words heard are held back, and a row is corrected in place if later text differs.
   1.63.0 "Text cleanup", a list under Filters and cleanup; Always correct moved to Vocabulary. Cleanup rules
          change what people read, and the Spanish translated from it, but Whisper never sees them. Always correct feeds the previous line given to
          Whisper, so a matter of style there (Jesus's => Jesus') could change what it wrote next. The captions
@@ -189,7 +191,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.63.0"
+__version__ = "1.64.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -293,6 +295,7 @@ DEFAULTS = {
     # viewers
     "show_guess": False,
     "row_words": 8,  # about how many words go in each English row on phones; display only
+    "early_rows": False,  # a full English row shows after one preview instead of two, and may be corrected
     "show_guess_es": True,  # the purple "…" on Spanish phones while someone is speaking
     "lyrics_on": True,  # the dashboard switch
     "lyrics_host": "", "lyrics_track": "", "lyrics_track_es": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
@@ -335,7 +338,7 @@ SPEC = {
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_style": ("choice", list(translate.STYLES)), "translate_glossary": ("str",),
     "translate_group": ("bool",), "english_first": ("bool",), "spanish_breaks": ("choice", ["natural", "chunks", "rows"]),
-    "row_words": ("num", 3, 10), "show_guess": ("bool",), "show_guess_es": ("bool",),
+    "row_words": ("num", 3, 10), "early_rows": ("bool",), "show_guess": ("bool",), "show_guess_es": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
     "lyrics_on": ("bool",), "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
@@ -693,7 +696,7 @@ class Engine:
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
             "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "show_guess_es": bool(d["show_guess_es"]), "pause_label": d["pause_label"].strip() or " ",
             "translate": d["translate"] != "off" and not self.trans_failed,
-            "spanish_breaks": d["spanish_breaks"], "row_words": int(d["row_words"]),
+            "spanish_breaks": d["spanish_breaks"], "row_words": int(d["row_words"]), "early_rows": bool(d["early_rows"]),
             "short_rows": d["row_words"] <= 6})  # for a phone page older than "row_words"
 
     def _set_state(self, state, error=""):
@@ -1855,7 +1858,7 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
     r.p.className=(es&&!r.es)?'wait':'';  // English, dimmed: the Spanish did not come
   }
   // Short rows (about 8 words), cut left to right so a finished row never changes while the line grows.
-  var MAXW=8,enWords=MAXW,MINW=3,GUESSW=10,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
+  var MAXW=8,enWords=MAXW,early=false,MINW=3,GUESSW=10,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
   function wnorm(w){return w.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f']/g,'')}
   function rowMax(es){return es?MAXW:enWords}                   // "English row length"
   function rowBreak(es){return rowMax(es)<7?3:4}                // a comma or an "and" can end a row this long
@@ -1972,7 +1975,26 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
   function unshown(id,words){
     if(!carry||id!==carry.id)return words;
     var k=agreed(carry.words,words);
+    if(carry.p&&k<carry.words.length&&words.length>k){         // early rows: the end of the line before was misheard
+      setWords(carry.p,carry.line.concat(carry.words),carry.line.concat(carry.words.slice(0,k)),true);
+      carry.words=carry.words.slice(0,k);
+      return words.slice(k);
+    }
     return (k>=2||k===carry.words.length)?words.slice(k):words;
+  }
+  // "Show rows sooner": rows shown after a single preview can turn out wrong, so they are corrected in place.
+  // While the wording holds, each row keeps its words; if it changed, the line is laid out again.
+  var HOLD=2;                                                  // the last words of a preview are the likeliest to change
+  function setWords(p,had,words,done){
+    if(p.children.length&&words.length>=had.length&&agreed(had,words)===had.length){
+      var at=0;
+      Array.prototype.forEach.call(p.children,function(d){
+        var n=d.textContent.split(' ').length,t=words.slice(at,at+n).join(' ');
+        if(d.textContent!==t)d.textContent=t;                  // a capital or a comma
+        at+=n;
+      });
+      if(words.length>at)commitRows(p,words.slice(at),done);
+    }else renderRows(p,words,p.children.length,rowsOf(words,done));
   }
   function getProv(id){return provs[id]||(provs[id]={id:id,p:null,prev:null,conf:0,cw:[]})}
   function dropProv(id){var q=provs[id];if(q&&q.p&&q.p.parentNode)q.p.parentNode.removeChild(q.p);delete provs[id]}
@@ -2035,7 +2057,7 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
       showDots=ev.show_guess_es!==false;
       if(!((ev.translate&&lang==='es')?showDots:showGuess))part.textContent='';
       live=!!ev.live;
-      canTr=!!ev.translate;breaks=ev.spanish_breaks||'natural';enWords=ev.row_words||(ev.short_rows?5:MAXW);langBtn();paintAll();
+      canTr=!!ev.translate;breaks=ev.spanish_breaks||'natural';enWords=ev.row_words||(ev.short_rows?5:MAXW);early=!!ev.early_rows;langBtn();paintAll();
       brand(ev);
       music.textContent=(ev.pause_label||'').trim();
       music.style.display=ev.paused&&music.textContent?'block':'none';
@@ -2050,7 +2072,15 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
       if(ev.id!=null&&ev.id<guessId)return;
       guessId=ev.id||0;
       var pv=getProv(ev.id),k=pv.prev?agreed(pv.prev,words):0;pv.prev=words;
-      if(k>pv.conf){                                            // only grow; a correction waits for the final
+      if(early){
+        var er=doneRows(words.slice(0,Math.max(k,words.length-HOLD))),en=0;
+        er.forEach(function(r){en+=r.length});
+        if(en&&(en>=pv.cw.length||agreed(pv.cw,words)<en)){     // a shorter preview only takes away words it corrects
+          if(!pv.p){pv.p=document.createElement('p');log.appendChild(pv.p);refreshIdle()}
+          setWords(pv.p,pv.cw,words.slice(0,en),false);
+          pv.cw=words.slice(0,en);
+        }
+      }else if(k>pv.conf){                                      // only grow; a correction waits for the final
         pv.conf=k;
         var dr=doneRows(words.slice(0,k)),n=0;
         dr.forEach(function(r){n+=r.length});
@@ -2087,12 +2117,16 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
         var r=row(ev.seq);r.p=p;r.animFrom=0;r.en=ev.text;r.cont=!!ev.cont;p.dataset.seq=ev.seq;
         var all=(ev.text||'').split(/\s+/).filter(Boolean),fw=unshown(ev.id,all),over=[];
         if(((pv2&&pv2.p)||fw.length<all.length)&&!(canTr&&lang==='es')){   // rows already white stay; only the rest is added
-          var cw=pv2?pv2.cw:[],rest=restAfter(cw,fw);
-          if(rest.length)commitRows(p,rest,true);
-          r.key='en|'+enWords+'|'+ev.text;
+          var cw=pv2?pv2.cw:[];
           over=overflow(cw,fw);
+          if(early)setWords(p,cw,fw.concat(over),true);
+          else{
+            var rest=restAfter(cw,fw);
+            if(rest.length)commitRows(p,rest,true);
+          }
+          r.key='en|'+enWords+'|'+ev.text;
         }
-        carry=over.length?{id:ev.id+1,words:over}:null;
+        carry=over.length?{id:ev.id+1,words:over,p:early?p:null,line:fw}:null;
         if(pv2)delete provs[ev.id];
         paint(r);
         if(canTr&&!r.done)setTimeout(function(){    // Spanish never came: show the English
@@ -2354,6 +2388,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>English row length (words)</label>
       <div class="note">Changes only how the text looks: about how many words go in each row on phones. Fewer = shorter rows that are easier to follow while listening. The model hears the same audio, so accuracy stays the same. 8 is the usual. Español rows change only when Español line breaks is Match English rows.</div>
       <input type="number" data-k="row_words" min="3" max="10" step="1">
+      <label class="sw"><input type="checkbox" data-k="early_rows"> Show English rows sooner</label>
+      <div class="note">A full row appears after one live preview instead of two that agree. The last two words heard are held back, and a row is corrected in place if the finished line differs, so white words can change after they appear. Finished lines and Español are the same either way. Shorter rows fill up sooner.</div>
 
       <details>
         <summary>More: pauses and timing</summary>
