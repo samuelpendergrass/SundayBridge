@@ -24,7 +24,7 @@ Version history (newest first; bump __version__ below on every change):
          change what people read, and the Spanish translated from it, but Whisper never sees them. Always correct feeds the previous line given to
          Whisper, so a matter of style there (Jesus's => Jesus') could change what it wrote next. The captions
          log keeps what Whisper wrote ("heard") when either list changed a line. "English row length" (3 to 10
-         words) replaces the short rows switch. Settings that strongly affect caption delay are marked.
+         words) replaces the short rows switch. Settings that strongly affect latency are marked with a stopwatch.
   1.62.1 Always correct: a rule with an apostrophe works whether it is typed straight or curly (a Mac types
          curly ones by itself), and a rule in small letters keeps a capital it finds (Jesus's -> Jesus').
   1.62.0 Settings: "Translation model" is a menu (usual, Qwen 7B, Qwen 3B) instead of a text box.
@@ -213,6 +213,7 @@ import numpy as np
 
 import live
 import app_page
+import app_settings
 import paths
 import guide
 import relay_setup
@@ -2160,7 +2161,7 @@ button:disabled{opacity:.4;cursor:default}
 .chans button{min-width:44px;padding:6px 0}
 .chans button.on{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
 .note{font-size:12px;color:var(--dim);margin-top:4px}
-.delay{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:4px;font-size:11px;font-weight:600;color:#0b1a2b;background:#8fc7ff}
+.latency{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 7px;border-radius:4px;font-size:11px;font-weight:600;vertical-align:1px;color:#0b1a2b;background:#8fc7ff}
 details{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
 summary{cursor:pointer;font-size:13px;color:var(--dim);padding:4px 0}
 #mfill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dim);transition:width .15s linear}
@@ -2345,10 +2346,10 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card">
       <h2>Sentence detection (applies instantly)</h2>
-      <label>Longest sentence before a forced cut (s) <span class="delay">Big effect on delay</span></label>
+      <label>Longest sentence before a forced cut (s)__LATENCY__</label>
       <div class="note">Changes the audio the model hears. Speech with no pause is cut and transcribed after about this long. Shorter: finished English and Español arrive sooner, in smaller pieces, but the model hears less at a time, so accuracy can drop. To change only how the text looks, use English row length (below).</div>
       <input type="number" data-k="max_utt" min="3" max="30" step="1">
-      <label>Longest line while music plays under the speaker (s) <span class="delay">Big effect on delay</span></label>
+      <label>Longest line while music plays under the speaker (s)__LATENCY__</label>
       <div class="note">Changes the audio the model hears. The same limit, used only while music is detected, because a band gives no pauses to cut on. 0 = use the limit above.</div>
       <input type="number" data-k="band_max_utt" min="0" max="30" step="0.5">
       <label>English row length (words)</label>
@@ -2357,7 +2358,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
       <details>
         <summary>More: pauses and timing</summary>
-        <label>Pause that ends a sentence (s) <span class="delay">Big effect on delay</span></label>
+        <label>Pause that ends a sentence (s)__LATENCY__</label>
         <div class="note">Changes the audio the model hears. How long it must be quiet before a sentence counts as finished. A pause even slightly shorter than this is missed, and the line runs on to the next long enough pause or the forced cut. So a change of 0.1 can bring finished captions a second or more sooner or later. Shorter: captions arrive sooner, but a breath can split a sentence, which can lower accuracy.</div>
         <input type="number" data-k="hangover" min="0.2" max="3" step="0.1">
         <label>Lead-in kept before speech (s)</label>
@@ -2369,7 +2370,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <label class="sw"><input type="checkbox" data-k="show_guess"> Show guessed words (purple) on English phones</label>
         <label class="sw"><input type="checkbox" data-k="show_guess_es"> Show &ldquo;&hellip;&rdquo; (purple) on Español phones while someone speaks</label>
         <div class="note">Off: phones show only white text. On: unconfirmed words also appear in purple below it, and may change.</div>
-        <label>Live preview refresh (s) <span class="delay">Big effect on delay</span></label>
+        <label>Live preview refresh (s)__LATENCY__</label>
         <div class="note">Does not change how sentences are cut or transcribed. How often the app takes an early look at a sentence still being spoken. Shorter: English words appear sooner and fewer at a time, for more computer work. Longer: more words land at once. While an LLM Español translation is running, at most every 3 seconds.</div>
         <input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
         <label>Forced cut looks back for a pause (s)</label>
@@ -2383,7 +2384,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card">
       <h2>Transcription</h2>
-      <label>Model <span class="delay">Big effect on delay</span></label>
+      <label>Model__LATENCY__</label>
       <input type="text" data-k="model" list="models">
       <datalist id="models">
         <option value="mlx-community/whisper-large-v3-turbo">
@@ -2409,14 +2410,14 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card">
       <h2>Español translation</h2>
-      <label>Translator <span class="delay">Big effect on Español delay</span></label>
+      <label>Translator__LATENCY_ES__</label>
       <div class="note">Turns the captions into Español on this computer. Marian is quick and literal. LLM reads more naturally but is slower and needs much more memory. A change needs a restart.</div>
       <select data-k="translate">
         <option value="off">Off (English only)</option>
         <option value="marian">Marian: small and fast</option>
         <option value="llm">LLM (MLX): more natural</option>
       </select>
-      <label>Model <span class="delay">Big effect on Español delay</span></label>
+      <label>Model__LATENCY_ES__</label>
       <div class="note">Which LLM to use when Translator is LLM. Qwen 3B is lighter and faster. A change needs a restart.</div>
       <select data-k="translate_model"><option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Español, about 3 GB (to test)</option><option value="mlx-community/Qwen3-1.7B-4bit">Qwen3 1.7B: fastest LLM, about 1 GB (to test)</option></select>
       <label>Español style</label>
@@ -2992,6 +2993,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 </body>
 </html>
 """
+OPERATOR_HTML = OPERATOR_HTML.replace("__LATENCY__", app_settings.latency()).replace(
+    "__LATENCY_ES__", app_settings.latency(spanish=True))
 
 
 # --------------------------------------------------------------------------
