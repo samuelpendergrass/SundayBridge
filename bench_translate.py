@@ -4,8 +4,8 @@ Compare the Spanish translation backends on your own sentences.
 
 Usage:
   python bench_translate.py                       # built-in sample sentences
-  python bench_translate.py --from-log            # last 30 finals in transcript.jsonl
-  python bench_translate.py --from-log --n 60 --log transcript.jsonl
+  python bench_translate.py --from-log            # last 30 finals in the service logs
+  python bench_translate.py --from-log --n 60 --log FILE.captions.jsonl
   python bench_translate.py --text sermon.txt     # one sentence per line
   python bench_translate.py --llm-model mlx-community/Qwen2.5-3B-Instruct-4bit
   python bench_translate.py --backends llm        # only one backend
@@ -32,6 +32,7 @@ import time
 
 from translate import BACKENDS, DEFAULT_MODELS, GroupTracker, join_texts, make_translator
 import paths
+import service_log
 
 SAMPLES = [
     "Good morning, church. It is so good to see you all here today.",
@@ -49,17 +50,18 @@ SAMPLES = [
 ]
 
 
-def load_from_log(path, n):
+def load_from_log(files, n):
     """Last n finals as (text, cut_off) pairs; cut_off is live.py's "cont" mark."""
     out = []
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            try:
-                ev = json.loads(line)
-            except ValueError:
-                continue
-            if ev.get("type") == "final" and ev.get("text"):
-                out.append((ev["text"], bool(ev.get("cont"))))
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if ev.get("type") == "final" and ev.get("text"):
+                    out.append((ev["text"], bool(ev.get("cont"))))
     return out[-n:]
 
 
@@ -68,7 +70,7 @@ def main():
     ap.add_argument("--backends", nargs="*", default=list(BACKENDS),
                     choices=BACKENDS)
     ap.add_argument("--from-log", action="store_true")
-    ap.add_argument("--log", default=str(paths.data_dir() / "transcript.jsonl"))
+    ap.add_argument("--log", help="a captions file (default: every service logged on this Mac)")
     ap.add_argument("--n", type=int, default=30)
     ap.add_argument("--text", help="text file, one sentence per line")
     ap.add_argument("--marian-model", default=DEFAULT_MODELS["marian"])
@@ -81,7 +83,7 @@ def main():
     args = ap.parse_args()
 
     if args.from_log:
-        pairs = load_from_log(args.log, args.n)
+        pairs = load_from_log([args.log] if args.log else service_log.files_kept(paths.data_dir()), args.n)
     elif args.text:
         with open(args.text, encoding="utf-8") as f:
             pairs = [(s.strip(), False) for s in f if s.strip()]

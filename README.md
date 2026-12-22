@@ -59,7 +59,7 @@ On an 8 GB Mac use a 3B model for `llm`:
 
 ```bash
 python bench_translate.py                      # 12 built-in sermon-style sentences
-python bench_translate.py --from-log --n 40    # your real sentences from transcript.jsonl
+python bench_translate.py --from-log --n 40    # your real sentences from the service logs
 ```
 
 It prints each sentence with both Spanish versions and the time each took, then
@@ -90,7 +90,7 @@ see "…" while the preview is running.
   closure of a consonant ("Testa|ment") looks the same, and a cut there clips the
   word. The audio after the cut starts the next line.
 - **Continuing lines:** a line that comes from a forced cut is marked as continuing
-  the one above (`"cont": true` in `transcript.jsonl`); a line that starts in lower
+  the one above (`"cont": true` in the captions log); a line that starts in lower
   case or with "..." counts too. The Spanish then follows the whole sentence: the
   continuing line is hidden in Spanish mode and the Spanish above it is
   retranslated from the full sentence (the seam is cleaned up: Whisper's full stop
@@ -226,8 +226,8 @@ The same server with a menu bar icon and its own window. In the project folder, 
 - Closing the window keeps captions running. Quit from the menu bar; it asks first while live.
 - The dashboard shows Spanish beside the English when translation is on. Stop is there only for captions
   started by hand; scheduled captions end on their own.
-- Finished captions, their Spanish and anything filtered out are kept in `transcript.jsonl` for
-  debugging. Song lyrics are not logged.
+- Finished captions, their Spanish and anything filtered out are logged for each service (see Services,
+  below). Song lyrics are not logged.
 - "Start at login" is in the menu bar and takes effect at the next login.
 - Operator controls work on this Mac only. To use the operator page from another computer, run
   `server.py` instead.
@@ -254,10 +254,33 @@ console, and tests the connection (server 1.38.0).
 
 ## Where the data is (server 1.52.0)
 
-On a Mac, `settings.json`, `relay.json`, the pictures, `pco_times.json` and `transcript.jsonl` are in
+On a Mac, `settings.json`, `relay.json`, the pictures, `pco_times.json` and the `services` folder are in
 `~/Library/Application Support/SundayBridge`. The first start copies them there from the project folder
 and leaves the originals alone. Where this file says they are beside the code, look there instead;
 a `relay-CAMPUS.json` written for another Mac is there too.
+
+## Services: caption logs and viewers (server 1.65.0)
+
+The **Services** page lists each service with its captions, Español and viewers. View opens the captions;
+Download saves them as text, with the Spanish under each line. When captions end, the window offers the
+log, and waits until any service that follows is over.
+
+- One Planning Center service time is one log, even when captions run on between two services. A weekly
+  time is one log, and so is each run started by hand.
+- Phones are counted every 15 seconds. For a Planning Center service only the time from its start to its
+  end counts. Nothing is counted while the public link is down.
+- **Per service** is the average of the services' averages. **Per week** adds up the services from Monday to
+  Sunday; **Combined** adds up every campus. Someone at two services counts twice. A week is averaged once
+  it is over. Captions started by hand are listed but not averaged.
+- The files are in the data folder's `services` folder. `transcript.jsonl`, the single log used before, is
+  no longer added to; it is split up once and listed as "Earlier captions", without viewer numbers.
+
+**All campuses:** a Mac sends each finished service to its own relay with its campus key, without the
+filtered-out text. The relay keeps it in `/var/lib/captions-relay/CAMPUS` on the droplet (`ID.json` for the
+service and its viewers minute by minute, `ID.captions.json` for the captions), which only root can read;
+no web page shows it. A Mac with the droplet's SSH key reads every campus's from there. This needs
+**Set up this campus** once, outside every campus's services; services logged before that are sent then.
+Removing a campus leaves its logs on the droplet.
 
 ## The packaged app (unsigned test build)
 

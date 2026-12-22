@@ -20,6 +20,10 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.65.0 Services: each service has its own log of captions, Español and viewers, on a new Services page, with
+         average viewers by campus and combined, and a download offered when a service ends (service_log.py).
+         transcript.jsonl is no longer added to; what it holds is listed as earlier captions. Seeing other
+         campuses needs "Set up this campus" once.
   1.64.0 "Show rows sooner" (Phone page, off by default): a full English row turns white after one preview, not
          two. The last two words heard are held back, and a row is corrected in place if later text differs.
   1.63.0 "Text cleanup", a list under Filters and cleanup; Always correct moved to Vocabulary. Cleanup rules
@@ -191,7 +195,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.64.0"
+__version__ = "1.65.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -229,6 +233,7 @@ import lyrics
 import planning
 import push
 import schedule
+import service_log
 import gpu
 import translate
 
@@ -671,7 +676,14 @@ class Engine:
         self._last_level_t = 0.0
         self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
         self._rules = {}  # setting -> (its text, the rules read from it)
-        self.logf = open(logpath or paths.data_dir() / "transcript.jsonl", "a", encoding="utf-8")
+        self.record = lambda rec: None  # the service log (service_log.py), set by App
+        self.logf = open(logpath, "a", encoding="utf-8") if logpath else None  # one plain file, for tests
+
+    def _log(self, rec):
+        if self.logf:
+            self.logf.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            self.logf.flush()
+        self.record(rec)
 
     # ---- status -----------------------------------------------------------
     def snapshot(self):
@@ -920,8 +932,7 @@ class Engine:
 
     def _report_drop(self, text, reason):
         ev = {"type": "dropped", "text": text[:200], "reason": reason, "t": time.time()}
-        self.logf.write(json.dumps(ev, ensure_ascii=False) + "\n")  # kept for debugging
-        self.logf.flush()
+        self._log(ev)  # kept for debugging
         self.op_hub.publish(ev)
 
     def _fix(self, text, key="corrections"):
@@ -966,13 +977,12 @@ class Engine:
         ops = [o for _, o in keys]
         heard = self._heard.get(ops[-1])  # for a sentence over several lines, its newest one
         # lag: the model's own time. delay: from the words being heard to the Spanish (what viewers feel).
-        rec = {"type": "translation", "text": en, "es": es, "revised": revised, "lag": round(secs, 2),
+        rec = {"type": "translation", "keys": ops, "text": en, "es": es, "revised": revised, "lag": round(secs, 2),
                "model": getattr(self.trans.tr, "model", "") if self.trans else "",
                "style": self.s.d["translate_style"], "t": time.time()}
         if heard is not None:
             rec["delay"] = round(time.time() - heard, 2)
-        self.logf.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        self.logf.flush()
+        self._log(rec)
         ev = {"type": "translation", "text": en, "es": es, "seq": ops[0], "keys": ops,
               "revised": revised, "lag": round(secs, 2)}
         if heard is not None:
@@ -997,15 +1007,14 @@ class Engine:
         publish = bool(self.s.d["publish"])
         if ev["type"] == "final" and text and hasattr(self.fn, "remember"):
             self.fn.remember(base)  # context for Whisper: the corrected text
-        if ev["type"] == "final" and text:
-            self.lags.append(ev["lag"])
-            rec = {**ev, "published": publish}
-            if fixed != heard or shown != base:
-                rec["heard"] = heard  # what Whisper wrote, before either list
-            self.logf.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            self.logf.flush()
         opev = dict(ev)
         self.op_hub.publish(opev)  # fills in opev["seq"] for finals
+        if ev["type"] == "final" and text:
+            self.lags.append(ev["lag"])
+            rec = {**opev, "published": publish}
+            if fixed != heard or shown != base:
+                rec["heard"] = heard  # what Whisper wrote, before either list
+            self._log(rec)
         if ev["type"] == "final" and text and "delay" in ev:
             self._heard[opev["seq"]] = time.time() - ev["delay"]
             while len(self._heard) > 50:
@@ -1075,6 +1084,8 @@ class App:
         self.words = words.Words(settings, Path(settings.path).parent, run=relay_setup.runner())
         self.sharing = sharing.Sharing(self, Path(settings.path).parent, clean, PROFILE_KEYS, sniff_image,
                                        MAX_LOGO, run=relay_setup.runner())
+        self.log = service_log.ServiceLog(self, Path(settings.path).parent, run=relay_setup.runner())
+        engine.record = self.log.record
         self.updater = updates.Updater(__version__, Path(settings.path).parent, engine, self.scheduler,
                                        paths.PACKAGED)
 
@@ -1117,7 +1128,7 @@ class App:
         """What the Mac app's menu needs; cheap enough to ask every second."""
         return {"settings": self.s.public(), "engine": self.engine.snapshot(),
                 "schedule": self.scheduler.info(), "public_url": self.relay_url,
-                "update": self.updater.status()["available"]}
+                "update": self.updater.status()["available"], "finished": [s["id"] for s in self.log.notice()]}
 
     def state(self):
         try:
@@ -1132,7 +1143,7 @@ class App:
                 "can_quit": bool(self.on_quit), "packaged": paths.PACKAGED, "login": self.login[0]() if self.login else None,
                 "update": self.updater.status(), "mic_problem": self.mic() if self.mic else "",
                 "schedule": self.scheduler.info(), "lyrics": self.lyrics.status(),
-                "devices": devices, "device_error": dev_err,
+                "devices": devices, "device_error": dev_err, "finished": self.log.notice(),
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
 
 
@@ -1302,6 +1313,47 @@ def transfer_action(app, body):
         raise ValueError(f"Couldn't read the file: {e.strerror or e}") from None
     app.pending_import = incoming
     return {"changes": transfer.changes(app, incoming), "from": incoming["from"], "made": incoming["made"]}
+
+
+def services_action(app, body, window):
+    """
+    The Services page. `window`: asked from the Mac app's own window, which saves a file through the
+    Mac's file window; a browser gets the text and downloads it itself.
+    """
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    act, days = body.get("action"), int(body.get("days") or 0)
+    host = str(app.s.d.get("droplet") or "") if app.local_key else ""
+    if host:
+        host = relay_setup.Setup.values({"host": host, "domain": "example.org", "name": "services"})[0]
+    if act == "put_away":
+        app.log.put_away([str(i) for i in body.get("ids") or []])
+        return {}
+    if act in ("captions", "save"):
+        campus, ident = str(body.get("campus") or ""), str(body.get("id") or "")
+        summary, lines, name = app.log.one(campus or app.log.campus_key(), ident, host)
+        if act == "captions":
+            return {"lines": lines, "too_long": bool(summary.get("too_long"))}
+        text = service_log.as_text(summary, lines, name)
+        title = re.sub(r'[^\w ,.&()-]+', " ", f"{summary['start'][:10]} {summary.get('title') or 'Captions'} {name}")
+        title = " ".join(title.split())[:120] + ".txt"
+        if not window:
+            app.log.put_away([ident])
+            return {"name": title, "text": text}
+        path = relay_setup.choose_new_file("Save the captions", title)
+        if path is None:
+            return {}
+        try:
+            Path(path).write_text(text, encoding="utf-8")
+        except OSError as e:
+            raise ValueError(f"Couldn't save the file: {e.strerror or e}") from None
+        app.log.put_away([ident])
+        return {"saved": path}
+    if act == "refresh" and host:
+        app.log.fetch_all(host)
+    elif act not in ("list", "refresh"):
+        raise ValueError("unknown action")
+    return {**app.log.view(days), "can_all": bool(host)}
 
 
 def pick_logo(app, kind="logo"):
@@ -1587,6 +1639,9 @@ def make_operator_handler(app):
                     return send_json(self, 200, transfer_action(app, body))
                 elif path == "/api/share":
                     return send_json(self, 200, sharing_action(app, body))
+                elif path == "/api/services":
+                    window = not self.headers.get("Authorization")  # signed in with the app's own cookie
+                    return send_json(self, 200, services_action(app, body, window))
                 elif path == "/api/words":
                     return send_json(self, 200, words_action(app, body))
                 elif path == "/api/update-check":
@@ -3074,6 +3129,7 @@ def start_services(app):
     connect_relay(app)
     app.words.start_thread()
     app.sharing.start_thread()
+    app.log.start_thread()
 
 
 def disconnect_relay(app):
@@ -3096,6 +3152,7 @@ def connect_relay(app, folder=None):
             app.relay_url = cfg[0].rstrip("/") + "/"
             app.words.wake.set()  # fetch this campus's shared words now
             app.sharing.wake.set()
+            app.log.wake.set()
             print(f"  Public   : {cfg[0]}\n")
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"relay.json can't be used ({e}); captions stay on this network.", file=sys.stderr)
@@ -3108,6 +3165,7 @@ def shut_down(app):
     app.lyrics.close()
     clear = app.scheduler.lines_to_clear()
     app.engine.stop()
+    app.log.close()
     if clear:
         app.pub_hub.publish({"type": "clear"})
         time.sleep(1.0)  # let it reach the phones and the public relay

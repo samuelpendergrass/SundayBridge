@@ -3,6 +3,7 @@ Runs ON THE DROPLET (deploy_relay.py calls it). Keeps one relay per campus.
 
 A campus is a settings file, /etc/captions-relay/NAME.env, holding its port and secret token.
 Each runs as captions-relay@NAME, and Caddy serves it at https://DOMAIN/NAME/.
+Its service logs are in /var/lib/captions-relay/NAME, readable by root only; removing a campus leaves them.
 
   python3 relay_host.py add NAME DOMAIN     add a campus (or reapply); prints its token as JSON
   python3 relay_host.py remove NAME DOMAIN
@@ -28,6 +29,8 @@ EnvironmentFile=/etc/captions-relay/%i.env
 ExecStart=/usr/bin/python3 /opt/captions/relay.py --port ${CAPTIONS_PORT}
 WorkingDirectory=/opt/captions
 DynamicUser=yes
+StateDirectory=captions-relay/%i
+StateDirectoryMode=0700
 Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=always
 RestartSec=2
