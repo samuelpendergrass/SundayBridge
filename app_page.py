@@ -1,5 +1,5 @@
 """
-SundayBridge, the Mac app's window: Dashboard, Schedule, Services and Settings, served at /app on the operator port.
+SundayBridge, the Mac app's window: Dashboard, Schedule (with past services) and Settings, served at /app on the operator port.
 It talks to the same /api addresses as the operator page, which stays for the detailed settings.
 Everything from Planning Center or the captions is put on the page as text, never as HTML.
 """
@@ -163,7 +163,13 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .foot .textlink{margin:0}
 .foot .pill:disabled{opacity:.4;cursor:default}
 #schedLine:empty,#logNote:empty{display:none}
-/* services: the numbers, and the log of each one */
+/* past services: the numbers, and the log of each one */
+#past{display:flex;flex-direction:column;gap:12px}
+#past[hidden],#comingBox[hidden]{display:none}
+#past .end{display:flex;flex-wrap:wrap;gap:10px;margin-left:auto}
+#pick{position:fixed;z-index:6;display:flex;flex-direction:column;min-width:130px;padding:4px;border:1px solid var(--line);border-radius:8px;background:#1d1130;box-shadow:0 8px 24px #000a}
+#pick button{padding:7px 10px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+#pick button:hover,#pick button:focus-visible{background:#ffffff24;outline:none}
 #logNums{overflow-x:auto}
 #logNums table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 #logNums th{padding:4px 8px;font-size:11px;font-weight:600;color:var(--dim);text-align:right}
@@ -172,15 +178,15 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 #logNums tr.all td{font-weight:700;border-top:1px solid #ffffff40}
 .weekHead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:14px 0 6px;font-size:11px;font-weight:600;color:var(--dim)}
 .weekHead:first-child{padding-top:2px}
-.svc .at{width:150px}
+.svc .at{width:145px}
 .svc .what{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
-.svc .seen{width:170px;font-variant-numeric:tabular-nums}
+.svc .seen{width:150px;font-variant-numeric:tabular-nums}
 #dialog.reader{width:820px;height:640px;padding:18px 20px 16px;gap:10px}
 #readList{flex:1;min-height:0;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:2px 12px;-webkit-user-select:text;user-select:text}
 #readList .line time{width:74px}
 /* a service has finished: sits in the corner and waits, over nothing that needs a click */
 #finished{position:fixed;right:16px;bottom:16px;z-index:4;width:360px;max-width:calc(100% - 32px);border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px #000a}
-#finished[hidden],main:has(#log.on)~#finished{display:none}   /* the Services page has the same buttons */
+#finished[hidden],main:has(#sched.on #past:not([hidden]))~#finished{display:none}   /* past services have the same buttons */
 #finished .one{display:flex;gap:12px;align-items:center;justify-content:space-between}
 #finished .one>span{min-width:0;overflow-wrap:anywhere}
 #finished .one .dim{display:block}
@@ -193,7 +199,6 @@ __SETTINGS_CSS__</style>
   <nav class="seg" aria-label="Main">
     <button data-tab="dash" aria-pressed="true">Dashboard</button>
     <button data-tab="sched" aria-pressed="false">Schedule</button>
-    <button data-tab="log" aria-pressed="false">Services</button>
   </nav>
   <div class="right"><div><strong id="church"></strong><span class="dim" id="campus"></span></div>__GEAR__</div>
 </header>
@@ -221,7 +226,7 @@ __SETTINGS_CSS__</style>
     <div class="row between"><h1>Schedule</h1><label class="row" style="gap:8px"><input type="checkbox" id="autoOn">Start and stop automatically</label></div>
     <div class="dim" id="schedLine"></div>
     <div id="planCard"></div>
-    <div class="row"><button class="pill" id="bAdd" title="Add times from Planning Center or weekly times">Add</button><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span></div>
+    <div class="row"><button class="pill" id="bAdd" title="Add times from Planning Center or weekly times">Add</button><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span><button class="btn" id="bPast" style="margin-left:auto" aria-expanded="false" aria-controls="past">Past services</button></div>
     <div id="wordHome"><div id="wordBox" class="box">
       <button type="button" id="wordHead" aria-expanded="false" aria-controls="wordBody"><span class="k" id="wordTitle">Words for captions</span><span class="sum" id="wordSum"></span><span id="wordFlag"></span><span class="chev" aria-hidden="true">›</span></button>
       <div id="wordBody" hidden>
@@ -231,16 +236,15 @@ __SETTINGS_CSS__</style>
         <div class="row"><button class="pill" id="bWordSend">Send to all campuses</button><span class="dim" id="wordState" role="status"></span><span class="dim" id="wordRoom"></span><span class="end"><button type="button" class="textlink" id="bWordBack" hidden>Back to the next service</button><button class="btn" id="bManuscript" hidden>Read manuscript…</button><button class="btn" id="bGeneral">General vocabulary →</button></span></div>
       </div>
     </div></div>
-    <div class="box"><h2>Coming up · caption times · pick a date to edit its words</h2><div id="coming"></div></div>
-  </section>
-
-  <section class="page" id="log">
-    <div class="row between"><h1>Services</h1><div class="row"><select id="logCampus" aria-label="Campus" hidden></select>
-      <select id="logDays" aria-label="Period"><option value="28">Last 4 weeks</option><option value="91">Last 3 months</option><option value="0">All</option></select>
-      <button class="btn" id="bLogRead" hidden>Read all campuses</button></div></div>
-    <div class="dim" id="logNote" role="status"></div>
-    <div class="box"><h2>Average viewers</h2><div id="logNums"></div><div class="dim" id="logHow"></div></div>
-    <div class="box"><h2>Caption logs</h2><div id="logList"></div></div>
+    <div class="box" id="comingBox"><h2>Coming up · caption times · pick a date to edit its words</h2><div id="coming"></div></div>
+    <div id="past" hidden>
+      <div class="row"><h1>Past services</h1><span class="end"><select id="logCampus" aria-label="Campus" hidden></select>
+        <select id="logDays" aria-label="Period"><option value="28">Last 4 weeks</option><option value="91">Last 3 months</option><option value="0">All</option></select>
+        <button class="btn" id="bLogRead" hidden>Read all campuses</button></span></div>
+      <div class="dim" id="logNote" role="status"></div>
+      <div class="box"><h2>Average viewers</h2><div id="logNums"></div><div class="dim" id="logHow"></div></div>
+      <div class="box"><h2>Services</h2><div id="logList"></div></div>
+    </div>
   </section>
 
 __SETTINGS__
@@ -716,15 +720,24 @@ __SETTINGS__
   // ---- services: captions and viewers -----------------------------------------
   var L=null,logKey='',logAsk=0;
   function num(n){return n===null||n===undefined?'–':String(Math.round(n))}
+  function people(n){return num(n)+(num(n)==='1'?' viewer':' viewers')}
   function services(action){
     var mine=++logAsk;
     return api('/api/services',{action:action,days:+$('logDays').value}).then(function(r){
       if(mine===logAsk){L=r;renderLog()}
     });
   }
+  // past services take the place of what is coming up, and the same button goes back
+  function showPast(on){
+    $('past').hidden=!on;$('comingBox').hidden=$('wordHome').hidden=on;
+    $('bPast').textContent=on?'Upcoming schedule':'Past services';$('bPast').setAttribute('aria-expanded',on);
+    if(!on)return;
+    openLog().then(function(){$('bPast').parentNode.scrollIntoView({block:'start'})});
+  }
+  $('bPast').onclick=function(){showPast($('past').hidden)};
   // what this Mac has shows at once; the other campuses are read from the server after it
   function openLog(){
-    services('list').then(function(){if(L.can_all)readAll()}).catch(fail);
+    return services('list').then(function(){if(L.can_all)readAll()}).catch(fail);
   }
   function readAll(){
     $('bLogRead').disabled=true;$('logNote').textContent='Reading every campus from the server…';
@@ -773,15 +786,44 @@ __SETTINGS__
       var t=when(r.start),info=[many?r.name:'',r.live?'live now':r.earlier?'before services were logged':r.scheduled?'':'started by hand'].filter(Boolean).join(' · ');
       box.appendChild(h('div',{class:'item svc'},h('span',{class:'at',text:day(t)+', '+clock(t)}),
         h('span',{class:'what'},r.title,info?h('span',{class:'dim',text:' · '+info}):null),
-        h('span',{class:'seen dim',text:r.avg===null?'':num(r.avg)+' average · '+num(r.peak)+' most'}),
+        h('span',{class:'seen dim',text:r.live?'':r.avg===null?'Viewers not counted':people(r.avg)+' · '+num(r.peak)+' at most'}),
         h('button',{class:'btn',text:'View','aria-label':'View captions of '+r.title+', '+day(t)+' '+clock(t),on:function(){readService(r)}}),
-        h('button',{class:'btn',text:'Download','aria-label':'Download captions of '+r.title+', '+day(t)+' '+clock(t),on:function(){download(r,this)}})));
+        h('button',{class:'btn',text:'Download ▾','aria-label':'Download captions of '+r.title+', '+day(t)+' '+clock(t),on:function(){download(r,this)}})));
     });
     if(!box.children.length)box.appendChild(h('div',{class:'dim',text:'Nothing in this period.'}));
   }
+  // Download opens a small menu: which language. It is drawn over everything, so no box cuts it off.
+  function unpick(){var m=$('pick');if(m)m.remove()}
   function download(r,button){
+    var again=$('pick')&&$('pick').from===button;
+    unpick();if(again)return;
+    var m=h('div',{id:'pick',role:'menu','aria-label':'Download'});m.from=button;
+    [['en','English'],['es','Español'],['both','Both']].forEach(function(x){
+      m.appendChild(h('button',{type:'button',role:'menuitem',text:x[1],lang:x[0]==='es'?'es':'en',on:function(){unpick();saveLog(r,x[0],button)}}));
+    });
+    document.body.appendChild(m);
+    var b=button.getBoundingClientRect();m.at=b.top;
+    var w=m.offsetWidth,t=m.offsetHeight;
+    m.style.left=Math.max(8,b.right-w)+'px';
+    m.style.top=(b.bottom+4+t>innerHeight-8?b.top-4-t:b.bottom+4)+'px';
+    m.firstChild.focus({preventScroll:true});
+  }
+  document.addEventListener('click',function(e){var m=$('pick');if(m&&!m.contains(e.target)&&!m.from.contains(e.target))unpick()},true);
+  document.addEventListener('scroll',function(){var m=$('pick');if(m&&Math.abs(m.from.getBoundingClientRect().top-m.at)>4)unpick()},true);
+  window.addEventListener('resize',unpick);
+  document.addEventListener('keydown',function(e){
+    var m=$('pick');if(!m)return;
+    if(e.key==='Escape'){e.stopPropagation();unpick();m.from.focus()}
+    if(e.key==='Tab')unpick();
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();
+      var all=Array.prototype.slice.call(m.children),i=all.indexOf(document.activeElement);
+      all[(i+(e.key==='ArrowDown'?1:all.length-1))%all.length].focus();
+    }
+  },true);
+  function saveLog(r,lang,button){
     button.disabled=true;
-    return api('/api/services',{action:'save',campus:r.campus||'',id:r.id}).then(function(f){
+    return api('/api/services',{action:'save',lang:lang,campus:r.campus||'',id:r.id}).then(function(f){
       if(f.text!==undefined){  // in a browser
         var a=h('a',{href:URL.createObjectURL(new Blob([f.text],{type:'text/plain'})),download:f.name});
         document.body.appendChild(a);a.click();a.remove();
@@ -793,7 +835,7 @@ __SETTINGS__
     var d=open(r.title),t=when(r.start);d.className='reader';
     d.appendChild(h('div',{class:'dim',text:[r.name,day(t)+', '+clock(t),r.avg===null?'':num(r.avg)+' viewers on average ('+num(r.en)+' English, '+num(r.es)+' Español), '+num(r.peak)+' at most'].filter(Boolean).join(' · ')}));
     var list=h('div',{id:'readList'},h('div',{class:'quiet',text:'Reading…'}));d.appendChild(list);
-    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},h('button',{class:'btn go',text:'Download',on:function(){download(r,this)}})));
+    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},h('button',{class:'btn go',text:'Download ▾',on:function(){download(r,this)}})));
     api('/api/services',{action:'captions',campus:r.campus||'',id:r.id}).then(function(c){
       list.textContent='';
       var two=c.lines.some(function(l){return l.es});
@@ -817,13 +859,13 @@ __SETTINGS__
     if(!show||key===finishedKey)return;
     finishedKey=key;box.textContent='';
     box.appendChild(h('div',{class:'row between',style:'flex-wrap:nowrap'},h('strong',{text:list.length===1?'Service finished':list.length+' services finished'}),
-      h('button',{class:'btn',id:'bFinishedClose',text:'Not now',title:'The logs stay on the Services page',on:function(){
+      h('button',{class:'btn',id:'bFinishedClose',text:'Not now',title:'The logs stay under Schedule, Past services',on:function(){
         box.hidden=true;api('/api/services',{action:'put_away',ids:list.map(function(s){return s.id})}).then(load).catch(fail);
       }})));
     list.forEach(function(s){
       var t=when(s.start);
       box.appendChild(h('div',{class:'one'},h('span',{},s.title,h('span',{class:'dim',text:day(t)+', '+clock(t)+(s.avg===null?'':' · '+num(s.avg)+' viewers on average')})),
-        h('button',{class:'btn go',text:'Download log','aria-label':'Download log of '+s.title,on:function(){download(s,this)}})));
+        h('button',{class:'btn go',text:'Download ▾','aria-label':'Download log of '+s.title,on:function(){download(s,this)}})));
     });
   }
   // what phones show comes from the phone page itself; what is only heard is listed here instead
@@ -1066,7 +1108,7 @@ __SETTINGS__
 
 __SETTINGS_JS__
   // ---- controls -----------------------------------------------------------
-  each('[data-tab]',function(b){b.onclick=function(){tabTo(b.getAttribute('data-tab'));if(b.getAttribute('data-tab')==='log')openLog()}});
+  each('[data-tab]',function(b){b.onclick=function(){tabTo(b.getAttribute('data-tab'))}});
   function health(){return S&&S.public_url?S.public_url+'mac-health':''}
   each('[data-copy]',function(b){
     b.onclick=function(){
@@ -1085,7 +1127,7 @@ __SETTINGS_JS__
   // other screens link back here: /app#sched, /app#planning and so on
   go(area);tabTo('dash');
   var want=location.hash.slice(1);
-  if(want==='sched')tabTo('sched');else if(want==='log'){tabTo('log');openLog()}else if(document.querySelector('[data-area="'+want+'"]'))go(want);
+  if(want==='sched')tabTo('sched');else if(want==='log'){tabTo('sched');showPast(true)}else if(document.querySelector('[data-area="'+want+'"]'))go(want);
 
   // ---- feed ---------------------------------------------------------------
   function load(){

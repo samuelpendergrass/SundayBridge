@@ -274,4 +274,7 @@ assert made["ProgramArguments"][1].endswith("sundaybridge.py") and made["KeepAli
 assert not (agents / f"{sb.OLD_LABEL}.plist").exists() and ran[0][:2] == ["launchctl", "bootout"]
 sb.set_start_at_login(False, agents)
 assert not sb.starts_at_login(agents)
+# the page's script is put together from two files: a name used twice would quietly replace the first
+names_used = re.findall(r"^  function (\w+)\(", app_page.APP_HTML.split("<script>")[1], re.M)
+assert len(names_used) == len(set(names_used)), sorted(n for n in names_used if names_used.count(n) > 1)
 print("app ok")

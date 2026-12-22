@@ -261,8 +261,8 @@ a `relay-CAMPUS.json` written for another Mac is there too.
 
 ## Services: caption logs and viewers (server 1.65.0)
 
-The **Services** page lists each service with its captions, Español and viewers. View opens the captions;
-Download saves them as text, with the Spanish under each line. When captions end, the window offers the
+**Past services**, a button on the Schedule page, lists each service with its captions, Español and viewers
+in place of what is coming up. View opens the captions; Download saves English, Español or both as text. When captions end, the window offers the
 log, and waits until any service that follows is over.
 
 - One Planning Center service time is one log, even when captions run on between two services. A weekly

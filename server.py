@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.66.0 Past services: a button on the Schedule page shows them in place of what is coming up; the Services
+         tab is gone. Download asks for English, Español or both.
   1.65.0 Services: each service has its own log of captions, Español and viewers, on a new Services page, with
          average viewers by campus and combined, and a download offered when a service ends (service_log.py).
          transcript.jsonl is no longer added to; what it holds is listed as earlier captions. Seeing other
@@ -195,7 +197,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.65.0"
+__version__ = "1.66.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -1317,7 +1319,7 @@ def transfer_action(app, body):
 
 def services_action(app, body, window):
     """
-    The Services page. `window`: asked from the Mac app's own window, which saves a file through the
+    Past services, on the Schedule page. `window`: asked from the Mac app's own window, which saves a file through the
     Mac's file window; a browser gets the text and downloads it itself.
     """
     if not isinstance(body, dict):
@@ -1334,8 +1336,12 @@ def services_action(app, body, window):
         summary, lines, name = app.log.one(campus or app.log.campus_key(), ident, host)
         if act == "captions":
             return {"lines": lines, "too_long": bool(summary.get("too_long"))}
-        text = service_log.as_text(summary, lines, name)
-        title = re.sub(r'[^\w ,.&()-]+', " ", f"{summary['start'][:10]} {summary.get('title') or 'Captions'} {name}")
+        lang = str(body.get("lang") or "both")
+        if lang not in ("en", "es", "both"):
+            raise ValueError("Choose English, Español or both.")
+        text = service_log.as_text(summary, lines, name, lang)
+        title = re.sub(r'[^\w ,.&()-]+', " ", f"{summary['start'][:10]} {summary.get('title') or 'Captions'} {name}"
+                       + {"en": " English", "es": " Español"}.get(lang, ""))
         title = " ".join(title.split())[:120] + ".txt"
         if not window:
             app.log.put_away([ident])
