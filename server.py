@@ -495,14 +495,17 @@ LYRIC_WAIT = 4.0  # longest the first lyric of a song waits for the sentence bef
 class Cfg:
     """Live attribute view of the settings dict, for live.run()."""
 
-    def __init__(self, d, lyrics=lambda: None, lyrics_taken=None):
+    def __init__(self, d, lyrics=lambda: None, lyrics_taken=None, previews_yield=None):
         self._d, self._lyrics, self._taken = d, lyrics, lyrics_taken
+        self._yield = previews_yield
 
     def __getattr__(self, k):
         if k == "lyrics":
             return self._lyrics()  # see live.run
         if k == "lyrics_taken":
             return self._taken
+        if k == "previews_yield":
+            return self._yield
         try:
             return self._d[k]
         except KeyError:
@@ -766,10 +769,11 @@ class Engine:
                 if stop.is_set():
                     return
                 tx = live.Transcriber(fn, self._emit)
+                tx.on_held = self._report_drop
                 self.tx = tx
             source = self._make_source(stop)
             self._set_state("running" if transcribe else "monitoring")
-            live.run(source, Cfg(self.s.d, self.lyric_state, self.lyrics_taken), tx or live.NullTranscriber(),
+            live.run(source, Cfg(self.s.d, self.lyric_state, self.lyrics_taken, self.spanish_waiting), tx or live.NullTranscriber(),
                      on_level=self._on_level, detector=self._detect)
         except Exception as e:  # noqa: BLE001
             error = f"{type(e).__name__}: {e}"
@@ -783,6 +787,11 @@ class Engine:
                 self.trans = None
             self.groups = None
             self._set_state("stopped", error)
+
+    def spanish_waiting(self):
+        """True while previews should give way to the Spanish (see live.run)."""
+        worker = self.trans
+        return worker is not None and worker.needs_gpu()
 
     # ---- lyrics -----------------------------------------------------------
     def lyric_state(self):
@@ -869,8 +878,13 @@ class Engine:
 
     def _on_drop(self, text, reason):
         tx = self.tx
-        if tx is not None and getattr(tx, "kind", "final") != "final":
-            return  # report what happens to finished sentences, not to previews
+        kind = getattr(tx, "kind", "final")
+        if kind == "ahead":
+            tx.held.append((text, reason))  # reported if this turns out to be the finished line
+        elif kind == "final":  # report what happens to finished sentences, not to previews
+            self._report_drop(text, reason)
+
+    def _report_drop(self, text, reason):
         ev = {"type": "dropped", "text": text[:200], "reason": reason, "t": time.time()}
         self.logf.write(json.dumps(ev, ensure_ascii=False) + "\n")  # kept for debugging
         self.logf.flush()
@@ -2313,7 +2327,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <label class="sw"><input type="checkbox" data-k="show_guess_es"> Show &ldquo;&hellip;&rdquo; (purple) on Español phones while someone speaks</label>
         <div class="note">Off: phones show only white text. On: unconfirmed words also appear in purple below it, and may change.</div>
         <label>Live preview refresh (s)</label>
-        <div class="note">How often the preview of a sentence still being spoken is updated. Lower = more live, more computer work.</div>
+        <div class="note">How often the preview of a sentence still being spoken is updated. Lower = more live, more computer work. While an LLM Espa&ntilde;ol translation is running, at most every 3 seconds.</div>
         <input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
         <label>Forced cut looks back for a pause (s)</label>
         <div class="note">When a line must be cut, the program looks this far back for the quietest spot and cuts there, so words are not split.</div>

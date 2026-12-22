@@ -27,6 +27,8 @@ afterwards. Terms that Marian leaves in English are also fixed afterwards.
 Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.9.0  The LLM keeps what it has read of the prompt between lines, so the fixed
+         instructions are not read again for every line. Same prompt, same wording.
   1.8.0  English first (a setting, on by default): the LLM pauses between tokens
          while Whisper runs (gpu.py), and at most 3 sentences wait, so Spanish
          skips ahead instead of falling further behind.
@@ -53,7 +55,7 @@ Version history (newest first; bump __version__ on every change):
          sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.7.0"
+__version__ = "1.9.0"
 
 import re
 import sys
@@ -328,6 +330,7 @@ def clean_output(text):
 
 class Translator:
     name = "base"
+    shares_gpu = False   # runs on the graphics chip Whisper uses
 
     def __init__(self, model=None):
         self.model = model or DEFAULT_MODELS.get(self.name, "")
@@ -394,13 +397,18 @@ class MarianTranslator(Translator):
                             self.tok.batch_decode(out, skip_special_tokens=True))
 
 
+PENALTY_WINDOW = 20   # tokens the repetition penalty looks back over (mlx_lm's default)
+
+
 class MlxLlmTranslator(Translator):
     name = "llm"
+    shares_gpu = True
 
     def __init__(self, model=None, style="standard"):
         super().__init__(model)
         self.mdl = self.tok = None
         self._rep = []
+        self._kept = None    # (thread, tokens read, the model's memory of them) from the last line
         self.style = style if style in STYLES else "standard"
 
     def load(self):
@@ -460,7 +468,6 @@ class MlxLlmTranslator(Translator):
         if not text:
             return ""
         self.load()
-        from mlx_lm import generate
         msgs = self._messages(text, context, glossary)
         try:   # Qwen3 reads enable_thinking; other templates ignore it
             prompt = self.tok.apply_chat_template(
@@ -483,22 +490,46 @@ class MlxLlmTranslator(Translator):
                 return ""
         return guard_script(clean_output(out), self._log_drop)
 
+    def _reuse(self, tokens):
+        """
+        (memory, how many of `tokens` it already holds). The start of the prompt (the
+        instructions, and the earlier sentences when they are the same) was read for the
+        last line. The last few tokens are always read again, so the repetition penalty
+        sees the same ones as without this.
+        """
+        from mlx_lm.models.cache import can_trim_prompt_cache, make_prompt_cache, trim_prompt_cache
+        kept, self._kept = self._kept, None   # not kept if anything below fails
+        if kept and kept[0] == threading.get_ident():
+            _, old, cache = kept
+            same = 0
+            for a, b in zip(old, tokens[:-PENALTY_WINDOW]):
+                if a != b:
+                    break
+                same += 1
+            extra = cache[0].offset - same
+            if same and extra >= 0 and can_trim_prompt_cache(cache) \
+                    and trim_prompt_cache(cache, extra) == extra:
+                return cache, same
+        return make_prompt_cache(self.mdl), 0
+
     def _generate(self, prompt, limit, ban=True):
-        from mlx_lm import generate
+        from mlx_lm import stream_generate
         procs = list(self._rep)
         if ban and getattr(self, "_ban", None):
             procs.append(self._ban)
         kw = {"logits_processors": procs} if procs else {}
         with self.lock:
-            if not gpu.enabled:
-                return generate(self.mdl, self.tok, prompt=prompt, max_tokens=limit,
-                                verbose=False, **kw)
-            from mlx_lm import stream_generate
+            bos = self.tok.bos_token
+            tokens = list(self.tok.encode(
+                prompt, add_special_tokens=bos is None or not prompt.startswith(bos)))
+            cache, same = self._reuse(tokens)
             out = ""
             gpu.wait_turn()
-            for r in stream_generate(self.mdl, self.tok, prompt=prompt, max_tokens=limit, **kw):
+            for r in stream_generate(self.mdl, self.tok, prompt=tokens[same:], max_tokens=limit,
+                                     prompt_cache=cache, **kw):
                 out += r.text
-                gpu.wait_turn()   # Whisper goes first
+                gpu.wait_turn()   # Whisper goes first (with "English first" on)
+            self._kept = (threading.get_ident(), tokens, cache)
             return out
 
     @staticmethod
@@ -538,6 +569,7 @@ class TranslationWorker(threading.Thread):
         self.waiting = {}            # gid -> (keys, text), oldest first
         self.context = []            # [gid, english, spanish] of recent sentences
         self.closed = False
+        self.working = False
         self.skipped = 0
         self.start()
 
@@ -551,6 +583,10 @@ class TranslationWorker(threading.Thread):
                 self.skipped += 1
             self.cv.notify_all()
 
+    def needs_gpu(self):
+        """True while there is Spanish to do on the graphics chip that Whisper also uses."""
+        return self.tr.shares_gpu and bool(self.working or self.waiting)
+
     def close(self):
         with self.cv:
             self.closed = True
@@ -560,12 +596,14 @@ class TranslationWorker(threading.Thread):
     def run(self):
         while True:
             with self.cv:
+                self.working = False
                 while not self.waiting and not self.closed:
                     self.cv.wait()
                 if self.closed:
                     return
                 gid = next(iter(self.waiting))
                 keys, text = self.waiting.pop(gid)
+                self.working = True
             t0 = time.time()
             ctx = [(en, es) for g, en, es in self.context if g != gid][-3:]
             try:
