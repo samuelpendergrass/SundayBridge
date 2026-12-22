@@ -38,6 +38,8 @@ def wait_for(cond, secs=3):
 
 
 def main():
+    test_guard_script()
+    test_foreign_token_ids()
     translate.make_translator = lambda backend, model=None: Stub(model)
     import server
 
@@ -260,6 +262,25 @@ def main():
     out = mg.translate("Welcome to High Desert Church.", glossary="High Desert Church => HDC")
     assert len(mg.calls) == 2 and "Desert" in mg.calls[1][0], mg.calls   # retried unprotected
     print("ok")
+
+
+def test_guard_script():
+    from translate import guard_script, is_foreign_char
+    assert guard_script("¿Dónde está el niño? Señor, ¡gracias!") == "¿Dónde está el niño? Señor, ¡gracias!"
+    assert guard_script("Dios es amor 上帝 siempre.") == "Dios es amor siempre."
+    assert guard_script("上帝是爱，永远。") == ""
+    assert guard_script("Gracia y paz a todos ustedes, 하나님.") == "Gracia y paz a todos ustedes."
+    assert is_foreign_char("ж") and not is_foreign_char("ü") and not is_foreign_char("—")
+
+
+def test_foreign_token_ids():
+    from translate import foreign_token_ids
+
+    class Tok:
+        vocab = ["Hola", " señor", "上", "�", "ü", "の"]
+        def decode(self, ids):
+            return self.vocab[ids[0]]
+    assert foreign_token_ids(Tok(), 6) == [2, 5]
 
 
 if __name__ == "__main__":
