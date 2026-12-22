@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.62.1 Always correct: a rule with an apostrophe works whether it is typed straight or curly (a Mac types
+         curly ones by itself), and a rule in small letters keeps a capital it finds (Jesus's -> Jesus').
   1.62.0 Settings: "Translation model" is a menu (usual, Qwen 7B, Qwen 3B) instead of a text box.
   1.61.1 Campus setup: a relay that won't stay up on the droplet is named with its own error, after waiting
          up to 10 seconds for a restart, instead of a bare "systemctl is-active" failure.
@@ -182,7 +184,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.62.0"
+__version__ = "1.62.1"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -613,6 +615,23 @@ def strip_ellipses(text):
     return _TAIL_DOTS.sub("", rest).strip(), rest != text
 
 
+def corrected(found, wrong, right):
+    """What replaces `found`, the words a "wrong => right" rule matched."""
+    # Captions keep one style of apostrophe, whichever the rule was typed with
+    mark = re.search("['’]", found)
+    if mark:
+        right = re.sub("['’]", mark.group(), right)
+    # A rule typed in small letters is about spelling, so capitals stay. One that is only about
+    # capitals (Amen => amen), or has any on either side, is followed as typed.
+    if wrong != wrong.lower() or right != right.lower() or wrong == right:
+        return right
+    old, new = found.split(), right.split(" ")
+    for i in range(len(new) if len(new) == len(old) else 1):
+        if old[i][:1].isupper():
+            new[i] = new[i][:1].upper() + new[i][1:]
+    return " ".join(new)
+
+
 class Engine:
     def __init__(self, settings, op_hub, pub_hub, fn_factory=None,
                  source_factory=None, logpath=None, vad_factory=None):
@@ -900,10 +919,10 @@ class Engine:
                     a, b = line.split("=>", 1)
                     a, b = a.strip(), b.strip()
                     if a:
-                        rules.append((re.compile(r"\b" + re.escape(a) + r"\b", re.I), b))
+                        rules.append((translate.whole_words(a), a, b))
             self._corr, self._corr_src = rules, src
-        for rx, b in self._corr:
-            text = rx.sub(lambda m, b=b: b, text)
+        for rx, a, b in self._corr:
+            text = rx.sub(lambda m, a=a, b=b: corrected(m.group(), a, b), text)
         return text
 
     def _load_translator(self):

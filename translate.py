@@ -55,7 +55,7 @@ Version history (newest first; bump __version__ on every change):
          sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.9.0"
+__version__ = "1.9.1"
 
 import re
 import sys
@@ -116,10 +116,18 @@ def parse_glossary(text):
     return rules
 
 
+def whole_words(phrase):
+    """
+    A pattern for this phrase as whole words, in any capitals. Straight and curly apostrophes are
+    the same: a Mac types ’ where Whisper writes '. The phrase may also start or end with one (Jesus').
+    """
+    body = re.sub("['‘’]", "['‘’]", re.escape(phrase))
+    return re.compile(r"(?<!\w)" + body + r"(?!\w)", re.I)
+
+
 def apply_glossary(text, rules):
     for a, b in rules:
-        text = re.sub(r"\b" + re.escape(a) + r"\b", lambda m, b=b: b, text,
-                      flags=re.I)
+        text = whole_words(a).sub(lambda m, b=b: b, text)
     return text
 
 
@@ -153,7 +161,7 @@ def protect(text, rules):
     marks = {}
     for i, (a, b) in enumerate(rules):
         ph = "Zq" + chr(97 + i % 26) + "x" + ("" if i < 26 else str(i // 26))
-        new = re.sub(r"\b" + re.escape(a) + r"\b", ph, text, flags=re.I)
+        new = whole_words(a).sub(ph, text)
         if new != text:
             marks[ph] = b
             text = new
