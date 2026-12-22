@@ -63,14 +63,14 @@ main>section#set.page{flex-direction:row;align-items:flex-start;gap:16px}
 .cost[data-cost=light]::after{content:"Light"}
 .cost[data-cost=medium]::after{content:"Medium"}
 .cost[data-cost=heavy]::after{content:"Heavy"}
-.delay{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:4px;font-size:11px;font-weight:600;vertical-align:1px;color:#0b1a2b;background:#8fc7ff}
+.latency{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 7px;border-radius:4px;font-size:11px;font-weight:600;vertical-align:1px;color:#0b1a2b;background:#8fc7ff}
 .textlink{margin-left:auto;background:none;border:0;padding:0;color:var(--dim);font:inherit;text-decoration:underline;cursor:pointer}
 .textlink:disabled{opacity:.45;cursor:default}
 textarea{min-height:70px;resize:vertical;padding:7px 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
 input[type=range]{accent-color:#7b2ff0}
 .check{display:flex;gap:9px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #ffffff14}
 .check:last-child{border-bottom:0}
-.check span{display:flex;flex-direction:column;gap:2px}
+.check>span{display:flex;flex-direction:column;gap:2px}
 .meter{position:relative;width:100%;height:18px;border-radius:6px;background:#00000066;border:1px solid var(--line);overflow:hidden}
 .meter.small{height:10px}
 .meter>div:first-child{position:absolute;left:0;top:0;bottom:0;width:0;background:#6c5a96}
@@ -115,9 +115,15 @@ def _cost(level):
     return f' <span class="cost" data-cost="{level}"></span>'
 
 
-def _delay(what="delay"):
-    """Marks a setting that strongly changes how long captions take to appear. Not the same as how hard it works the Mac."""
-    return f' <span class="delay">Big effect on {what}</span>'
+STOPWATCH = ('<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+             '<circle cx="12" cy="14" r="8"/><path d="M12 14V9.5M12 6V2.5M9 2.5h6M18.5 7.5 20 6"/></svg>')
+
+
+def latency(spanish=False):
+    """Marks a setting that strongly changes how soon captions appear. Not the same as how hard it works the Mac."""
+    which = "Español " if spanish else ""
+    return (f' <span class="latency" title="Big effect on how soon {which}captions appear">{STOPWATCH}'
+            f'{which + "latency" if spanish else "Latency"}</span>')
 
 
 def _check(key, label, note):
@@ -190,7 +196,7 @@ APPEARANCE = _area(
          _field('English row length: about <output data-out="row_words"></output> words',
                 "Changes only how the text looks: about how many words go in each row on phones. Fewer = shorter rows that are easier to follow while listening. The model hears the same audio, so accuracy stays the same. 8 is the usual. Español rows change only when Español line breaks is Match English rows.",
                 _range("row_words", 3, 10, 1)),
-         _check("early_rows", "Show English rows sooner" + _delay(),
+         _check("early_rows", "Show English rows sooner" + latency(),
                 "A full row appears after one live preview instead of two that agree. The last two words heard are held back, "
                 "and a row is corrected in place if the finished line differs, so white words can change after they appear. "
                 "Finished lines and Español are the same either way. Shorter rows fill up sooner."),
@@ -338,8 +344,8 @@ ADVANCED = _area(
     "advanced",
     '<div class="hint">Most changes save by themselves and apply right away. Tags like <span class="cost" data-cost="light"></span>'
     '<span class="cost" data-cost="medium"></span><span class="cost" data-cost="heavy"></span> are rough estimates of how hard a '
-    'choice works this Mac: speed, memory and heat. <span class="delay">Big effect on delay</span> is separate: it marks the few '
-    'settings that most change how long captions take to appear.</div>',
+    'choice works this Mac: speed, memory and heat.' + latency() + ' is separate: it marks the few settings that most '
+    'change how soon captions appear.</div>',
     _box("Settings profile",
          '<div class="hint">A saved set of the sound detection, line length, music and filter settings. <em>Apply</em> switches '
          'to the chosen set; <em>Recommended</em> is the tested starting point. Input, models, word lists, translation and '
@@ -373,15 +379,15 @@ ADVANCED = _area(
                 "voice. It helps ignore instruments; sung vocals can still look like speech to it.",
                 _range("vad_threshold", 0.05, 0.95, 0.05))),
     _box("Sentence length: when speech is cut",
-         _field("Longest sentence before a forced cut (s)" + _delay(), "Changes the audio the model hears. Speech with no pause is cut and transcribed after about this long. Shorter: finished English and Español arrive sooner, in smaller pieces, but the model hears less at a time, so accuracy can drop. To change only how the text looks, use English row length (Appearance).", _number("max_utt", 3, 30, 1)),
-         _field("Longest line while music plays under the speaker (s)" + _delay(), "Changes the audio the model hears. The same limit, used only while music is detected, because a band gives no pauses to cut on. 0 = use the limit above.", _number("band_max_utt", 0, 30, 0.5)),
+         _field("Longest sentence before a forced cut (s)" + latency(), "Changes the audio the model hears. Speech with no pause is cut and transcribed after about this long. Shorter: finished English and Español arrive sooner, in smaller pieces, but the model hears less at a time, so accuracy can drop. To change only how the text looks, use English row length (Appearance).", _number("max_utt", 3, 30, 1)),
+         _field("Longest line while music plays under the speaker (s)" + latency(), "Changes the audio the model hears. The same limit, used only while music is detected, because a band gives no pauses to cut on. 0 = use the limit above.", _number("band_max_utt", 0, 30, 0.5)),
          "<details><summary>More: pauses and timing</summary>",
-         _field("Pause that ends a sentence (s)" + _delay(), "Changes the audio the model hears. How long it must be quiet before a sentence counts as finished. A pause even slightly shorter than this is missed, and the line runs on to the next long enough pause or the forced cut. So a change of 0.1 can bring finished captions a second or more sooner or later. Shorter: captions arrive sooner, but a breath can split a sentence, which can lower accuracy.", _number("hangover", 0.2, 3, 0.1)),
+         _field("Pause that ends a sentence (s)" + latency(), "Changes the audio the model hears. How long it must be quiet before a sentence counts as finished. A pause even slightly shorter than this is missed, and the line runs on to the next long enough pause or the forced cut. So a change of 0.1 can bring finished captions a second or more sooner or later. Shorter: captions arrive sooner, but a breath can split a sentence, which can lower accuracy.", _number("hangover", 0.2, 3, 0.1)),
          _field("Lead-in kept before speech (s)", "Audio saved from just before the speech began, so the first word is not "
                 "clipped.", _number("preroll", 0, 1.5, 0.1)),
          _field("Minimum speech to trigger (s)", "Sounds shorter than this (a cough, a door) do not start a line.",
                 _number("min_speech", 0.1, 1, 0.05)),
-         _field("Live preview refresh (s)" + _delay(), "Does not change how sentences are cut or transcribed. How often the app takes an early look at a sentence still being spoken. Shorter: English words appear sooner and fewer at a time, for more computer work. Longer: more words land at once. While an LLM Español translation is running, at most every 3 seconds.",
+         _field("Live preview refresh (s)" + latency(), "Does not change how sentences are cut or transcribed. How often the app takes an early look at a sentence still being spoken. Shorter: English words appear sooner and fewer at a time, for more computer work. Longer: more words land at once. While an LLM Español translation is running, at most every 3 seconds.",
                 _number("partial_every", 0.5, 10, 0.5)),
          _field("Forced cut looks back for a pause (s)", "Changes where the audio is cut. When a sentence reaches the limit, the app looks this far back for the quietest spot and cuts there, so words are not split.", _number("cut_search", 0, 8, 0.5)),
          _field("Wait past the limit for a real pause (s)", "Changes the audio the model hears. A sentence may run this much past the limit while the app waits for a real pause. Longer: cleaner cuts, but a longer wait. 0 = cut right at the limit. Over music this wait is capped at 1 s.", _number("cut_grace", 0, 6, 0.5)),
@@ -400,7 +406,7 @@ ADVANCED = _area(
          '<div class="hint">Changes apply from the next sentence.</div>')),
     _group("models", "Models", "Speech-to-text and Español translation. Most changes need a restart.",
     _box("Transcription",
-         _field("Model" + _cost_for("model") + _delay(), "The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small "
+         _field("Model" + _cost_for("model") + latency(), "The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small "
                 "and base are lighter but make more mistakes. A new one is downloaded the first time.",
                 '<select data-k="model"><option value="mlx-community/whisper-large-v3-turbo">Large v3 Turbo: most accurate (default)</option>'
                 '<option value="mlx-community/whisper-small-mlx">Small: lighter, more mistakes</option>'
@@ -409,12 +415,12 @@ ADVANCED = _area(
                 '<select data-k="language"><option value="en">English</option><option value="es">Español</option></select>'),
          '<div class="hint">Model and language need a restart.</div>'),
     _box("Español translation",
-         _field("Translator" + _cost_for("translate") + _delay("Español delay"), "Turns the captions into Español on this computer. Marian is quick and literal. LLM reads more "
+         _field("Translator" + _cost_for("translate") + latency(spanish=True), "Turns the captions into Español on this computer. Marian is quick and literal. LLM reads more "
                 "naturally but is slower and needs much more memory. A change needs a restart. With a translator on, phones get "
                 "an English / Español switch.",
                 '<select data-k="translate"><option value="off">Off (English only)</option>'
                 '<option value="marian">Marian: small and fast</option><option value="llm">LLM (MLX): more natural</option></select>'),
-         _field("Translation model" + _cost_for("translate_model") + _delay("Español delay"), "Which LLM to use when Translator is LLM. Qwen 3B uses about half the memory of 7B and "
+         _field("Translation model" + _cost_for("translate_model") + latency(spanish=True), "Which LLM to use when Translator is LLM. Qwen 3B uses about half the memory of 7B and "
                 "is faster, with slightly less polished Español. A new one is downloaded the first time. A change needs a restart.",
                 '<select data-k="translate_model">'
                 '<option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Español, about 3 GB (to test)</option><option value="mlx-community/Qwen3-1.7B-4bit">Qwen3 1.7B: fastest LLM, about 1 GB (to test)</option></select>'),
