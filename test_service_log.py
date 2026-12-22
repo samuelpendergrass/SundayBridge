@@ -108,6 +108,16 @@ got = server.services_action(m.app, {"action": "save", "id": first["id"]}, windo
 assert "Buenos días." in got["text"] and "15 on average" in got["text"] and "made up" not in got["text"]
 assert got["name"] == "2026-12-20 The Light North.txt", got["name"]
 assert [s["id"] for s in m.app.state()["finished"]] == [second["id"]]
+for lang, has, lacks in (("en", "Good morning.", "Buenos días."), ("es", "Buenos días.", "Good morning.")):
+    one_ = server.services_action(m.app, {"action": "save", "id": first["id"], "lang": lang}, window=False)
+    assert has in one_["text"] and lacks not in one_["text"]
+assert one_["name"].endswith(" Español.txt")
+for bad, ident in (("fr", first["id"]), ("es", second["id"])):  # the second has no Spanish
+    try:
+        server.services_action(m.app, {"action": "save", "id": ident, "lang": bad}, window=False)
+        raise AssertionError(bad)
+    except ValueError as e:
+        assert "Español" in str(e)
 saved = tmp / "saved.txt"
 server.relay_setup.choose_new_file = lambda prompt, name: str(saved)
 assert server.services_action(m.app, {"action": "save", "id": second["id"]}, window=True) == {"saved": str(saved)}

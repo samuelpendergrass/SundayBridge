@@ -47,7 +47,7 @@ def choose_file(prompt, run=subprocess.run):
     try:
         done = run(["/usr/bin/osascript", "-e", "tell me to activate",
                     "-e", f'POSIX path of (choose file with prompt "{prompt}")'],
-                   capture_output=True, text=True, timeout=55)  # the app window gives up at 60
+                   capture_output=True, text=True, encoding="utf-8", timeout=55)  # the app window gives up at 60
     except subprocess.TimeoutExpired:
         raise ValueError("The file window closed after a minute. Try again.") from None
     except OSError as e:
@@ -64,7 +64,7 @@ def choose_new_file(prompt, name, run=subprocess.run):
     try:
         done = run(["/usr/bin/osascript", "-e", "tell me to activate",
                     "-e", f'POSIX path of (choose file name with prompt "{prompt}" default name "{name}")'],
-                   capture_output=True, text=True, timeout=55)
+                   capture_output=True, text=True, encoding="utf-8", timeout=55)
     except subprocess.TimeoutExpired:
         raise ValueError("The file window closed after a minute. Try again.") from None
     except OSError as e:

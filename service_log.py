@@ -79,8 +79,10 @@ def read_captions(records):
     return lines
 
 
-def as_text(summary, lines, campus):
-    """The file people download."""
+def as_text(summary, lines, campus, lang="both"):
+    """The file people download: "en", "es", or "both" with the Spanish under each line."""
+    if lang == "es" and not any(x.get("es") for x in lines):
+        raise ValueError("No Español was logged for this service.")
     when = datetime.fromisoformat(summary["start"])
     out = [summary.get("title") or "Captions",
            " · ".join(x for x in (campus, f"{when:%A, %B} {when.day}, {when.year}", planning.clock(when)) if x)]
@@ -92,7 +94,10 @@ def as_text(summary, lines, campus):
     out.append("")
     for x in lines:
         at = f"{datetime.fromtimestamp(x['t']):%-I:%M:%S %p}" if x.get("t") else ""
-        out += [f"[{at}] {x['en']}"] + ([f"    ES: {x['es']}"] if x.get("es") else []) + [""]
+        if lang == "both":
+            out += [f"[{at}] {x['en']}"] + ([f"    ES: {x['es']}"] if x.get("es") else []) + [""]
+        elif x.get(lang):
+            out += [f"[{at}] {x[lang]}", ""]
     return "\n".join(out)
 
 
@@ -489,7 +494,7 @@ class ServiceLog:
         return out
 
     def view(self, days=28):
-        """What the Services page shows: numbers by campus and combined, and the list of services."""
+        """What Past services shows: numbers by campus and combined, and the list of services."""
         mine, now = self.campus_key(), datetime.fromtimestamp(self.clock()).astimezone()
         every = {(mine, s["id"]): s for s in self.local()}
         for key, s in self.remote:
