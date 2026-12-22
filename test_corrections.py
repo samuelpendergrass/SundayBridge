@@ -60,6 +60,19 @@ eng._emit({"type": "final", "id": 2, "text": "Grace to you", "t": 0, "lag": 0.1}
 log = [json.loads(x) for x in (tmp / "transcript.jsonl").read_text(encoding="utf-8").splitlines()]
 assert log[0]["heard"] == "Jesus's love" and log[0]["text"] == "Jesus' love" and "heard" not in log[1]
 
+# What Whisper reads as the previous line: names corrected, the possessive as it wrote it
+class Model:
+    def remember(self, text):
+        self.context = text
+
+
+eng.fn = Model()
+settings.update({"corrections": "pastor john => Pastor Jon\njesus’s => jesus’"})
+eng._emit({"type": "final", "id": 3, "text": "Pastor John in Jesus's name...", "t": 0, "lag": 0.1})
+assert seen[-1] == ("final", "Pastor Jon in Jesus' name"), seen[-1]
+assert eng.fn.context == "Pastor Jon in Jesus's name", eng.fn.context
+eng.fn = None
+
 # The Español glossary matches the same way
 rules = translate.parse_glossary("god’s word => la Palabra")
 assert translate.apply_glossary("God's Word", rules) == "la Palabra"

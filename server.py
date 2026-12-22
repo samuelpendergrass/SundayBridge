@@ -22,7 +22,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 Version history (newest first; bump __version__ below on every change):
   1.62.2 Always correct: a rule that drops the s of a possessive (Jesus's => Jesus') no longer damages "Jesus's"
          said for "Jesus is": before words like "the" or "not" it is written out. The captions log keeps
-         what the model wrote ("heard") when a rule changed the line.
+         what the model wrote ("heard") when a rule changed the line. Such a rule is also left out of the
+         previous line given to Whisper: reading "Jesus'" there, it stopped writing "Jesus is".
   1.62.1 Always correct: a rule with an apostrophe works whether it is typed straight or curly (a Mac types
          curly ones by itself), and a rule in small letters keeps a capital it finds (Jesus's -> Jesus').
   1.62.0 Settings: "Translation model" is a menu (usual, Qwen 7B, Qwen 3B) instead of a text box.
@@ -937,7 +938,11 @@ class Engine:
         self.logf.flush()
         self.op_hub.publish(ev)
 
-    def _fix(self, text):
+    def _fix(self, text, for_model=False):
+        """
+        Always correct. for_model: the text as Whisper gets it for context. Other corrections help it
+        there (a name spelled right stays right), but a possessive without its s led it astray.
+        """
         src = self.s.d["corrections"]
         if src != self._corr_src:
             rules = []
@@ -949,6 +954,8 @@ class Engine:
                         rules.append((translate.whole_words(a), a, b, drops_possessive_s(a, b)))
             self._corr, self._corr_src = rules, src
         for rx, a, b, possessive in self._corr:
+            if possessive and for_model:
+                continue
             text = rx.sub(lambda m, a=a, b=b, p=possessive:
                           (p and written_out(m)) or corrected(m.group(), a, b), text)
         return text
@@ -1006,7 +1013,7 @@ class Engine:
             ev["cont"] = True  # keep the "carries on" mark the dots stood for (Spanish grouping)
         publish = bool(self.s.d["publish"])
         if ev["type"] == "final" and text and hasattr(self.fn, "remember"):
-            self.fn.remember(text)  # context for Whisper: the corrected text
+            self.fn.remember(strip_ellipses(self._fix(heard, for_model=True))[0])  # context for Whisper
         if ev["type"] == "final" and text:
             self.lags.append(ev["lag"])
             rec = {**ev, "published": publish}
