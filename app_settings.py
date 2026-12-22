@@ -357,7 +357,11 @@ ADVANCED = _area(
          _field("Translation model", "Which LLM to use when Translator is LLM. Qwen 3B uses about half the memory of 7B and "
                 "is faster, with slightly less polished Spanish. A new one is downloaded the first time. A change needs a restart.",
                 '<select data-k="translate_model">'
-                '<option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option></select>'),
+                '<option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Spanish, about 3 GB (to test)</option></select>'),
+         _field("Spanish style", "LLM only. Conversational asks for spoken Spanish the way an interpreter would say it, "
+                "rephrased freely. A change needs a restart.",
+                '<select data-k="translate_style"><option value="standard">Standard</option>'
+                '<option value="conversational">Conversational</option></select>'),
          _field("Glossary", "Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.",
                 '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
          _check("translate_group", "Retranslate the whole sentence when a line continues",
