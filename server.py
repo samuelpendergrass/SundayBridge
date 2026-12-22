@@ -219,6 +219,7 @@ import lyrics
 import planning
 import push
 import schedule
+import gpu
 import translate
 
 
@@ -272,7 +273,7 @@ DEFAULTS = {
     "context_words": 30,
     # Spanish translation: "off", "marian" or "llm" (see translate.py)
     "translate": "off", "translate_model": "", "translate_style": "standard", "translate_glossary": "",
-    "translate_group": True,
+    "translate_group": True, "english_first": True,
     "spanish_breaks": "natural",  # or "chunks" or "rows": laid out like the English
     # weekly start/stop times (see schedule.py)
     "schedule_on": False, "schedule": [],
@@ -323,7 +324,7 @@ SPEC = {
     "blocklist": ("str",), "corrections": ("str",),
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_style": ("choice", list(translate.STYLES)), "translate_glossary": ("str",),
-    "translate_group": ("bool",), "spanish_breaks": ("choice", ["natural", "chunks", "rows"]),
+    "translate_group": ("bool",), "english_first": ("bool",), "spanish_breaks": ("choice", ["natural", "chunks", "rows"]),
     "show_guess": ("bool",), "show_guess_es": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
@@ -957,6 +958,7 @@ class Engine:
         if ev["type"] == "final" and text and worker and groups:
             # matching the English means one piece of Spanish for each piece of English
             groups.enabled = bool(self.s.d["translate_group"]) and self.s.d["spanish_breaks"] == "natural"
+            gpu.enabled = bool(self.s.d["english_first"])
             grp, cont = groups.add(text, ev.get("cont", False))
             if pev is not None and cont:
                 pev["cont"] = True  # tells the phone this line continues the one above
@@ -2360,6 +2362,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <div class="note">Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.</div>
       <textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos&#10;Pastor Jon =&gt; Pastor Jon"></textarea>
       <label class="sw"><input type="checkbox" data-k="translate_group"> Retranslate the whole sentence when a line continues (smoother Spanish)</label>
+      <label class="sw"><input type="checkbox" data-k="english_first"> English first: Spanish pauses while English is being heard, and skips lines when it falls behind</label>
       <label>Spanish line breaks</label>
       <select data-k="spanish_breaks"><option value="natural">Natural</option><option value="chunks">Match English chunks</option><option value="rows">Match English rows</option></select>
       <div class="note">On: when a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish text may change.</div>

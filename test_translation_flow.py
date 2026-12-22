@@ -304,6 +304,27 @@ def test_degenerate():
     assert not is_degenerate("¡Amén! ¡Amén!")
 
 
+def test_english_first():
+    import gpu
+    import threading
+    assert gpu.wait_turn(0.1)
+    with gpu.speech():
+        assert not gpu.wait_turn(0.05)      # translator waits while Whisper runs
+        gpu.enabled = False
+        assert gpu.wait_turn(0.05)          # setting off: never waits
+        gpu.enabled = True
+    done = []
+    with gpu.speech():
+        t = threading.Thread(target=lambda: done.append(gpu.wait_turn(2)))
+        t.start()
+        t.join(0.1)
+        assert not done
+    t.join(1)
+    assert done == [True]
+    print("ok  English first")
+
+
 if __name__ == "__main__":
     main()
     test_styles_and_thinking()
+    test_english_first()

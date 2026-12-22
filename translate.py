@@ -27,6 +27,9 @@ afterwards. Terms that Marian leaves in English are also fixed afterwards.
 Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.8.0  English first (a setting, on by default): the LLM pauses between tokens
+         while Whisper runs (gpu.py), and at most 3 sentences wait, so Spanish
+         skips ahead instead of falling further behind.
   1.7.0  Runaway output ("iiiiiiii", seen with Qwen 3B) is caught: retried once
          without the script ban, then dropped so phones keep the English. A
          light repetition penalty is used for every LLM.
@@ -56,6 +59,8 @@ import re
 import sys
 import unicodedata
 import threading
+
+import gpu
 import time
 from collections import deque
 
@@ -483,9 +488,18 @@ class MlxLlmTranslator(Translator):
         procs = list(self._rep)
         if ban and getattr(self, "_ban", None):
             procs.append(self._ban)
+        kw = {"logits_processors": procs} if procs else {}
         with self.lock:
-            return generate(self.mdl, self.tok, prompt=prompt, max_tokens=limit,
-                            verbose=False, **({"logits_processors": procs} if procs else {}))
+            if not gpu.enabled:
+                return generate(self.mdl, self.tok, prompt=prompt, max_tokens=limit,
+                                verbose=False, **kw)
+            from mlx_lm import stream_generate
+            out = ""
+            gpu.wait_turn()
+            for r in stream_generate(self.mdl, self.tok, prompt=prompt, max_tokens=limit, **kw):
+                out += r.text
+                gpu.wait_turn()   # Whisper goes first
+            return out
 
     @staticmethod
     def _log_drop(text):
@@ -515,6 +529,7 @@ class TranslationWorker(threading.Thread):
     """
 
     MAX_WAITING = 6
+    MAX_WAITING_ENGLISH_FIRST = 3   # with English first on: skip ahead sooner
 
     def __init__(self, translator, get_glossary, on_result):
         super().__init__(daemon=True)
@@ -530,7 +545,8 @@ class TranslationWorker(threading.Thread):
         with self.cv:
             self.waiting.pop(gid, None)
             self.waiting[gid] = (list(keys), text)
-            while len(self.waiting) > self.MAX_WAITING:
+            most = self.MAX_WAITING_ENGLISH_FIRST if gpu.enabled else self.MAX_WAITING
+            while len(self.waiting) > most:
                 del self.waiting[next(iter(self.waiting))]
                 self.skipped += 1
             self.cv.notify_all()

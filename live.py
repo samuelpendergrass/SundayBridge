@@ -77,6 +77,8 @@ import zlib
 from collections import deque
 from math import gcd
 
+import gpu
+
 import numpy as np
 
 SR = 16000  # Whisper's sample rate
@@ -505,6 +507,10 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
             drops.append((text, reason))
 
         def whisper(p, **kw):
+            with gpu.speech():   # the Spanish translator pauses meanwhile
+                return _transcribe(p, **kw)
+
+        def _transcribe(p, **kw):
             return mlx_whisper.transcribe(
                 audio.astype(np.float32),
                 path_or_hf_repo=model,
