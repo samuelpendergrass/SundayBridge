@@ -20,6 +20,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.62.0 Settings: "Translation model" is a menu (usual, Qwen 7B, Qwen 3B) instead of a text box.
   1.61.1 Campus setup: a relay that won't stay up on the droplet is named with its own error, after waiting
          up to 10 seconds for a restart, instead of a bare "systemctl is-active" failure.
   1.61.0 Test builds: the build workflow can publish v<version>-test.<n> from any branch. Only a Mac already
@@ -181,7 +182,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.61.1"
+__version__ = "1.62.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -894,7 +895,10 @@ class Engine:
         if d["translate"] == "off":
             return
         try:
-            tr = translate.make_translator(d["translate"], d["translate_model"] or None)
+            m = d["translate_model"] or None
+            if d["translate"] == "marian" and m and m.startswith("mlx-community/"):
+                m = None   # the menu's Qwen choice is only for the LLM translator
+            tr = translate.make_translator(d["translate"], m)
             tr.load()
         except Exception as e:  # noqa: BLE001
             self.trans_failed = True
@@ -2347,13 +2351,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <option value="llm">LLM (MLX): more natural</option>
       </select>
       <label>Model</label>
-      <div class="note">Leave blank to use the translator's usual model.</div>
-      <input type="text" data-k="translate_model" list="tmodels">
-      <datalist id="tmodels">
-        <option value="Helsinki-NLP/opus-mt-en-es">
-        <option value="mlx-community/Qwen2.5-7B-Instruct-4bit">
-        <option value="mlx-community/Qwen2.5-3B-Instruct-4bit">
-      </datalist>
+      <div class="note">Which LLM to use when Translator is LLM. Qwen 3B is lighter and faster. A change needs a restart.</div>
+      <select data-k="translate_model"><option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option></select>
       <label>Glossary</label>
       <div class="note">Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.</div>
       <textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos&#10;Pastor Jon =&gt; Pastor Jon"></textarea>
@@ -2601,6 +2600,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       var k=el.getAttribute('data-k');
       if(document.activeElement===el||!(k in S))return;
       if(el.id==='dev')return;
+      if(el.tagName==='SELECT'&&!el.querySelector('option[value="'+String(S[k]).replace(/"/g,'')+'"]')){var o=document.createElement('option');o.value=o.textContent=S[k];el.appendChild(o)}
       if(el.type==='checkbox')el.checked=!!S[k];else el.value=S[k];
     });
     Object.keys(OUT).forEach(function(k){if(k in S)$(OUT[k]).textContent=S[k]});
