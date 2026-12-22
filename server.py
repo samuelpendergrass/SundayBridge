@@ -20,6 +20,10 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.63.0 "Text cleanup", a list under Filters and cleanup; Always correct moved to Vocabulary. Cleanup rules
+         change what people read, and the Spanish translated from it, but Whisper never sees them. Always correct feeds the previous line given to
+         Whisper, so a matter of style there (Jesus's => Jesus') could change what it wrote next. The captions
+         log keeps what Whisper wrote ("heard") when either list changed a line.
   1.62.1 Always correct: a rule with an apostrophe works whether it is typed straight or curly (a Mac types
          curly ones by itself), and a rule in small letters keeps a capital it finds (Jesus's -> Jesus').
   1.62.0 Settings: "Translation model" is a menu (usual, Qwen 7B, Qwen 3B) instead of a text box.
@@ -184,7 +188,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.62.1"
+__version__ = "1.63.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -271,7 +275,7 @@ DEFAULTS = {
     "paused": False, "pause_label": "",  # what phones show while muted; empty = nothing
     # transcription
     "model": "mlx-community/whisper-large-v3-turbo", "language": "en",
-    "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "",
+    "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "", "screen_rules": "",
     "context_words": 30,
     # Spanish translation: "off", "marian" or "llm" (see translate.py)
     "translate": "off", "translate_model": "", "translate_style": "standard", "translate_glossary": "",
@@ -324,7 +328,7 @@ SPEC = {
     "min_words": ("num", 0, 20), "paused": ("bool",), "pause_label": ("str",),
     "model": ("str",), "language": ("str",), "prompt": ("str",),
     "context_words": ("num", 0, 80),
-    "blocklist": ("str",), "corrections": ("str",),
+    "blocklist": ("str",), "corrections": ("str",), "screen_rules": ("str",),
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_style": ("choice", list(translate.STYLES)), "translate_glossary": ("str",),
     "translate_group": ("bool",), "english_first": ("bool",), "spanish_breaks": ("choice", ["natural", "chunks", "rows"]),
@@ -657,7 +661,7 @@ class Engine:
         self._heard = {}  # this Mac's line number -> when its last words were heard
         self._last_level_t = 0.0
         self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
-        self._corr_src, self._corr = None, []
+        self._rules = {}  # setting -> (its text, the rules read from it)
         self.logf = open(logpath or paths.data_dir() / "transcript.jsonl", "a", encoding="utf-8")
 
     # ---- status -----------------------------------------------------------
@@ -910,9 +914,10 @@ class Engine:
         self.logf.flush()
         self.op_hub.publish(ev)
 
-    def _fix(self, text):
-        src = self.s.d["corrections"]
-        if src != self._corr_src:
+    def _fix(self, text, key="corrections"):
+        """Apply a list of "wrong => right" rules: Always correct, or "screen_rules"."""
+        src = self.s.d[key]
+        if self._rules.get(key, (None,))[0] != src:
             rules = []
             for line in src.splitlines():
                 if "=>" in line:
@@ -920,8 +925,8 @@ class Engine:
                     a, b = a.strip(), b.strip()
                     if a:
                         rules.append((translate.whole_words(a), a, b))
-            self._corr, self._corr_src = rules, src
-        for rx, a, b in self._corr:
+            self._rules[key] = src, rules
+        for rx, a, b in self._rules[key][1]:
             text = rx.sub(lambda m, a=a, b=b: corrected(m.group(), a, b), text)
         return text
 
@@ -971,17 +976,23 @@ class Engine:
     def _emit(self, ev):
         if self.lyrics_on and ev["type"] == "partial":
             return  # a late guess must not sit under the lyrics
-        text, led = strip_ellipses(self._fix(ev["text"]))
+        heard = ev["text"]
+        fixed = self._fix(heard)
+        base, led = strip_ellipses(fixed)  # what Whisper is given for context
+        shown = self._fix(base, "screen_rules")
+        text = shown.strip()  # what people read, and what is translated
         ev = {**ev, "text": text}
         if led and ev["type"] == "final":
             ev["cont"] = True  # keep the "carries on" mark the dots stood for (Spanish grouping)
         publish = bool(self.s.d["publish"])
         if ev["type"] == "final" and text and hasattr(self.fn, "remember"):
-            self.fn.remember(text)  # context for Whisper: the corrected text
+            self.fn.remember(base)  # context for Whisper: the corrected text
         if ev["type"] == "final" and text:
             self.lags.append(ev["lag"])
-            self.logf.write(json.dumps({**ev, "published": publish},
-                                       ensure_ascii=False) + "\n")
+            rec = {**ev, "published": publish}
+            if fixed != heard or shown != base:
+                rec["heard"] = heard  # what Whisper wrote, before either list
+            self.logf.write(json.dumps(rec, ensure_ascii=False) + "\n")
             self.logf.flush()
         opev = dict(ev)
         self.op_hub.publish(opev)  # fills in opev["seq"] for finals
@@ -2379,6 +2390,9 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>General vocabulary</label>
       <div class="note">Words the model should expect: names, places, books of the Bible. Helps it spell them right, without guaranteeing it. Scheduled people's names are added automatically.</div>
       <textarea data-k="prompt"></textarea>
+      <label>Always correct</label>
+      <div class="note">Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.</div>
+      <textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>
       <label>Context words from the previous line</label>
       <div class="note">The model is given this many words just said, which helps sentences that carry across lines. 0 = off.</div>
       <input type="number" data-k="context_words" min="0" max="80" step="5">
@@ -2412,10 +2426,10 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     </div>
 
     <div class="card">
-      <h2>Text clean-up</h2>
-      <label>Always correct</label>
-      <div class="note">Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored.</div>
-      <textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>
+      <h2>Caption text</h2>
+      <label>Text cleanup</label>
+      <div class="note">Changes how captions read, one per line: heard =&gt; shown. Whole words only, capitals ignored. For style, not mistakes: Espa&ntilde;ol is translated from the cleaned text, but the speech model never sees it.</div>
+      <textarea data-k="screen_rules" placeholder="jesus's =&gt; jesus'"></textarea>
       <label>Ignore these phrases</label>
       <div class="note">One per line. A line is thrown away only when the whole of it is one of these. Common false phrases are already ignored.</div>
       <textarea data-k="blocklist" placeholder="thanks for watching"></textarea>

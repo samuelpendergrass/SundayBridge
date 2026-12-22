@@ -26,7 +26,7 @@ def mac(name):
 
 
 a, b = mac("a"), mac("b")
-a.s.update({"campus_name": "North", "prompt": "Terms: Lakeville, Rosemount.", "corrections": "worshipped => worshiped",
+a.s.update({"campus_name": "North", "prompt": "Terms: Lakeville, Rosemount.", "corrections": "worshipped => worshiped", "screen_rules": "jesus's => jesus'",
             "threshold_db": -33, "banner": "North only", "max_utt": 9, "church_name": "Our Church"})
 a.s.set_internal(droplet="root@203.0.113.5")
 a.set_logo(PNG, "logo")
@@ -72,7 +72,7 @@ assert {"General vocabulary", "Always correct", "Sentence and filter settings", 
 assert "Planning Center Client ID and timing" not in seen["changes"]  # a blank ID in the file empties nothing
 assert act(b, "apply") == {"done": True}
 d = b.s.d
-assert d["prompt"] == a.s.d["prompt"] and d["corrections"] == a.s.d["corrections"] and d["max_utt"] == 9
+assert d["prompt"] == a.s.d["prompt"] and d["corrections"] == a.s.d["corrections"] and d["screen_rules"] == a.s.d["screen_rules"] and d["max_utt"] == 9
 assert (d["campus_name"], d["threshold_db"], d["banner"], d["pco_client_id"]) == ("South", -50, "South only", "south-id")
 assert b.pin == pin and b.logo("logo")[0] == PNG
 assert set(d["profiles"]) == {"Mine", "Slow"} and d["profiles"]["Slow"]["threshold_db"] == -50  # this room's

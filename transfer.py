@@ -21,6 +21,7 @@ IMAGES = ("logo", "submark")
 GROUPS = (
     ("General vocabulary", ("prompt",)),
     ("Always correct", ("corrections",)),
+    ("Text cleanup", ("screen_rules",)),
     ("Ignored phrases", ("blocklist",)),
     ("Spanish translation", ("translate", "translate_model", "translate_style", "translate_group", "english_first")),
     ("Spanish glossary", ("translate_glossary",)),
