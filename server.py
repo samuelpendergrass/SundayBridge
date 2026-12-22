@@ -913,14 +913,18 @@ class Engine:
 
     def _on_translation(self, keys, en, es, secs):
         revised = len(keys) > 1
-        self.logf.write(json.dumps({"type": "translation", "text": en, "es": es,
-                                    "revised": revised, "lag": round(secs, 2),
-                                    "t": time.time()}, ensure_ascii=False) + "\n")
-        self.logf.flush()
         ops = [o for _, o in keys]
+        heard = self._heard.get(ops[-1])  # for a sentence over several lines, its newest one
+        # lag: the model's own time. delay: from the words being heard to the Spanish (what viewers feel).
+        rec = {"type": "translation", "text": en, "es": es, "revised": revised, "lag": round(secs, 2),
+               "model": getattr(self.trans.tr, "model", "") if self.trans else "",
+               "style": self.s.d["translate_style"], "t": time.time()}
+        if heard is not None:
+            rec["delay"] = round(time.time() - heard, 2)
+        self.logf.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        self.logf.flush()
         ev = {"type": "translation", "text": en, "es": es, "seq": ops[0], "keys": ops,
               "revised": revised, "lag": round(secs, 2)}
-        heard = self._heard.get(ops[-1])  # for a sentence over several lines, its newest one
         if heard is not None:
             ev["delay"] = round(time.time() - heard, 2)
         self.op_hub.publish(ev)
@@ -2352,7 +2356,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       </select>
       <label>Model</label>
       <div class="note">Which LLM to use when Translator is LLM. Qwen 3B is lighter and faster. A change needs a restart.</div>
-      <select data-k="translate_model"><option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Spanish, about 3 GB (to test)</option></select>
+      <select data-k="translate_model"><option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Spanish, about 3 GB (to test)</option><option value="mlx-community/Qwen3-1.7B-4bit">Qwen3 1.7B: fastest LLM, about 1 GB (to test)</option><option value="mlx-community/gemma-3-1b-it-4bit">Gemma 3 1B: fastest LLM, about 0.8 GB (to test)</option></select>
       <label>Spanish style</label>
       <div class="note">LLM only. Conversational asks for spoken Spanish the way an interpreter would say it, rephrased freely. A change needs a restart.</div>
       <select data-k="translate_style"><option value="standard">Standard</option><option value="conversational">Conversational</option></select>
