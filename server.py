@@ -23,7 +23,8 @@ Version history (newest first; bump __version__ below on every change):
   1.63.0 "Text cleanup", a list under Filters and cleanup; Always correct moved to Vocabulary. Cleanup rules
          change what people read, and the Spanish translated from it, but Whisper never sees them. Always correct feeds the previous line given to
          Whisper, so a matter of style there (Jesus's => Jesus') could change what it wrote next. The captions
-         log keeps what Whisper wrote ("heard") when either list changed a line.
+         log keeps what Whisper wrote ("heard") when either list changed a line. "English row length" (3 to 10
+         words) replaces the short rows switch. Settings that strongly affect caption delay are marked.
   1.62.1 Always correct: a rule with an apostrophe works whether it is typed straight or curly (a Mac types
          curly ones by itself), and a rule in small letters keeps a capital it finds (Jesus's -> Jesus').
   1.62.0 Settings: "Translation model" is a menu (usual, Qwen 7B, Qwen 3B) instead of a text box.
@@ -291,7 +292,7 @@ DEFAULTS = {
     "week_words": "",  # today's words, from words.py; never saved
     # viewers
     "show_guess": False,
-    "short_rows": False,  # English on phones in rows of about 5 words instead of 8; display only
+    "row_words": 8,  # about how many words go in each English row on phones; display only
     "show_guess_es": True,  # the purple "…" on Spanish phones while someone is speaking
     "lyrics_on": True,  # the dashboard switch
     "lyrics_host": "", "lyrics_track": "", "lyrics_track_es": "",  # AbleSet's computer (empty = off) and lyrics track (empty = pick)
@@ -310,6 +311,8 @@ DEFAULTS = {
     # private (not editable through the API)
     "operator_pin": "",
 }
+
+SHORT_ROW_WORDS = 5  # what the earlier "Short rows for English" switch stood for
 
 # key -> (kind, ...constraints)
 SPEC = {
@@ -332,7 +335,7 @@ SPEC = {
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_style": ("choice", list(translate.STYLES)), "translate_glossary": ("str",),
     "translate_group": ("bool",), "english_first": ("bool",), "spanish_breaks": ("choice", ["natural", "chunks", "rows"]),
-    "short_rows": ("bool",), "show_guess": ("bool",), "show_guess_es": ("bool",),
+    "row_words": ("num", 3, 10), "show_guess": ("bool",), "show_guess_es": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
     "pco_client_id": ("str",), "pco_before": ("num", 0, 180), "pco_after": ("num", 0, 180),
     "lyrics_on": ("bool",), "lyrics_host": ("str",), "lyrics_track": ("str",), "lyrics_track_es": ("str",), "church_name": ("str",), "campus_name": ("str",), "publish": ("bool",), "title": ("str",), "banner": ("str",),
@@ -409,6 +412,8 @@ class Settings:
                         self.d[k] = v
                 if self.d.get("pause_label") == "♪ Music":
                     self.d["pause_label"] = ""  # the old default: phones no longer say "Music"
+                if "row_words" not in saved and saved.get("short_rows"):
+                    self.d["row_words"] = SHORT_ROW_WORDS
                 if "accent_style" not in saved and str(self.d["accent"]).lower() not in ("#ff9a1f", "#2458c9"):
                     self.d["accent_style"] = "custom"  # a color picked before there was a choice stays
             except Exception as e:  # noqa: BLE001
@@ -688,7 +693,8 @@ class Engine:
             "logo_size": d["logo_size"], "logo_plate": bool(d["logo_plate"]),
             "paused": bool(d["paused"]), "show_guess": bool(d["show_guess"]), "show_guess_es": bool(d["show_guess_es"]), "pause_label": d["pause_label"].strip() or " ",
             "translate": d["translate"] != "off" and not self.trans_failed,
-            "spanish_breaks": d["spanish_breaks"], "short_rows": bool(d["short_rows"])})
+            "spanish_breaks": d["spanish_breaks"], "row_words": int(d["row_words"]),
+            "short_rows": d["row_words"] <= 6})  # for a phone page older than "row_words"
 
     def _set_state(self, state, error=""):
         self.state, self.error = state, error
@@ -1838,7 +1844,7 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
     // (a line that continues the one above is folded into it)
     r.p.style.display=(es&&(r.hide||waiting||(r.cont&&!r.late)))?'none':'';
     if(waiting){r.animFrom=null;return}
-    var txt=(es&&r.es)?r.es:r.en,key=((es&&r.es)?'es|'+breaks+'|':'en|')+txt;
+    var txt=(es&&r.es)?r.es:r.en,key=((es&&r.es)?'es|'+breaks+'|'+(breaks==='rows'?enWords:'')+'|':'en|'+enWords+'|')+txt;
     if(r.key!==key){                    // rows already showing this text are left exactly as they are
       r.key=key;
       var words=(txt||'').split(/\s+/).filter(Boolean);
@@ -1849,10 +1855,10 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
     r.p.className=(es&&!r.es)?'wait':'';  // English, dimmed: the Spanish did not come
   }
   // Short rows (about 8 words), cut left to right so a finished row never changes while the line grows.
-  var MAXW=8,SHORTW=5,shortRows=false,MINW=3,GUESSW=10,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
+  var MAXW=8,enWords=MAXW,MINW=3,GUESSW=10,JOIN=/^(and|but|so|that|who|which|because|when|where|then|or|if|while)$/;
   function wnorm(w){return w.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f']/g,'')}
-  function rowMax(es){return shortRows&&!es?SHORTW:MAXW}        // "Short rows" is for English
-  function rowBreak(es){return shortRows&&!es?3:4}              // a comma or an "and" can end a row this long
+  function rowMax(es){return es?MAXW:enWords}                   // "English row length"
+  function rowBreak(es){return rowMax(es)<7?3:4}                // a comma or an "and" can end a row this long
   function rowsOf(words,done,es){
     var rows=[],cur=[],max=rowMax(es),brk=rowBreak(es);
     for(var i=0;i<words.length;i++){
@@ -1863,7 +1869,7 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
     }
     if(cur.length)rows.push(cur);
     var n=rows.length;
-    if(done&&n>1&&rows[n-1].length<MINW&&rows[n-2].length+rows[n-1].length<=max+(max===MAXW?3:1)){rows[n-2]=rows[n-2].concat(rows.pop())}
+    if(done&&n>1&&rows[n-1].length<MINW&&rows[n-2].length+rows[n-1].length<=max+(max<8?1:3)){rows[n-2]=rows[n-2].concat(rows.pop())}
     return rows;
   }
   // Spanish in as many rows as the English has, each taking about the same share of the sentence,
@@ -2029,7 +2035,7 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
       showDots=ev.show_guess_es!==false;
       if(!((ev.translate&&lang==='es')?showDots:showGuess))part.textContent='';
       live=!!ev.live;
-      canTr=!!ev.translate;breaks=ev.spanish_breaks||'natural';shortRows=!!ev.short_rows;langBtn();paintAll();
+      canTr=!!ev.translate;breaks=ev.spanish_breaks||'natural';enWords=ev.row_words||(ev.short_rows?5:MAXW);langBtn();paintAll();
       brand(ev);
       music.textContent=(ev.pause_label||'').trim();
       music.style.display=ev.paused&&music.textContent?'block':'none';
@@ -2083,7 +2089,7 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
         if(((pv2&&pv2.p)||fw.length<all.length)&&!(canTr&&lang==='es')){   // rows already white stay; only the rest is added
           var cw=pv2?pv2.cw:[],rest=restAfter(cw,fw);
           if(rest.length)commitRows(p,rest,true);
-          r.key='en|'+ev.text;
+          r.key='en|'+enWords+'|'+ev.text;
           over=overflow(cw,fw);
         }
         carry=over.length?{id:ev.id+1,words:over}:null;
@@ -2154,6 +2160,7 @@ button:disabled{opacity:.4;cursor:default}
 .chans button{min-width:44px;padding:6px 0}
 .chans button.on{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
 .note{font-size:12px;color:var(--dim);margin-top:4px}
+.delay{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:4px;font-size:11px;font-weight:600;color:#0b1a2b;background:#8fc7ff}
 details{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
 summary{cursor:pointer;font-size:13px;color:var(--dim);padding:4px 0}
 #mfill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dim);transition:width .15s linear}
@@ -2338,19 +2345,20 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card">
       <h2>Sentence detection (applies instantly)</h2>
-      <label>Longest sentence before a forced cut (s)</label>
-      <div class="note">Changes the audio the model hears. Speech with no pause is cut and transcribed after about this long. Shorter: finished English and Español arrive sooner, in smaller pieces, but the model hears less at a time, so accuracy can drop. To change only how the text looks, use Short rows (below).</div>
+      <label>Longest sentence before a forced cut (s) <span class="delay">Big effect on delay</span></label>
+      <div class="note">Changes the audio the model hears. Speech with no pause is cut and transcribed after about this long. Shorter: finished English and Español arrive sooner, in smaller pieces, but the model hears less at a time, so accuracy can drop. To change only how the text looks, use English row length (below).</div>
       <input type="number" data-k="max_utt" min="3" max="30" step="1">
-      <label>Longest line while music plays under the speaker (s)</label>
+      <label>Longest line while music plays under the speaker (s) <span class="delay">Big effect on delay</span></label>
       <div class="note">Changes the audio the model hears. The same limit, used only while music is detected, because a band gives no pauses to cut on. 0 = use the limit above.</div>
       <input type="number" data-k="band_max_utt" min="0" max="30" step="0.5">
-      <label class="sw"><input type="checkbox" data-k="short_rows"> Short rows for English</label>
-      <div class="note">Changes only how the text looks: rows of about 5 words instead of 8. The model hears the same audio, so accuracy stays the same. Español rows change only when Español line breaks is Match English rows.</div>
+      <label>English row length (words)</label>
+      <div class="note">Changes only how the text looks: about how many words go in each row on phones. Fewer = shorter rows that are easier to follow while listening. The model hears the same audio, so accuracy stays the same. 8 is the usual. Español rows change only when Español line breaks is Match English rows.</div>
+      <input type="number" data-k="row_words" min="3" max="10" step="1">
 
       <details>
         <summary>More: pauses and timing</summary>
-        <label>Pause that ends a sentence (s)</label>
-        <div class="note">Changes the audio the model hears. How long it must be quiet before a sentence counts as finished. Shorter: captions arrive sooner, but a breath can split a sentence, which can lower accuracy.</div>
+        <label>Pause that ends a sentence (s) <span class="delay">Big effect on delay</span></label>
+        <div class="note">Changes the audio the model hears. How long it must be quiet before a sentence counts as finished. A pause even slightly shorter than this is missed, and the line runs on to the next long enough pause or the forced cut. So a change of 0.1 can bring finished captions a second or more sooner or later. Shorter: captions arrive sooner, but a breath can split a sentence, which can lower accuracy.</div>
         <input type="number" data-k="hangover" min="0.2" max="3" step="0.1">
         <label>Lead-in kept before speech (s)</label>
         <div class="note">Audio saved from just before the speech began, so the first word is not clipped.</div>
@@ -2361,7 +2369,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <label class="sw"><input type="checkbox" data-k="show_guess"> Show guessed words (purple) on English phones</label>
         <label class="sw"><input type="checkbox" data-k="show_guess_es"> Show &ldquo;&hellip;&rdquo; (purple) on Español phones while someone speaks</label>
         <div class="note">Off: phones show only white text. On: unconfirmed words also appear in purple below it, and may change.</div>
-        <label>Live preview refresh (s)</label>
+        <label>Live preview refresh (s) <span class="delay">Big effect on delay</span></label>
         <div class="note">Does not change how sentences are cut or transcribed. How often the app takes an early look at a sentence still being spoken. Shorter: English words appear sooner and fewer at a time, for more computer work. Longer: more words land at once. While an LLM Español translation is running, at most every 3 seconds.</div>
         <input type="number" data-k="partial_every" min="0.5" max="10" step="0.5">
         <label>Forced cut looks back for a pause (s)</label>
@@ -2375,7 +2383,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card">
       <h2>Transcription</h2>
-      <label>Model</label>
+      <label>Model <span class="delay">Big effect on delay</span></label>
       <input type="text" data-k="model" list="models">
       <datalist id="models">
         <option value="mlx-community/whisper-large-v3-turbo">
@@ -2401,14 +2409,14 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
 
     <div class="card">
       <h2>Español translation</h2>
-      <label>Translator</label>
+      <label>Translator <span class="delay">Big effect on Español delay</span></label>
       <div class="note">Turns the captions into Español on this computer. Marian is quick and literal. LLM reads more naturally but is slower and needs much more memory. A change needs a restart.</div>
       <select data-k="translate">
         <option value="off">Off (English only)</option>
         <option value="marian">Marian: small and fast</option>
         <option value="llm">LLM (MLX): more natural</option>
       </select>
-      <label>Model</label>
+      <label>Model <span class="delay">Big effect on Español delay</span></label>
       <div class="note">Which LLM to use when Translator is LLM. Qwen 3B is lighter and faster. A change needs a restart.</div>
       <select data-k="translate_model"><option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Español, about 3 GB (to test)</option><option value="mlx-community/Qwen3-1.7B-4bit">Qwen3 1.7B: fastest LLM, about 1 GB (to test)</option></select>
       <label>Español style</label>

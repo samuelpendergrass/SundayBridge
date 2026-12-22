@@ -26,7 +26,7 @@ GROUPS = (
     ("Spanish translation", ("translate", "translate_model", "translate_style", "translate_group", "english_first")),
     ("Spanish glossary", ("translate_glossary",)),
     ("Phone page look", ("title", "pause_label", "accent", "accent_style", "background", "phone_header",
-                         "logo_size", "logo_plate", "show_guess", "show_guess_es", "short_rows", "spanish_breaks")),
+                         "logo_size", "logo_plate", "show_guess", "show_guess_es", "row_words", "spanish_breaks")),
     ("Sentence and filter settings", (
         "hangover", "preroll", "min_speech", "max_utt", "partial_every", "cut_search", "cut_grace",
         "band_max_utt", "silent_text", "added_words", "band_filter", "band_auto", "band_gap_db",
@@ -82,6 +82,8 @@ def read(path, clean, profile_keys, sniff, max_image):
     if data.get("format") != 1:
         raise ValueError("That file was made by a newer SundayBridge. Update this Mac first.")
     backup = data.get("backup") is True
+    if "short_rows" in data["settings"] and "row_words" not in data["settings"]:  # from before the slider
+        data["settings"]["row_words"] = 5 if data["settings"]["short_rows"] else 8
     try:
         settings = {k: clean(k, v) for k, v in data["settings"].items()
                     if k in SHARED and (backup or k not in KEEP_IF_BLANK or str(v).strip())}
