@@ -20,6 +20,9 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.62.2 Always correct: a rule that drops the s of a possessive (Jesus's => Jesus') no longer damages "Jesus's"
+         said for "Jesus is": before words like "the" or "not" it is written out. The captions log keeps
+         what the model wrote ("heard") when a rule changed the line.
   1.62.1 Always correct: a rule with an apostrophe works whether it is typed straight or curly (a Mac types
          curly ones by itself), and a rule in small letters keeps a capital it finds (Jesus's -> Jesus').
   1.62.0 Settings: "Translation model" is a menu (usual, Qwen 7B, Qwen 3B) instead of a text box.
@@ -184,7 +187,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.62.1"
+__version__ = "1.62.2"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -615,6 +618,30 @@ def strip_ellipses(text):
     return _TAIL_DOTS.sub("", rest).strip(), rest != text
 
 
+# Words that follow "Jesus's" when it is short for "Jesus is", and hardly ever when it is a possessive.
+# Ones that fit both ("coming", "own", "greater") are left out: the rule is followed for those.
+_AFTER_IS = set("""a an the my our your his her their not no so too always never still already just here there
+    in with on at for from like about who what where why how alive able going gonna trying lord king""".split())
+_NEXT_WORD = re.compile(r"\s+(\w+)")
+
+
+def drops_possessive_s(wrong, right):
+    """True for a rule like Jesus's => Jesus'."""
+    wrong, right = (x.lower().replace("’", "'") for x in (wrong, right))
+    return wrong.endswith("'s") and right == wrong[:-1]
+
+
+def written_out(m):
+    """"Jesus is" when the "Jesus's" that was matched is short for that, else None."""
+    after = _NEXT_WORD.match(m.string, m.end())
+    word = after.group(1).lower() if after else ""
+    if re.search(r"\bof\s+$", m.string[:m.start()], re.I):
+        return None  # a friend of Jesus's in the crowd
+    if word == "been":
+        return m.group()[:-2] + " has"
+    return m.group()[:-2] + " is" if word in _AFTER_IS else None
+
+
 def corrected(found, wrong, right):
     """What replaces `found`, the words a "wrong => right" rule matched."""
     # Captions keep one style of apostrophe, whichever the rule was typed with
@@ -919,10 +946,11 @@ class Engine:
                     a, b = line.split("=>", 1)
                     a, b = a.strip(), b.strip()
                     if a:
-                        rules.append((translate.whole_words(a), a, b))
+                        rules.append((translate.whole_words(a), a, b, drops_possessive_s(a, b)))
             self._corr, self._corr_src = rules, src
-        for rx, a, b in self._corr:
-            text = rx.sub(lambda m, a=a, b=b: corrected(m.group(), a, b), text)
+        for rx, a, b, possessive in self._corr:
+            text = rx.sub(lambda m, a=a, b=b, p=possessive:
+                          (p and written_out(m)) or corrected(m.group(), a, b), text)
         return text
 
     def _load_translator(self):
@@ -971,7 +999,8 @@ class Engine:
     def _emit(self, ev):
         if self.lyrics_on and ev["type"] == "partial":
             return  # a late guess must not sit under the lyrics
-        text, led = strip_ellipses(self._fix(ev["text"]))
+        heard, fixed = ev["text"], self._fix(ev["text"])
+        text, led = strip_ellipses(fixed)
         ev = {**ev, "text": text}
         if led and ev["type"] == "final":
             ev["cont"] = True  # keep the "carries on" mark the dots stood for (Spanish grouping)
@@ -980,8 +1009,10 @@ class Engine:
             self.fn.remember(text)  # context for Whisper: the corrected text
         if ev["type"] == "final" and text:
             self.lags.append(ev["lag"])
-            self.logf.write(json.dumps({**ev, "published": publish},
-                                       ensure_ascii=False) + "\n")
+            rec = {**ev, "published": publish}
+            if fixed != heard:
+                rec["heard"] = heard  # what the model wrote, before Always correct
+            self.logf.write(json.dumps(rec, ensure_ascii=False) + "\n")
             self.logf.flush()
         opev = dict(ev)
         self.op_hub.publish(opev)  # fills in opev["seq"] for finals
