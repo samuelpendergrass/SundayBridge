@@ -123,7 +123,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def host(*argv):
         relay_host.main(list(argv), tmp / "conf", tmp / "Caddyfile", tmp,
-                        lambda *cmd, check=True: ran.append(cmd))
+                        lambda *cmd, check=True: ran.append(cmd), lambda u: True)
         return relay_host.campuses(tmp / "conf")
 
     (tmp / "captions-relay.service").write_text("old")
@@ -273,3 +273,14 @@ for key, state, why in (("", "stopped", "SundayBridge app"), ("k", "running", "l
     except ValueError as e:
         assert why in str(e)
 print("add campus ok")
+# a campus that won't stay up stops the setup, naming it
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    relay_host.why = lambda u: "OSError: boom"
+    try:
+        relay_host.main(["add", "north", "c.example.org"], tmp / "conf", tmp / "Caddyfile", tmp,
+                        lambda *cmd, check=True: None, lambda u: u == "caddy")
+        raise AssertionError("a stopped relay was accepted")
+    except SystemExit as e:
+        assert "captions-relay@north is not running" in str(e) and "boom" in str(e), e
+    print("stopped relay ok")
