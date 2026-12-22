@@ -365,11 +365,11 @@ ADVANCED = _area(
     _box("Transcription",
          _field("Model", "The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small "
                 "and base are lighter but make more mistakes. A new one is downloaded the first time.",
-                _text("model", 'list="models"') +
-                '<datalist id="models"><option value="mlx-community/whisper-large-v3-turbo">'
-                '<option value="mlx-community/whisper-small-mlx"><option value="mlx-community/whisper-base-mlx"></datalist>'),
-         _field("Spoken language", "Two-letter code of the language being spoken: en for English. Spanish translation expects English.",
-                _text("language", 'list="spoken"') + '<datalist id="spoken"><option value="en"><option value="es"></datalist>'),
+                '<select data-k="model"><option value="mlx-community/whisper-large-v3-turbo">Large v3 Turbo: most accurate (default)</option>'
+                '<option value="mlx-community/whisper-small-mlx">Small: lighter, more mistakes</option>'
+                '<option value="mlx-community/whisper-base-mlx">Base: lightest, most mistakes</option></select>'),
+         _field("Spoken language", "The language being spoken. Spanish translation expects English.",
+                '<select data-k="language"><option value="en">English</option><option value="es">Spanish</option></select>'),
          '<div class="hint">Model and language need a restart.</div>'),
     _box("Spanish translation",
          _field("Translator", "Turns the captions into Spanish on this computer. Marian is quick and literal. LLM reads more "
