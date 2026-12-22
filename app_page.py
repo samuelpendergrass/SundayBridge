@@ -71,8 +71,8 @@ button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
 #watchCount b{color:var(--ink);font-variant-numeric:tabular-nums}
 /* each language runs on its own, as it does on a phone */
 #feeds{flex:1 1 140px;min-height:120px;display:flex}
-.feed{flex:6 1 0;min-width:0;display:flex;flex-direction:column}
-.feed+.feed{flex-grow:4;border-left:1px solid #ffffff1f;margin-left:8px;padding-left:8px}
+.feed{flex:1 1 0;min-width:0;display:flex;flex-direction:column}
+.feed+.feed{border-left:1px solid #ffffff1f;margin-left:8px;padding-left:8px}
 .feed h3{margin:0;padding:2px 0 0 16px;font-size:11px;font-weight:600;color:var(--dim)}
 .feed h3 span{font-weight:400;font-variant-numeric:tabular-nums;opacity:.8}
 .feed iframe{flex:1;width:100%;border:0;-webkit-mask-image:linear-gradient(transparent,#000 40px);mask-image:linear-gradient(transparent,#000 40px)}
@@ -87,8 +87,8 @@ button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
 #captions{flex:1 1 120px;min-height:80px;overflow:auto;display:flex;flex-direction:column}
 .line{display:flex;gap:14px;padding:6px 0;border-bottom:1px solid #ffffff12}
 .line time{width:62px;flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
-.line .en{flex:6 1 0;min-width:0;overflow-wrap:anywhere}
-.line .es{flex:4 1 0;min-width:0;overflow-wrap:anywhere}
+.line .en{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
+.line .es{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 #langs{display:none;border-bottom:0;padding:0;font-size:11px;font-weight:600;color:var(--dim)}
 .edge{border:1.5px solid transparent;border-radius:14px;padding:16px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;display:flex;flex-wrap:wrap;gap:18px;align-items:center}
 .art{flex:none;width:200px;max-width:100%;aspect-ratio:16/9;border-radius:8px;background:linear-gradient(110deg,#2c0f63,#5b1fa6 55%,#8e2f8c);object-fit:cover}
@@ -185,10 +185,10 @@ __SETTINGS_CSS__</style>
       <div class="head"><h2><span id="onPhonesTitle">On phones now</span><span id="watchCount"> · <b id="phones">0</b> watching</span></h2><button class="btn" id="bClear">Clear screen</button></div>
       <div id="feeds">
         <div class="feed"><h3>English<span id="countEn"></span><span id="lagEn"></span></h3><iframe id="feedEn" title="English, as phones show it"></iframe></div>
-        <div class="feed" id="feedEsBox"><h3>Spanish<span id="countEs"></span><span id="lagEs"></span></h3><iframe id="feedEs" title="Spanish, as phones show it"></iframe></div>
+        <div class="feed" id="feedEsBox"><h3>Español<span id="countEs"></span><span id="lagEs"></span></h3><iframe id="feedEs" title="Español, as phones show it"></iframe></div>
       </div>
       <div id="heard">
-        <div class="line" id="langs" aria-hidden="true"><time></time><span class="en">English</span><span class="es">Spanish</span></div>
+        <div class="line" id="langs" aria-hidden="true"><time></time><span class="en">English</span><span class="es">Español</span></div>
         <div id="captions"></div>
       </div>
     </div>

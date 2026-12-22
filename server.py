@@ -903,7 +903,7 @@ class Engine:
             tr.load()
         except Exception as e:  # noqa: BLE001
             self.trans_failed = True
-            self.warning = (f"Spanish translation unavailable ({type(e).__name__}: {e}). "
+            self.warning = (f"Español translation unavailable ({type(e).__name__}: {e}). "
                             "Captions continue in English.")
             print(f"[engine] {self.warning}", file=sys.stderr)
             self.op_hub.publish({"type": "state", **self.snapshot()})
@@ -2310,7 +2310,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
         <div class="note">Sounds shorter than this (a cough, a door) do not start a line.</div>
         <input type="number" data-k="min_speech" min="0.1" max="1" step="0.05">
         <label class="sw"><input type="checkbox" data-k="show_guess"> Show guessed words (purple) on English phones</label>
-        <label class="sw"><input type="checkbox" data-k="show_guess_es"> Show &ldquo;&hellip;&rdquo; (purple) on Spanish phones while someone speaks</label>
+        <label class="sw"><input type="checkbox" data-k="show_guess_es"> Show &ldquo;&hellip;&rdquo; (purple) on Español phones while someone speaks</label>
         <div class="note">Off: phones show only white text. On: unconfirmed words also appear in purple below it, and may change.</div>
         <label>Live preview refresh (s)</label>
         <div class="note">How often the preview of a sentence still being spoken is updated. Lower = more live, more computer work.</div>
@@ -2337,7 +2337,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>Spoken language (code)</label>
       <input type="text" data-k="language" list="langs">
       <datalist id="langs"><option value="en"><option value="es"></datalist>
-      <div class="note">The language being spoken, as a two-letter code: en for English. Spanish translation expects English.</div>
+      <div class="note">The language being spoken, as a two-letter code: en for English. Español translation expects English.</div>
       <label>General vocabulary</label>
       <div class="note">Words the model should expect: names, places, books of the Bible. Helps it spell them right, without guaranteeing it. Scheduled people's names are added automatically.</div>
       <textarea data-k="prompt"></textarea>
@@ -2348,9 +2348,9 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     </div>
 
     <div class="card">
-      <h2>Spanish translation</h2>
+      <h2>Español translation</h2>
       <label>Translator</label>
-      <div class="note">Turns the captions into Spanish on this computer. Marian is quick and literal. LLM reads more naturally but is slower and needs much more memory. A change needs a restart.</div>
+      <div class="note">Turns the captions into Español on this computer. Marian is quick and literal. LLM reads more naturally but is slower and needs much more memory. A change needs a restart.</div>
       <select data-k="translate">
         <option value="off">Off (English only)</option>
         <option value="marian">Marian: small and fast</option>
@@ -2358,19 +2358,19 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       </select>
       <label>Model</label>
       <div class="note">Which LLM to use when Translator is LLM. Qwen 3B is lighter and faster. A change needs a restart.</div>
-      <select data-k="translate_model"><option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Spanish, about 3 GB (to test)</option><option value="mlx-community/Qwen3-1.7B-4bit">Qwen3 1.7B: fastest LLM, about 1 GB (to test)</option></select>
-      <label>Spanish style</label>
-      <div class="note">LLM only. Conversational asks for spoken Spanish the way an interpreter would say it, rephrased freely. A change needs a restart.</div>
+      <select data-k="translate_model"><option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Español, about 3 GB (to test)</option><option value="mlx-community/Qwen3-1.7B-4bit">Qwen3 1.7B: fastest LLM, about 1 GB (to test)</option></select>
+      <label>Español style</label>
+      <div class="note">LLM only. Conversational asks for spoken Español the way an interpreter would say it, rephrased freely. A change needs a restart.</div>
       <select data-k="translate_style"><option value="standard">Standard</option><option value="conversational">Conversational</option></select>
       <label>Glossary</label>
-      <div class="note">Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.</div>
+      <div class="note">Terms to translate your way, one per line: English =&gt; Español. Repeat a name on both sides to keep it untranslated.</div>
       <textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos&#10;Pastor Jon =&gt; Pastor Jon"></textarea>
-      <label class="sw"><input type="checkbox" data-k="translate_group"> Retranslate the whole sentence when a line continues (smoother Spanish)</label>
-      <label class="sw"><input type="checkbox" data-k="english_first"> English first: Spanish pauses while English is being heard, and skips lines when it falls behind</label>
-      <label>Spanish line breaks</label>
+      <label class="sw"><input type="checkbox" data-k="translate_group"> Retranslate the whole sentence when a line continues (smoother Español)</label>
+      <label class="sw"><input type="checkbox" data-k="english_first"> English first: Español pauses while English is being heard, and skips lines when it falls behind</label>
+      <label>Español line breaks</label>
       <select data-k="spanish_breaks"><option value="natural">Natural</option><option value="chunks">Match English chunks</option><option value="rows">Match English rows</option></select>
-      <div class="note">On: when a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish text may change.</div>
-      <div class="note">With a translator on, phones get an English / Español switch. Spanish follows the English by a moment; until then it shows dimmed.</div>
+      <div class="note">On: when a sentence spills onto a second line, its Español is redone as one sentence, so earlier Español text may change.</div>
+      <div class="note">With a translator on, phones get an English / Español switch. Español follows the English by a moment; until then it shows dimmed.</div>
     </div>
 
     <div class="card">
@@ -2475,8 +2475,8 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
     </div>
 
     <div class="card span">
-      <div class="row"><h2>Captions with Spanish and delay</h2><span id="lagv" class="note"></span></div>
-      <div class="note">For checking quality: each line with its delay in seconds, and the Spanish when translation is on.</div>
+      <div class="row"><h2>Captions with Español and delay</h2><span id="lagv" class="note"></span></div>
+      <div class="note">For checking quality: each line with its delay in seconds, and the Español when translation is on.</div>
       <div id="lines"></div>
       <div id="partial"></div>
     </div>
