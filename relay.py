@@ -9,12 +9,15 @@ The Mac sends one caption feed here (push.py); phones connect here. Nothing conn
   /            phone page          /healthz      the relay itself is up
   /events      live captions       /mac-health   200 when the Mac is connected and, during a
   /ingest      the Mac's feed                    scheduled time, captioning; otherwise 503
+  /services    the campus's finished services (captions and viewers), with the campus key: GET lists
+               what is kept, POST adds one. Kept in the relay's own folder, which only root can read.
 """
 import argparse
 import base64
 import hmac
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -27,6 +30,7 @@ STALE = 20.0       # seconds without the Mac before phones are told captions are
 OFFLINE = 60.0     # ... before /mac-health reports it
 NOT_RUNNING = 180.0  # scheduled but not captioning for this long (model loading fits well inside)
 MAX_BODY = 5 * 1024 * 1024
+SERVICE = re.compile(r"\d{8}-\d{4}(?:\d\d)?")  # a service's id, also its file name
 
 
 class RelayHub(server.Hub):
@@ -74,6 +78,8 @@ class Relay:
         self.expected_since = None
         self.words_file = Path(__file__).resolve().parent / "words.json"  # written over SSH by a campus Mac
         self.settings_file = self.words_file.parent / "shared-settings.json"
+        kept = os.environ.get("STATE_DIRECTORY")  # set by relay_host.py's unit
+        self.services_dir = Path(kept) if kept else None
         self.images = {}  # "logo" / "submark" -> (url in the status event, bytes, mime)
 
     def authorized(self, header):
@@ -106,6 +112,28 @@ class Relay:
                 have = self.images.get(kind)
                 reply["need_" + kind] = bool(wanted) and (not have or have[0] != wanted)
             return reply
+
+    def services(self):
+        """id -> version of every service kept."""
+        out = {}
+        for f in self.services_dir.glob("*.json"):
+            if SERVICE.fullmatch(f.stem):
+                try:
+                    out[f.stem] = json.loads(f.read_text(encoding="utf-8")).get("rev")
+                except (OSError, ValueError, AttributeError):
+                    pass  # it is sent again
+        return out
+
+    def keep_service(self, body):
+        summary, captions = body["summary"], body["captions"]
+        if not SERVICE.fullmatch(str(summary["id"])) or not isinstance(captions, list):
+            raise ValueError("not a service")
+        # the summary goes last: once it is there, the service counts as kept
+        for name, what in ((f"{summary['id']}.captions.json", captions), (f"{summary['id']}.json", summary)):
+            tmp = self.services_dir / (name + ".tmp")
+            tmp.write_text(json.dumps(what, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.services_dir / name)
+        return {"kept": summary["id"]}
 
     def watch(self):
         """Tell phones captions stopped being live when the Mac goes quiet."""
@@ -164,6 +192,10 @@ def make_handler(relay):
                     except FileNotFoundError:
                         text = "{}"
                     server.send(self, 200, text, "application/json", {"Cache-Control": "no-store"})
+                elif path == "/services" and relay.services_dir:
+                    if not relay.authorized(self.headers.get("Authorization", "")):
+                        return server.send(self, 403, "Forbidden", "text/plain")
+                    server.send_json(self, 200, {"services": relay.services()})
                 elif path == "/healthz":
                     server.send(self, 200, "ok", "text/plain")
                 elif path == "/mac-health":
@@ -176,12 +208,14 @@ def make_handler(relay):
 
         def do_POST(self):
             try:
-                ok = self.path == "/ingest" and relay.authorized(self.headers.get("Authorization", ""))
+                known = self.path == "/ingest" or (self.path == "/services" and relay.services_dir)
+                ok = known and relay.authorized(self.headers.get("Authorization", ""))
                 n = int(self.headers.get("Content-Length") or 0)
                 if not ok or not 0 <= n <= MAX_BODY:
                     self.close_connection = True  # the body is left unread
                     return server.send(self, 403, "Forbidden", "text/plain")
-                server.send_json(self, 200, relay.ingest(json.loads(self.rfile.read(n))))
+                take = relay.ingest if self.path == "/ingest" else relay.keep_service
+                server.send_json(self, 200, take(json.loads(self.rfile.read(n))))
             except (ValueError, KeyError, TypeError, AttributeError):
                 self.close_connection = True
                 server.send(self, 400, "Bad request", "text/plain")

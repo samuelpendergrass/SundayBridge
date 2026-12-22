@@ -1,5 +1,5 @@
 """
-SundayBridge, the Mac app's window: Dashboard, Schedule and Settings, served at /app on the operator port.
+SundayBridge, the Mac app's window: Dashboard, Schedule, Services and Settings, served at /app on the operator port.
 It talks to the same /api addresses as the operator page, which stays for the detailed settings.
 Everything from Planning Center or the captions is put on the page as text, never as HTML.
 """
@@ -134,7 +134,7 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .ask p{margin:0;color:var(--dim);overflow-wrap:anywhere}
 .ask .row{justify-content:flex-end;gap:8px;margin-top:12px}
 .ask .btn{min-width:78px;justify-content:center}
-.ask .btn.go{background:var(--btn);border-color:transparent;color:#fff}
+#finished .btn.go,.reader .btn.go,.ask .btn.go{background:var(--btn);border-color:transparent;color:#fff}
 /* the plan picker: one fixed size, so opening a folder does not move the window */
 #dialog.picker{width:480px;height:520px;padding:18px 20px 16px;gap:10px}
 .picker h1{font-size:15px;font-weight:600}
@@ -162,7 +162,29 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .foot{display:flex;gap:12px;align-items:center;justify-content:space-between}
 .foot .textlink{margin:0}
 .foot .pill:disabled{opacity:.4;cursor:default}
-#schedLine:empty{display:none}
+#schedLine:empty,#logNote:empty{display:none}
+/* services: the numbers, and the log of each one */
+#logNums{overflow-x:auto}
+#logNums table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#logNums th{padding:4px 8px;font-size:11px;font-weight:600;color:var(--dim);text-align:right}
+#logNums td{padding:8px;text-align:right;border-top:1px solid #ffffff14}
+#logNums th:first-child,#logNums td:first-child{padding-left:0;text-align:left}
+#logNums tr.all td{font-weight:700;border-top:1px solid #ffffff40}
+.weekHead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:14px 0 6px;font-size:11px;font-weight:600;color:var(--dim)}
+.weekHead:first-child{padding-top:2px}
+.svc .at{width:150px}
+.svc .what{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.svc .seen{width:170px;font-variant-numeric:tabular-nums}
+#dialog.reader{width:820px;height:640px;padding:18px 20px 16px;gap:10px}
+#readList{flex:1;min-height:0;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:2px 12px;-webkit-user-select:text;user-select:text}
+#readList .line time{width:74px}
+/* a service has finished: sits in the corner and waits, over nothing that needs a click */
+#finished{position:fixed;right:16px;bottom:16px;z-index:4;width:360px;max-width:calc(100% - 32px);border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px #000a}
+#finished[hidden],main:has(#log.on)~#finished{display:none}   /* the Services page has the same buttons */
+#finished .one{display:flex;gap:12px;align-items:center;justify-content:space-between}
+#finished .one>span{min-width:0;overflow-wrap:anywhere}
+#finished .one .dim{display:block}
+#finished .btn{flex:none}
 __SETTINGS_CSS__</style>
 </head>
 <body>
@@ -171,6 +193,7 @@ __SETTINGS_CSS__</style>
   <nav class="seg" aria-label="Main">
     <button data-tab="dash" aria-pressed="true">Dashboard</button>
     <button data-tab="sched" aria-pressed="false">Schedule</button>
+    <button data-tab="log" aria-pressed="false">Services</button>
   </nav>
   <div class="right"><div><strong id="church"></strong><span class="dim" id="campus"></span></div>__GEAR__</div>
 </header>
@@ -211,8 +234,18 @@ __SETTINGS_CSS__</style>
     <div class="box"><h2>Coming up · caption times · pick a date to edit its words</h2><div id="coming"></div></div>
   </section>
 
+  <section class="page" id="log">
+    <div class="row between"><h1>Services</h1><div class="row"><select id="logCampus" aria-label="Campus" hidden></select>
+      <select id="logDays" aria-label="Period"><option value="28">Last 4 weeks</option><option value="91">Last 3 months</option><option value="0">All</option></select>
+      <button class="btn" id="bLogRead" hidden>Read all campuses</button></div></div>
+    <div class="dim" id="logNote" role="status"></div>
+    <div class="box"><h2>Average viewers</h2><div id="logNums"></div><div class="dim" id="logHow"></div></div>
+    <div class="box"><h2>Caption logs</h2><div id="logList"></div></div>
+  </section>
+
 __SETTINGS__
 </main>
+<div id="finished" role="status" hidden></div>
 <div id="veil"><div id="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle"></div></div>
 
 <script>
@@ -678,7 +711,121 @@ __SETTINGS__
     $('lyricsEnNote').style.color=found&&missing(en)?'var(--red)':'';
     $('lyricsEsNote').style.color=found&&missing(es)?'var(--red)':'';
   }
-  function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule()}
+  function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule();renderFinished()}
+
+  // ---- services: captions and viewers -----------------------------------------
+  var L=null,logKey='',logAsk=0;
+  function num(n){return n===null||n===undefined?'–':String(Math.round(n))}
+  function services(action){
+    var mine=++logAsk;
+    return api('/api/services',{action:action,days:+$('logDays').value}).then(function(r){
+      if(mine===logAsk){L=r;renderLog()}
+    });
+  }
+  // what this Mac has shows at once; the other campuses are read from the server after it
+  function openLog(){
+    services('list').then(function(){if(L.can_all)readAll()}).catch(fail);
+  }
+  function readAll(){
+    $('bLogRead').disabled=true;$('logNote').textContent='Reading every campus from the server…';
+    services('refresh').catch(fail).then(function(){$('bLogRead').disabled=false;noteLog()});
+  }
+  function noteLog(){
+    if(!L)return;
+    $('logNote').textContent=L.problem||(L.can_all?(L.read?'All campuses read '+day(when(L.read))+' at '+clock(when(L.read))+'.':''):
+      'Shows this Mac’s services. A Mac set up for the server (Settings, Campuses) shows every campus.');
+  }
+  function weekLabel(iso){
+    var p=iso.split('-'),a=new Date(+p[0],p[1]-1,+p[2]),b=new Date(+p[0],p[1]-1,+p[2]+6),o={month:'short',day:'numeric'};
+    return 'Week of '+a.toLocaleDateString([],o)+' – '+b.toLocaleDateString([],o);
+  }
+  function renderLog(){
+    noteLog();$('bLogRead').hidden=!L.can_all;
+    var sel=$('logCampus'),want=sel.value;
+    var key=JSON.stringify([L,want]);
+    if(key===logKey)return;
+    logKey=key;
+    sel.textContent='';sel.appendChild(h('option',{value:'*',text:'All campuses'}));
+    L.campuses.forEach(function(c){sel.appendChild(h('option',{value:c.key,text:c.name}))});
+    sel.hidden=L.campuses.length<2;
+    sel.value=want&&L.campuses.some(function(c){return c.key===want})?want:'*';
+    var body=h('tbody'),many=L.campuses.length>1;
+    function row(name,a,cls){
+      body.appendChild(h('tr',{class:cls||''},h('td',{text:name}),h('td',{text:num(a.avg)}),h('td',{text:num(a.en)}),h('td',{text:num(a.es)}),
+        h('td',{text:num(a.peak)}),h('td',{text:String(a.services)}),h('td',{text:num(a.week)})));
+    }
+    L.campuses.forEach(function(c){row(c.name,c)});
+    if(many)row('Combined',L.combined,'all');
+    var head=h('tr');['Campus','Per service','English','Español','Most at once','Services','Per week'].forEach(function(t){head.appendChild(h('th',{text:t,scope:'col'}))});
+    var nums=$('logNums');nums.textContent='';
+    if(L.campuses.length)nums.appendChild(h('table',{},h('thead',{},head),body));
+    else nums.appendChild(h('div',{class:'dim',text:'No services logged yet. Counting starts with the next one.'}));
+    $('logHow').textContent=!L.campuses.length?'':'Per week adds up the average of every service from Monday to Sunday'+(many?'; Combined adds up all campuses':'')+
+      '. Someone at two services counts twice. A week counts once it is over. Captions started by hand are listed below but not averaged.';
+    var box=$('logList'),week='';box.textContent='';
+    L.services.forEach(function(r){
+      if(sel.value!=='*'&&r.campus!==sel.value)return;
+      if(r.week!==week){
+        week=r.week;var w=L.weeks[week];
+        box.appendChild(h('div',{class:'weekHead'},h('span',{text:weekLabel(week)}),
+          w&&sel.value==='*'?h('span',{text:'Combined '+num(w.total)+' viewers · '+w.services+(w.services===1?' service':' services')+(many?' · '+w.campuses.join(', '):'')}):null));
+      }
+      var t=when(r.start),info=[many?r.name:'',r.live?'live now':r.earlier?'before services were logged':r.scheduled?'':'started by hand'].filter(Boolean).join(' · ');
+      box.appendChild(h('div',{class:'item svc'},h('span',{class:'at',text:day(t)+', '+clock(t)}),
+        h('span',{class:'what'},r.title,info?h('span',{class:'dim',text:' · '+info}):null),
+        h('span',{class:'seen dim',text:r.avg===null?'':num(r.avg)+' average · '+num(r.peak)+' most'}),
+        h('button',{class:'btn',text:'View','aria-label':'View captions of '+r.title+', '+day(t)+' '+clock(t),on:function(){readService(r)}}),
+        h('button',{class:'btn',text:'Download','aria-label':'Download captions of '+r.title+', '+day(t)+' '+clock(t),on:function(){download(r,this)}})));
+    });
+    if(!box.children.length)box.appendChild(h('div',{class:'dim',text:'Nothing in this period.'}));
+  }
+  function download(r,button){
+    button.disabled=true;
+    return api('/api/services',{action:'save',campus:r.campus||'',id:r.id}).then(function(f){
+      if(f.text!==undefined){  // in a browser
+        var a=h('a',{href:URL.createObjectURL(new Blob([f.text],{type:'text/plain'})),download:f.name});
+        document.body.appendChild(a);a.click();a.remove();
+      }
+      if(f.saved||f.text!==undefined)load();
+    }).catch(fail).then(function(){button.disabled=false});
+  }
+  function readService(r){
+    var d=open(r.title),t=when(r.start);d.className='reader';
+    d.appendChild(h('div',{class:'dim',text:[r.name,day(t)+', '+clock(t),r.avg===null?'':num(r.avg)+' viewers on average ('+num(r.en)+' English, '+num(r.es)+' Español), '+num(r.peak)+' at most'].filter(Boolean).join(' · ')}));
+    var list=h('div',{id:'readList'},h('div',{class:'quiet',text:'Reading…'}));d.appendChild(list);
+    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},h('button',{class:'btn go',text:'Download',on:function(){download(r,this)}})));
+    api('/api/services',{action:'captions',campus:r.campus||'',id:r.id}).then(function(c){
+      list.textContent='';
+      var two=c.lines.some(function(l){return l.es});
+      if(two)list.appendChild(h('div',{class:'line dim'},h('time',{text:''}),h('span',{class:'en',text:'English'}),h('span',{class:'es',text:'Español'})));
+      c.lines.forEach(function(l){
+        list.appendChild(h('div',{class:'line'},h('time',{text:l.t?new Date(l.t*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):''}),
+          h('span',{class:'en',text:l.en}),two?h('span',{class:'es',lang:'es',text:l.es}):null));
+      });
+      if(!c.lines.length)list.appendChild(h('div',{class:'quiet',text:c.too_long?'Too long to send to the server. The captions are on that campus’s Mac.':'No captions were logged.'}));
+    }).catch(function(e){list.textContent='';list.appendChild(h('div',{class:'quiet',text:e.message}))});
+  }
+  $('logDays').onchange=function(){services('list').catch(fail)};
+  $('logCampus').onchange=function(){if(L)renderLog()};
+  $('bLogRead').onclick=readAll;
+  // offered when captions end. Out of the way while the next service is live; back after it.
+  var finishedKey='';
+  function renderFinished(){
+    var list=S.finished||[],box=$('finished'),show=list.length&&(kind()==='ready'||kind()==='problem');
+    box.hidden=!show;
+    var key=JSON.stringify(list);
+    if(!show||key===finishedKey)return;
+    finishedKey=key;box.textContent='';
+    box.appendChild(h('div',{class:'row between',style:'flex-wrap:nowrap'},h('strong',{text:list.length===1?'Service finished':list.length+' services finished'}),
+      h('button',{class:'btn',id:'bFinishedClose',text:'Not now',title:'The logs stay on the Services page',on:function(){
+        box.hidden=true;api('/api/services',{action:'put_away',ids:list.map(function(s){return s.id})}).then(load).catch(fail);
+      }})));
+    list.forEach(function(s){
+      var t=when(s.start);
+      box.appendChild(h('div',{class:'one'},h('span',{},s.title,h('span',{class:'dim',text:day(t)+', '+clock(t)+(s.avg===null?'':' · '+num(s.avg)+' viewers on average')})),
+        h('button',{class:'btn go',text:'Download log','aria-label':'Download log of '+s.title,on:function(){download(s,this)}})));
+    });
+  }
   // what phones show comes from the phone page itself; what is only heard is listed here instead
   function renderFeeds(shown){
     var two=S.settings.translate!=='off';
@@ -919,7 +1066,7 @@ __SETTINGS__
 
 __SETTINGS_JS__
   // ---- controls -----------------------------------------------------------
-  each('[data-tab]',function(b){b.onclick=function(){tabTo(b.getAttribute('data-tab'))}});
+  each('[data-tab]',function(b){b.onclick=function(){tabTo(b.getAttribute('data-tab'));if(b.getAttribute('data-tab')==='log')openLog()}});
   function health(){return S&&S.public_url?S.public_url+'mac-health':''}
   each('[data-copy]',function(b){
     b.onclick=function(){
@@ -938,7 +1085,7 @@ __SETTINGS_JS__
   // other screens link back here: /app#sched, /app#planning and so on
   go(area);tabTo('dash');
   var want=location.hash.slice(1);
-  if(want==='sched')tabTo('sched');else if(document.querySelector('[data-area="'+want+'"]'))go(want);
+  if(want==='sched')tabTo('sched');else if(want==='log'){tabTo('log');openLog()}else if(document.querySelector('[data-area="'+want+'"]'))go(want);
 
   // ---- feed ---------------------------------------------------------------
   function load(){

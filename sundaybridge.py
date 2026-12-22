@@ -269,10 +269,25 @@ def run():
             AppKit.NSWorkspace.sharedWorkspace().openURL_(action.request().URL())  # the real browser
             return None
 
+        # -- a service has finished: the window offers its log, without taking the keyboard
+        offered = ()
+
+        @objc.python_method
+        def offerLog(self, finished, k):
+            if k != "ready" or not set(finished) - set(self.offered):
+                return  # nothing new, or the next service is on already: it is offered after that
+            self.offered = tuple(finished)
+            if self.window is None:
+                self.show()
+            elif not self.window.isMiniaturized():
+                self.window.orderFrontRegardless()
+            nsapp.requestUserAttention_(AppKit.NSInformationalRequest)  # one bounce in the Dock
+
         # -- menu bar
         def refresh_(self, timer):
             self.dockIcon()
             state = app.state_for_menu()
+            self.offerLog(state["finished"], kind(state))
             state["mic"] = app.mic() if app.mic else ""
             card = app.planning.card()
             model = menu_model(state, (card or {}).get("title") or (card or {}).get("name"))
