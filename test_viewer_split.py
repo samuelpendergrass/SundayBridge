@@ -27,11 +27,25 @@ def main():
             assert cur[len(prev) - 1][:len(prev[-1])] == prev[-1] or len(cur) > len(prev), (n, prev, cur)
         prev = cur
     assert run_js("console.log(rowsOf([],true).length)") == "0"
-    # "Short rows": the same words in rows of about 5; Spanish is cut as before
+    # "English row length": the same words in shorter or longer rows; Spanish is cut as before
     short, spanish = json.loads(run_js(
-        "shortRows=true;var w=%s.split(' ');console.log(JSON.stringify([rowsOf(w,true),rowsOf(w,true,true)]))" % json.dumps(t)))
+        "enWords=5;var w=%s.split(' ');console.log(JSON.stringify([rowsOf(w,true),rowsOf(w,true,true)]))" % json.dumps(t)))
     assert all(len(r) <= 6 for r in short) and len(short) > len(rows), short
     assert " ".join(w for r in short for w in r) == t and spanish == rows, (short, spanish)
+    counts = []
+    for n in range(3, 11):
+        cut = json.loads(run_js("enWords=%d;console.log(JSON.stringify(rowsOf(%s.split(' '),true)))" % (n, json.dumps(t))))
+        assert " ".join(w for r in cut for w in r) == t and max(map(len, cut)) <= n + 3, (n, cut)
+        counts.append(len(cut))
+    assert counts == sorted(counts, reverse=True) and counts[0] > counts[-1], counts
+    # a Mac that had "Short rows for English" on keeps rows of 5
+    import os, tempfile
+    path = os.path.join(tempfile.mkdtemp(), "settings.json")
+    for saved, words in (({"short_rows": True}, 5), ({"short_rows": False}, 8), ({}, 8),
+                         ({"short_rows": True, "row_words": 7}, 7)):
+        with open(path, "w") as f:
+            json.dump(saved, f)
+        assert server.Settings(path).d["row_words"] == words, saved
     print("viewer split ok"); return 0
 
 if __name__ == "__main__":
