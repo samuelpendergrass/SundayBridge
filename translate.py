@@ -27,6 +27,10 @@ afterwards. Terms that Marian leaves in English are also fixed afterwards.
 Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.5.0  Script guard: the LLM can no longer pick tokens in other alphabets
+         (Chinese, Japanese, Korean, Cyrillic...), and any that still slip
+         through are removed. A line that is mostly foreign script is dropped,
+         so phones show the dimmed English instead.
   1.4.0  A line can be marked as continuing the previous one (live.py does this
          for forced cuts); the text no longer has to start in lower case. Joining
          drops "..." at the seam and lower-cases a joining word like "Of" or "And".
@@ -40,10 +44,11 @@ Version history (newest first; bump __version__ on every change):
          sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 import re
 import sys
+import unicodedata
 import threading
 import time
 from collections import deque
@@ -225,6 +230,56 @@ class GroupTracker:
         return g, cont
 
 
+# --------------------------------------------------------------------------
+# Script guard: Spanish uses only Latin letters
+# --------------------------------------------------------------------------
+LATIN_MAX = 0x024F   # Basic Latin to Latin Extended-B: covers every Spanish letter
+
+
+def is_foreign_char(c):
+    """A letter (or CJK mark) outside the Latin alphabet."""
+    if ord(c) <= LATIN_MAX:
+        return False
+    cat = unicodedata.category(c)
+    if cat.startswith("L") or cat.startswith("M"):
+        return True
+    # CJK punctuation, fullwidth forms, kana marks
+    o = ord(c)
+    return 0x3000 <= o <= 0x30FF or 0xFF00 <= o <= 0xFFEF
+
+
+def guard_script(es, on_drop=None):
+    """
+    Remove letters from other alphabets. If they made up more than a fifth of the
+    letters, the whole line is untrustworthy: return "" (phones keep the English).
+    """
+    bad = [c for c in es if is_foreign_char(c)]
+    if not bad:
+        return es
+    letters = sum(1 for c in es if c.isalpha())
+    if on_drop:
+        on_drop(es)
+    if len(bad) > 0.2 * max(letters, 1):
+        return ""
+    out = "".join(c for c in es if not is_foreign_char(c))
+    out = re.sub(r"\s{2,}", " ", out)
+    out = re.sub(r"\s+([,.;:!?])", r"\1", out)
+    return re.sub(r"[,;:]+(?=[.!?]|$)", "", out).strip()   # "todos, ." -> "todos."
+
+
+def foreign_token_ids(tok, vocab_size):
+    """Token ids whose text contains a foreign letter (decoded one by one)."""
+    ids = []
+    for i in range(vocab_size):
+        try:
+            t = tok.decode([i])
+        except Exception:  # noqa: BLE001
+            continue
+        if any(is_foreign_char(c) for c in t):
+            ids.append(i)
+    return ids
+
+
 def clean_output(text):
     """Strip things a chatty model adds around the translation."""
     t = text.strip()
@@ -288,7 +343,7 @@ class MarianTranslator(Translator):
         if any(not re.search(re.escape(ph), es, re.I) for ph in marks):
             # Marian mangled a placeholder: translate again without protection
             es, marks = self._run(split_sentences(text)), {}
-        es = apply_glossary(restore(es, marks), rules)
+        es = guard_script(apply_glossary(restore(es, marks), rules))
         return tidy(es, text, {b.split()[0] for _, b in rules if b.split()})
 
     def _run(self, pieces):
@@ -317,7 +372,31 @@ class MlxLlmTranslator(Translator):
         except ImportError as e:
             raise RuntimeError("The llm backend needs: pip install mlx-lm") from e
         self.mdl, self.tok = load(self.model)
+        self._ban = self._make_ban()
         self.translate("Good morning.")  # warm-up
+
+    def _make_ban(self):
+        """A logits processor that makes foreign-script tokens impossible."""
+        try:
+            import mlx.core as mx
+            n = int(self.mdl.model.embed_tokens.weight.shape[0])
+        except Exception:  # noqa: BLE001
+            try:
+                n = len(self.tok.get_vocab())
+            except Exception:  # noqa: BLE001
+                return None
+            import mlx.core as mx
+        ids = foreign_token_ids(self.tok, n)
+        if not ids:
+            return None
+        mask = mx.zeros((n,))
+        mask[mx.array(ids)] = -1e9
+
+        def ban(tokens, logits):
+            v = logits.shape[-1]
+            m = mask[:v] if v <= n else mx.concatenate([mask, mx.zeros((v - n,))])
+            return logits + m.astype(logits.dtype)
+        return ban
 
     def _messages(self, text, context, glossary):
         system = SYSTEM_PROMPT
@@ -344,10 +423,15 @@ class MlxLlmTranslator(Translator):
         # Spanish is ~1.3x the tokens of English; leave generous headroom but
         # cap it so a runaway generation cannot stall the captions.
         limit = max(48, int(len(text.split()) * 4))
+        extra = {"logits_processors": [self._ban]} if getattr(self, "_ban", None) else {}
         with self.lock:
             out = generate(self.mdl, self.tok, prompt=prompt,
-                           max_tokens=limit, verbose=False)
-        return clean_output(out)
+                           max_tokens=limit, verbose=False, **extra)
+        return guard_script(clean_output(out), self._log_drop)
+
+    @staticmethod
+    def _log_drop(text):
+        print(f"\n[translate] foreign script removed: {text!r}", file=sys.stderr)
 
 
 def make_translator(backend, model=None):
