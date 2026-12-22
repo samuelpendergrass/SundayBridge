@@ -183,10 +183,10 @@ APPEARANCE = _area(
          _field("Message while captions are off", "What phones show while Live captions is switched off. Blank = nothing.", _text("pause_label")),
          _check("show_guess", "Show guessed words on English phones",
                 "Off: only confirmed text. On: unconfirmed words also appear in purple, and may change."),
-         _check("show_guess_es", "Show “…” on Spanish phones",
-                "A purple “…” while someone is speaking and the Spanish is not ready yet."),
-         _field("Spanish line breaks",
-                "Natural: Spanish is broken its own way. Match English chunks: one Spanish chunk for each English one. "
+         _check("show_guess_es", "Show “…” on Español phones",
+                "A purple “…” while someone is speaking and the Español is not ready yet."),
+         _field("Español line breaks",
+                "Natural: Español is broken its own way. Match English chunks: one Español chunk for each English one. "
                 "Match English rows: also the same number of rows. Matching translates each chunk on its own, which can "
                 "read less smoothly.",
                 '<select data-k="spanish_breaks"><option value="natural">Natural</option>'
@@ -288,7 +288,7 @@ LYRICS = _area(
          + _text("lyrics_host", 'id="lyricsHost" maxlength="80" placeholder="Blank = no lyrics"') + '</label>'),
     _box("Lyrics tracks",
          '<label class="field"><b>English track</b><small id="lyricsEnNote"></small><select id="lyricsTrack"></select></label>',
-         '<label class="field"><b>Spanish track</b><small id="lyricsEsNote"></small><select id="lyricsEs"></select></label>'))
+         '<label class="field"><b>Español track</b><small id="lyricsEsNote"></small><select id="lyricsEs"></select></label>'))
 
 PLANNING = _area(
     "planning",
@@ -383,38 +383,38 @@ ADVANCED = _area(
                 "without guaranteeing it. Scheduled people's names are added automatically.", '<textarea data-k="prompt"></textarea>'),
          _field("Context words from the previous line", "The model is given this many words just said, which helps sentences "
                 "that carry across lines. 0 = off.", _number("context_words", 0, 80, 5)),
-         _field("Spanish glossary", "Terms to translate your way, one per line: English =&gt; Spanish. Repeat a name on both sides to keep it untranslated.",
+         _field("Español glossary", "Terms to translate your way, one per line: English =&gt; Español. Repeat a name on both sides to keep it untranslated.",
                 '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
          '<div class="hint">Changes apply from the next sentence.</div>')),
-    _group("models", "Models", "Speech-to-text and Spanish translation. Most changes need a restart.",
+    _group("models", "Models", "Speech-to-text and Español translation. Most changes need a restart.",
     _box("Transcription",
          _field("Model" + _cost_for("model"), "The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small "
                 "and base are lighter but make more mistakes. A new one is downloaded the first time.",
                 '<select data-k="model"><option value="mlx-community/whisper-large-v3-turbo">Large v3 Turbo: most accurate (default)</option>'
                 '<option value="mlx-community/whisper-small-mlx">Small: lighter, more mistakes</option>'
                 '<option value="mlx-community/whisper-base-mlx">Base: lightest, most mistakes</option></select>'),
-         _field("Spoken language", "The language being spoken. Spanish translation expects English.",
-                '<select data-k="language"><option value="en">English</option><option value="es">Spanish</option></select>'),
+         _field("Spoken language", "The language being spoken. Español translation expects English.",
+                '<select data-k="language"><option value="en">English</option><option value="es">Español</option></select>'),
          '<div class="hint">Model and language need a restart.</div>'),
-    _box("Spanish translation",
-         _field("Translator" + _cost_for("translate"), "Turns the captions into Spanish on this computer. Marian is quick and literal. LLM reads more "
+    _box("Español translation",
+         _field("Translator" + _cost_for("translate"), "Turns the captions into Español on this computer. Marian is quick and literal. LLM reads more "
                 "naturally but is slower and needs much more memory. A change needs a restart. With a translator on, phones get "
                 "an English / Español switch.",
                 '<select data-k="translate"><option value="off">Off (English only)</option>'
                 '<option value="marian">Marian: small and fast</option><option value="llm">LLM (MLX): more natural</option></select>'),
          _field("Translation model" + _cost_for("translate_model"), "Which LLM to use when Translator is LLM. Qwen 3B uses about half the memory of 7B and "
-                "is faster, with slightly less polished Spanish. A new one is downloaded the first time. A change needs a restart.",
+                "is faster, with slightly less polished Español. A new one is downloaded the first time. A change needs a restart.",
                 '<select data-k="translate_model">'
-                '<option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Spanish, about 3 GB (to test)</option><option value="mlx-community/Qwen3-1.7B-4bit">Qwen3 1.7B: fastest LLM, about 1 GB (to test)</option></select>'),
-         _field("Spanish style", "LLM only. Conversational asks for spoken Spanish the way an interpreter would say it, "
+                '<option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Español, about 3 GB (to test)</option><option value="mlx-community/Qwen3-1.7B-4bit">Qwen3 1.7B: fastest LLM, about 1 GB (to test)</option></select>'),
+         _field("Español style", "LLM only. Conversational asks for spoken Español the way an interpreter would say it, "
                 "rephrased freely. A change needs a restart.",
                 '<select data-k="translate_style"><option value="standard">Standard</option>'
                 '<option value="conversational">Conversational</option></select>'),
          _check("translate_group", "Retranslate the whole sentence when a line continues" + _cost("medium"),
-                "When a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish may change. "
-                "Only used when Spanish line breaks (under Appearance) is Natural."),
+                "When a sentence spills onto a second line, its Español is redone as one sentence, so earlier Español may change. "
+                "Only used when Español line breaks (under Appearance) is Natural."),
          _check("english_first", "English first",
-                "Spanish pauses while English is being heard, so it never slows the English captions. When Spanish falls "
+                "Español pauses while English is being heard, so it never slows the English captions. When Español falls "
                 "behind, it skips older lines (phones show those in English) instead of getting further behind. "
                 "Turn off to translate every line, even if English slows down."))),
     _group("filters", "Filters and clean-up", "Corrections, hallucination filters, and what was filtered out.",
