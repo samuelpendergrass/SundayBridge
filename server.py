@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.61.0 Test builds: the build workflow can publish v<version>-test.<n> from any branch. Only a Mac already
+         running a test build is offered them, so the service Macs never are.
   1.60.0 Read manuscript: suggests names and unusual words from a Word or text file for the weekend's words.
          The app window shows the Appearance logo, and the Mac app is in the Dock and Command-Tab.
   1.59.0 Mute censored words (on by default): a masked or strong swear word is left out instead of shown.
@@ -177,7 +179,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.60.0"
+__version__ = "1.61.0"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
