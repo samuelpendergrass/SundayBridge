@@ -50,6 +50,11 @@ main>section#set.page{flex-direction:row;align-items:flex-start;gap:16px}
 .stack textarea{min-height:118px}
 #keyResult code{display:block;margin-bottom:10px}
 #keyResult code{overflow-wrap:anywhere}
+#restartBar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:14px;padding:10px 12px 10px 16px;border-radius:12px;background:#1a1130;border:1px solid var(--line);box-shadow:0 10px 30px #000a;max-width:calc(100% - 32px)}
+#restartBar[hidden]{display:none}
+#restartBar span{display:flex;flex-direction:column;gap:2px}
+#restartBar small{color:var(--dim);font-size:12px}
+#restartBar .textlink{margin-left:0}
 .textlink{margin-left:auto;background:none;border:0;padding:0;color:var(--dim);font:inherit;text-decoration:underline;cursor:pointer}
 .textlink:disabled{opacity:.45;cursor:default}
 textarea{min-height:70px;resize:vertical;padding:7px 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
@@ -435,8 +440,10 @@ ABOUT = _area(
 
 HTML = ('<section class="page" id="set"><nav id="side" aria-label="Settings areas">' + _menu("") + '</nav><div id="panels">'
         '<div id="setError" role="alert"></div><div id="setWarn"></div>'
-        '<button class="pill" id="bRestart" style="display:none;align-self:flex-start">Restart to apply changes</button>'
-        + APPEARANCE + AUDIO + LYRICS + PLANNING + SCHEDULE + LINK + CAMPUSES + ADVANCED + ABOUT + "</div></section>")
+        + APPEARANCE + AUDIO + LYRICS + PLANNING + SCHEDULE + LINK + CAMPUSES + ADVANCED + ABOUT + "</div></section>"
+        '<div id="restartBar" role="status" hidden><span><b>Restart captions to apply your changes.</b>'
+        '<small>Captions pause for a few seconds while they restart.</small></span>'
+        '<button class="pill" id="bRestart">Restart now</button><button type="button" class="textlink" id="bRestartLater">Later</button></div>')
 
 JS = r"""
   // ---- Advanced settings panels: remember which are open --------------------
@@ -530,7 +537,9 @@ JS = r"""
     each('[data-out]',function(o){o.textContent=set[o.getAttribute('data-out')]});
     ['threshold_db','vad_threshold','band_gap_db'].forEach(function(k){if(!pending[k])marks(k,set[k])});
     $('setError').textContent=e.error||'';$('setWarn').textContent=e.warning||'';
-    $('bRestart').style.display=(e.pending_restart&&e.state!=='stopped')?'':'none';
+    var needRestart=!!(e.pending_restart&&e.state!=='stopped');
+    if(!needRestart)restartLater=false;
+    $('restartBar').hidden=!needRestart||restartLater;
     var idle=e.state==='stopped',mon=e.state==='monitoring';
     $('bMon').disabled=!(idle||mon);$('bMon').textContent=mon?'Stop monitoring':'Monitor input only';
     if(idle){$('fill').style.width='0';$('db').textContent='— dBFS'}
@@ -589,7 +598,9 @@ JS = r"""
     if((S.profiles||[]).indexOf(n)>=0)sure('Replace the profile "'+n+'"?','The current settings are saved over it.','Replace',save);else save();
   };
   $('bMon').onclick=function(){act(S.engine.state==='monitoring'?'/api/stop':'/api/monitor')};
-  $('bRestart').onclick=function(){act('/api/restart')};
+  var restartLater=false;
+  $('bRestart').onclick=function(){$('restartBar').hidden=true;act('/api/restart')};
+  $('bRestartLater').onclick=function(){restartLater=true;$('restartBar').hidden=true};
   $('bDropClear').onclick=function(){$('dropped').textContent=''};
 
   var KINDS=[['logo','Logo'],['submark','Submark']];
