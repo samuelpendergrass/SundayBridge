@@ -55,6 +55,14 @@ main>section#set.page{flex-direction:row;align-items:flex-start;gap:16px}
 #restartBar span{display:flex;flex-direction:column;gap:2px}
 #restartBar small{color:var(--dim);font-size:12px}
 #restartBar .textlink{margin-left:0}
+.cost{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:9px;font-size:11px;font-weight:600;vertical-align:1px;border:1px solid}
+.cost[hidden]{display:none}
+.cost[data-cost=light]{color:#7fe0a0;border-color:#7fe0a066;background:#7fe0a01a}
+.cost[data-cost=medium]{color:#f0c060;border-color:#f0c06066;background:#f0c0601a}
+.cost[data-cost=heavy]{color:#ff8080;border-color:#ff808066;background:#ff80801a}
+.cost[data-cost=light]::after{content:"Light"}
+.cost[data-cost=medium]::after{content:"Medium"}
+.cost[data-cost=heavy]::after{content:"Heavy"}
 .textlink{margin-left:auto;background:none;border:0;padding:0;color:var(--dim);font:inherit;text-decoration:underline;cursor:pointer}
 .textlink:disabled{opacity:.45;cursor:default}
 textarea{min-height:70px;resize:vertical;padding:7px 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
@@ -94,6 +102,16 @@ details.group>summary:hover{background:#ffffff0d;border-radius:10px}
 
 def _field(label, note, control):
     return f'<label class="field"><b>{label}</b><small>{note}</small>{control}</label>'
+
+
+def _cost_for(key):
+    """A Light / Medium / Heavy tag that follows the choice in the dropdown for key (see COST in the script)."""
+    return f' <span class="cost" data-cost-for="{key}" hidden></span>'
+
+
+def _cost(level):
+    """A fixed Light / Medium / Heavy tag."""
+    return f' <span class="cost" data-cost="{level}"></span>'
 
 
 def _check(key, label, note):
@@ -305,7 +323,9 @@ SCHEDULE = _area(
 
 ADVANCED = _area(
     "advanced",
-    '<div class="hint">Most changes save by themselves and apply right away.</div>',
+    '<div class="hint">Most changes save by themselves and apply right away. Tags like <span class="cost" data-cost="light"></span>'
+    '<span class="cost" data-cost="medium"></span><span class="cost" data-cost="heavy"></span> are rough estimates of how hard a '
+    'choice works this Mac: speed, memory and heat.</div>',
     _box("Settings profile",
          '<div class="hint">A saved set of the sound detection, line length, music and filter settings. <em>Apply</em> switches '
          'to the chosen set; <em>Recommended</em> is the tested starting point. Input, models, word lists, translation and '
@@ -329,7 +349,7 @@ ADVANCED = _area(
          'as music (more lines shortened and filtered), left to treat less. Watch the bar during a song and during the sermon, '
          'and put the red line between them.</small><input type="range" id="musSens" data-for="band_gap_db" min="1" max="29" step="1"></label>'),
     _box("Voice detection",
-         _field("Speech detector", "Optional second opinion on whether a sound is a human voice, not just loud. Needs a "
+         _field("Speech detector" + _cost_for("vad_mode"), "Optional second opinion on whether a sound is a human voice, not just loud. Needs a "
                 "one-time <code>pip install silero-vad-lite</code>.",
                 '<select data-k="vad_mode"><option value="energy">Loudness only</option>'
                 '<option value="neural">Loudness + voice detection (Silero)</option></select>'),
@@ -368,7 +388,7 @@ ADVANCED = _area(
          '<div class="hint">Changes apply from the next sentence.</div>')),
     _group("models", "Models", "Speech-to-text and Spanish translation. Most changes need a restart.",
     _box("Transcription",
-         _field("Model", "The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small "
+         _field("Model" + _cost_for("model"), "The speech-to-text model (Whisper). large-v3-turbo is the default and most accurate of these; small "
                 "and base are lighter but make more mistakes. A new one is downloaded the first time.",
                 '<select data-k="model"><option value="mlx-community/whisper-large-v3-turbo">Large v3 Turbo: most accurate (default)</option>'
                 '<option value="mlx-community/whisper-small-mlx">Small: lighter, more mistakes</option>'
@@ -377,12 +397,12 @@ ADVANCED = _area(
                 '<select data-k="language"><option value="en">English</option><option value="es">Spanish</option></select>'),
          '<div class="hint">Model and language need a restart.</div>'),
     _box("Spanish translation",
-         _field("Translator", "Turns the captions into Spanish on this computer. Marian is quick and literal. LLM reads more "
+         _field("Translator" + _cost_for("translate"), "Turns the captions into Spanish on this computer. Marian is quick and literal. LLM reads more "
                 "naturally but is slower and needs much more memory. A change needs a restart. With a translator on, phones get "
                 "an English / Español switch.",
                 '<select data-k="translate"><option value="off">Off (English only)</option>'
                 '<option value="marian">Marian: small and fast</option><option value="llm">LLM (MLX): more natural</option></select>'),
-         _field("Translation model", "Which LLM to use when Translator is LLM. Qwen 3B uses about half the memory of 7B and "
+         _field("Translation model" + _cost_for("translate_model"), "Which LLM to use when Translator is LLM. Qwen 3B uses about half the memory of 7B and "
                 "is faster, with slightly less polished Spanish. A new one is downloaded the first time. A change needs a restart.",
                 '<select data-k="translate_model">'
                 '<option value="">Usual for the translator (Marian, or Qwen 7B for LLM)</option><option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Qwen 7B: most natural, about 4.5 GB of memory</option><option value="mlx-community/Qwen2.5-3B-Instruct-4bit">Qwen 3B: lighter and faster, about 2 GB</option><option value="mlx-community/Qwen3-4B-4bit">Qwen3 4B: newer, about as light as 3B (to test)</option><option value="mlx-community/gemma-3-4b-it-4bit">Gemma 3 4B: Google, often idiomatic Spanish, about 3 GB (to test)</option></select>'),
@@ -390,7 +410,7 @@ ADVANCED = _area(
                 "rephrased freely. A change needs a restart.",
                 '<select data-k="translate_style"><option value="standard">Standard</option>'
                 '<option value="conversational">Conversational</option></select>'),
-         _check("translate_group", "Retranslate the whole sentence when a line continues",
+         _check("translate_group", "Retranslate the whole sentence when a line continues" + _cost("medium"),
                 "When a sentence spills onto a second line, its Spanish is redone as one sentence, so earlier Spanish may change. "
                 "Only used when Spanish line breaks (under Appearance) is Natural."))),
     _group("filters", "Filters and clean-up", "Corrections, hallucination filters, and what was filtered out.",
@@ -402,7 +422,7 @@ ADVANCED = _area(
     _box("Hallucination filters",
          _check("silent_text", "Drop short text that has no sound under it",
                 "Whisper sometimes invents “Thank you.” over a quiet ending. This removes short text with almost no sound behind it."),
-         _check("added_words", "Remove words added over silence",
+         _check("added_words", "Remove words added over silence" + _cost("medium"),
                 "A second check removes ending words the model is very unsure of that have no sound under them. It never adds "
                 "words. Transcribes most lines twice, so captions take longer."),
          _check("band_filter", "Over music, keep only text the model is sure of",
@@ -452,6 +472,30 @@ JS = r"""
     try{if(localStorage.getItem(k)==='1')d.open=true;}catch(e){}
     d.addEventListener('toggle',function(){try{localStorage.setItem(k,d.open?'1':'0');}catch(e){}});
   });
+
+  // ---- performance tags: rough load on this Mac for each choice ----------------
+  // A choice missing here shows no tag. Estimates, not measurements.
+  var COST={
+    vad_mode:{energy:'light',neural:'medium'},
+    model:{'mlx-community/whisper-large-v3-turbo':'heavy','mlx-community/whisper-small-mlx':'medium','mlx-community/whisper-base-mlx':'light'},
+    translate:{marian:'light',llm:'heavy'},
+    translate_model:{'mlx-community/Qwen2.5-7B-Instruct-4bit':'heavy','mlx-community/Qwen2.5-3B-Instruct-4bit':'medium',
+      'mlx-community/Qwen3-4B-4bit':'medium','mlx-community/gemma-3-4b-it-4bit':'medium',
+      'mlx-community/Qwen3-1.7B-4bit':'light','mlx-community/gemma-3-1b-it-4bit':'light'}
+  };
+  function costs(){
+    document.querySelectorAll('[data-cost-for]').forEach(function(t){
+      var k=t.getAttribute('data-cost-for'),el=document.querySelector('select[data-k="'+k+'"]');
+      var v=el?el.value:'',lvl=(COST[k]||{})[v];
+      if(k==='translate_model'){
+        var tr=document.querySelector('select[data-k="translate"]');
+        if(!tr||tr.value!=='llm')lvl='';else if(v==='')lvl='heavy';  // usual LLM is Qwen 7B
+      }
+      if(lvl)t.setAttribute('data-cost',lvl);
+      t.hidden=!lvl;
+    });
+  }
+  document.addEventListener('change',function(ev){if(ev.target.matches&&ev.target.matches('select[data-k]'))costs()});
 
   // ---- the gear menu and the side panel -----------------------------------
   var area='appearance';
@@ -535,6 +579,7 @@ JS = r"""
       if(el.type==='checkbox')el.checked=!!set[k];else if(el.value!==String(set[k]))el.value=set[k];
     });
     each('[data-out]',function(o){o.textContent=set[o.getAttribute('data-out')]});
+    costs();
     ['threshold_db','vad_threshold','band_gap_db'].forEach(function(k){if(!pending[k])marks(k,set[k])});
     $('setError').textContent=e.error||'';$('setWarn').textContent=e.warning||'';
     var needRestart=!!(e.pending_restart&&e.state!=='stopped');
