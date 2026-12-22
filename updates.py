@@ -7,6 +7,10 @@ sign-in. It only looks; nothing is installed or changed.
 The downloaded app reads the repository's public Releases page, so it needs no key. Nothing installs
 by itself: someone presses Update. The new app is downloaded, checked and tried before the old one is
 replaced, and never while captions are running or about to. (Adapted from Bridgework's updater.)
+
+Test builds are tagged v1.61.0-test.12 (the workflow's run number). Only a Mac already running a test build
+is offered them; every other Mac skips them. A test build ranks above the plain version it was built from,
+and below the next one, so a test Mac moves back to the regular releases when a newer one comes out.
 """
 import hashlib
 import json
@@ -68,9 +72,19 @@ class UpdateError(Exception):
 
 
 def numbers(version):
-    """"v1.55.0" -> (1, 55, 0); None for anything else."""
-    m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", str(version or "").strip())
+    """"v1.55.0" -> (1, 55, 0, 0); "1.55.0-test.12" -> (1, 55, 0, 12); None for anything else."""
+    m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?(?:-test\.(\d+))?", str(version or "").strip())
     return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def is_test(version):
+    n = numbers(version)
+    return bool(n and n[3])
+
+
+def label(n):
+    """(1, 55, 0, 12) -> "1.55.0-test.12"."""
+    return ".".join(map(str, n[:3])) + (f"-test.{n[3]}" if n[3] else "")
 
 
 def _open(url, timeout):
@@ -79,8 +93,9 @@ def _open(url, timeout):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def latest(opener=_open):
-    """The highest published version that has the app attached, or None. Pre-releases count: all are."""
+def latest(opener=_open, tests=False):
+    """The highest published version that has the app attached, or None. Pre-releases count: all are.
+    Test builds count only with tests=True."""
     try:
         with opener(RELEASES, 30) as resp:
             releases = json.loads(resp.read().decode("utf-8"))
@@ -96,11 +111,11 @@ def latest(opener=_open):
     for r in releases if isinstance(releases, list) else []:
         version = numbers(r.get("tag_name"))
         asset = next((a for a in r.get("assets") or [] if a.get("name") == ASSET), None)
-        if r.get("draft") or not version or not asset:
+        if r.get("draft") or not version or not asset or (version[3] and not tests):
             continue
         url = str(asset.get("browser_download_url") or "")
         if url.startswith(DOWNLOADS) and (not found or version > numbers(found["version"])):
-            found = {"version": ".".join(map(str, version)), "url": url, "size": int(asset.get("size") or 0),
+            found = {"version": label(version), "url": url, "size": int(asset.get("size") or 0),
                      "digest": str(asset.get("digest") or "")}
     return found
 
@@ -218,7 +233,7 @@ class Updater:
     def check(self):
         """Looks on GitHub. Returns status(); a problem is in "error"."""
         try:
-            release = latest(self.opener)
+            release = latest(self.opener, tests=is_test(self.version))
         except UpdateError as e:
             self._set(error=str(e), checked=True)
             return self.status()

@@ -284,6 +284,21 @@ page and replace the app by hand.
 
 A copy older than 1.55.0 has no Update button: replace it by hand once.
 
+### Test builds (server 1.61.0)
+
+To try a change without it reaching the service Macs, use a separate test Mac (or a second user account).
+
+1. Actions, **Build SundayBridge app**, **Run workflow**: pick the branch to try and tick **Test build**.
+   It publishes `v<version>-test.<run number>` on the Releases page, marked TEST BUILD.
+2. On the test Mac, install that zip by hand once, the same way as above.
+3. From then on that Mac is offered every newer test build, from any branch, through the usual Update button.
+   It is also offered a regular release when one is newer, and installing it puts the Mac back on regular
+   releases. To leave test builds sooner, install a regular release by hand.
+
+Service Macs are never offered a test build, and test builds don't use up a version number, so the next
+regular release can still be published from `main`. Delete old test releases on the Releases page now and then.
+A Mac that runs from the project folder can test a branch with `git checkout <branch>` instead.
+
 ## Copying settings between campuses (server 1.54.0)
 
 In the app, Settings, Campuses: **Export settings** saves one file; on the other Mac, **Import settings**
