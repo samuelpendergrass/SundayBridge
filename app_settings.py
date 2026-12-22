@@ -196,6 +196,10 @@ APPEARANCE = _area(
          _field('English row length: about <output data-out="row_words"></output> words',
                 "Changes only how the text looks: about how many words go in each row on phones. Fewer = shorter rows that are easier to follow while listening. The model hears the same audio, so accuracy stays the same. 8 is the usual. Español rows change only when Español line breaks is Match English rows.",
                 _range("row_words", 3, 10, 1)),
+         _check("early_rows", "Show English rows sooner" + latency(),
+                "A full row appears after one live preview instead of two that agree. The last two words heard are held back, "
+                "and a row is corrected in place if the finished line differs, so white words can change after they appear. "
+                "Finished lines and Español are the same either way. Shorter rows fill up sooner."),
          _check("show_guess", "Show guessed words on English phones",
                 "Off: only confirmed text. On: unconfirmed words also appear in purple, and may change."),
          _check("show_guess_es", "Show “…” on Español phones",

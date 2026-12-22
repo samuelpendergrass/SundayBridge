@@ -112,6 +112,38 @@ document.body.appendChild(pre);
 </script>"""
 
 
+EARLY_DRIVE = """<script>
+setTimeout(function(){
+var out=[];
+function send(o){window.__es.onmessage({data:JSON.stringify(o)})}
+function rows(){return Array.prototype.map.call(document.querySelectorAll('#log .ln'),function(l){return l.textContent})}
+send({type:'status',live:true,show_guess:false,row_words:5,early_rows:true});
+send({type:'partial',id:1,text:'one two three four five six'});out.push(rows());
+send({type:'partial',id:1,text:'one two three four five six seven'});out.push(rows());
+var first=document.querySelector('#log .ln');
+send({type:'partial',id:1,text:'one two three four five six seven eight nine ten eleven twelve'});out.push(rows());
+send({type:'partial',id:1,text:'one two three four'});out.push(rows());
+out.push(document.querySelector('#log .ln')===first);
+send({type:'final',id:1,seq:1,text:'One two tree four five, six seven eight nine ten eleven.'});out.push(rows());
+send({type:'clear'});
+// made-up speech, misheard at random in the previews and cut at random: what ends up on screen is always the finished text
+var seed=7,said=[],n=0,id=100;
+function rnd(k){seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/65536)%k}
+function misheard(w){return w.map(function(x){return rnd(12)?x:'wrong'+rnd(9)}).join(' ')}
+for(var line=0;line<200;line++){
+  var len=6+rnd(16),over=rnd(3)?0:rnd(7),w=[];
+  for(var i=0;i<len+over;i++)w.push('w'+(n+i));
+  for(var h=3+rnd(5);h<=len+over;h+=3+rnd(6))send({type:'partial',id:id+line,text:misheard(w.slice(0,h))});
+  if(over)send({type:'partial',id:id+line,text:misheard(w)});
+  var fin=w.slice(0,len);said=said.concat(fin);n+=len;
+  send({type:'final',id:id+line,seq:2+line,text:fin.join(' ')});
+}
+var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify({steps:out,said:said.join(' '),shown:rows().join(' ')});
+document.body.appendChild(pre);
+},50);
+</script>"""
+
+
 ES_DRIVE = """<script>
 setTimeout(function(){
 var out=[];
@@ -253,6 +285,21 @@ def main():
     got = [w.strip(".").lower() for w in c["text"].split()]
     assert got == ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
                    "fifteen sixteen seventeen eighteen").split(), c
+    # "Show rows sooner": a full row shows after one preview, less the last two words, and is corrected in place
+    h7 = server.VIEWER_HTML.replace("<script>", STUB + "<script>", 1).replace("</body>", EARLY_DRIVE + "</body>", 1)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "early.html")
+        open(path, "w", encoding="utf-8").write(h7)
+        dom = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=430,880",
+                              "--virtual-time-budget=4000", "--dump-dom", "file://" + path],
+                             capture_output=True, text=True, timeout=90).stdout
+    m = re.search(r'<pre id="res">(.*?)</pre>', dom, re.S)
+    assert m, "the early rows page did not run: " + dom[-300:]
+    r = json.loads(html.unescape(m.group(1)))
+    one, two = "one two three four five", "six seven eight nine ten"
+    assert r["steps"][:5] == [[], [one], [one, two], [one, two], True], r["steps"]
+    assert " ".join(r["steps"][5]) == "One two tree four five, six seven eight nine ten eleven.", r["steps"][5]
+    assert r["shown"] == r["said"], [(a, b) for a, b in zip(r["shown"].split(), r["said"].split()) if a != b][:5]
     # Animation (reduced motion off): a new row rises in as one block, and an older line never animates
     h3 = server.VIEWER_HTML.replace("<script>", STUB_ANIM + "<script>", 1).replace("</body>", ANIM_DRIVE + "</body>", 1)
     with tempfile.TemporaryDirectory() as d:
