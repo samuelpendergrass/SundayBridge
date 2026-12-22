@@ -21,6 +21,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 
 Version history (newest first; bump __version__ below on every change):
   1.62.0 Settings: "Translation model" is a menu (usual, Qwen 7B, Qwen 3B) instead of a text box.
+  1.61.1 Campus setup: a relay that won't stay up on the droplet is named with its own error, after waiting
+         up to 10 seconds for a restart, instead of a bare "systemctl is-active" failure.
   1.61.0 Test builds: the build workflow can publish v<version>-test.<n> from any branch. Only a Mac already
          running a test build is offered them, so the service Macs never are.
   1.60.0 Read manuscript: suggests names and unusual words from a Word or text file for the weekend's words.

@@ -80,8 +80,29 @@ def run(*cmd, check=True):
     subprocess.run(cmd, check=check, stdout=sys.stderr)
 
 
+def running(unit, tries=5):
+    """Waits out a restart in progress, as a crashing relay comes back every 2 seconds."""
+    for i in range(tries):
+        if subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0:
+            return True
+        if i < tries - 1:
+            subprocess.run(["sleep", "2"])
+    return False
+
+
+def why(unit):
+    """The unit's log goes to stderr in full; the app shows only the last line, so it gets the error."""
+    log = subprocess.run(["journalctl", "-u", unit, "-n", "40", "--no-pager", "-o", "cat"],
+                         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+    print(log, file=sys.stderr)
+    lines = [ln.strip() for ln in log.splitlines() if ln.strip()]
+    errors = [ln for ln in lines if "Error" in ln or "error:" in ln]
+    return (errors or lines or ["no log"])[-1][:160]
+
+
 def main(argv, conf="/etc/captions-relay", caddy="/etc/caddy/Caddyfile",
-         units="/etc/systemd/system", run=run):
+         units="/etc/systemd/system", run=run, alive=None):
+    alive = alive or running
     if len(argv) != 3 or argv[0] not in ("add", "remove"):
         sys.exit(__doc__)
     action, name, domain = argv
@@ -117,8 +138,10 @@ def main(argv, conf="/etc/captions-relay", caddy="/etc/caddy/Caddyfile",
     run("systemctl", "enable", "caddy")
     run("systemctl", "restart", "caddy")
     run("sleep", "2")
-    for unit in [f"captions-relay@{n}" for n in every] + ["caddy"]:
-        run("systemctl", "is-active", unit)
+    down = [u for u in [f"captions-relay@{n}" for n in every] + ["caddy"]
+            if not alive(u)]
+    if down:
+        sys.exit("; ".join(f"{u} is not running on the server ({why(u)})" for u in down))
     print(json.dumps({"campuses": sorted(every), "token": entry and entry["token"]}))
 
 
