@@ -443,7 +443,8 @@ gradient bar that never moves; the text scrolls up through it. Below it, purple 
 (no bar). When two live previews agree on words, those words slide up from the guess area into the
 current row and turn white; the final text confirms the line in place. Older rows fade; scroll away and
 every row turns solid white until you tap "Jump to live". Rows are cut left to right at about 8 words,
-so a finished row never changes while a line grows. Tests: `test_viewer_flow.py` (headless Chrome) and
+so a finished row doesn't move while a line grows. If the finished line differs from the previews, its rows are
+corrected in place. Tests: `test_viewer_flow.py` (headless Chrome) and
 `test_viewer_split.py`.
 
 ## Shorter lines while music plays under the speaker

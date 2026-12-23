@@ -78,7 +78,7 @@ send({type:'partial',id:1,text:w});send({type:'partial',id:1,text:w});
 var p=document.querySelector('#log p');
 Array.prototype.forEach.call(p.querySelectorAll('.ln'),function(l){l.__mark=1});
 out.push({rows:texts(p)});
-// the final words the white rows differently and merges the tail: the white rows must not change
+// the final words a white row differently: the row is corrected in place, and the rest is added
 send({type:'final',id:1,seq:1,text:'One two three FOR five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen.'});
 out.push({rows:texts(p),marked:Array.prototype.filter.call(p.querySelectorAll('.ln'),function(l){return l.__mark}).length});
 // status refreshes must not rebuild rows
@@ -127,18 +127,24 @@ out.push(document.querySelector('#log .ln')===first);
 send({type:'final',id:1,seq:1,text:'One two tree four five, six seven eight nine ten eleven.'});out.push(rows());
 send({type:'clear'});
 // made-up speech, misheard at random in the previews and cut at random: what ends up on screen is always the finished text
-var seed=7,said=[],n=0,id=100;
+var seed=7,said=[],n=0,id=100,seq=2,shown=[];
 function rnd(k){seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/65536)%k}
-function misheard(w){return w.map(function(x){return rnd(12)?x:'wrong'+rnd(9)}).join(' ')}
-for(var line=0;line<200;line++){
+// some words are misheard now and then, and every 13th the same way in every preview of the line
+function misheard(w){return w.map(function(x){return +x.slice(1)%13===0?'same':rnd(12)?x:'wrong'+rnd(9)}).join(' ')}
+[true,false].forEach(function(sooner){
+send({type:'clear'});said=[];
+send({type:'status',live:true,show_guess:false,row_words:5,early_rows:sooner});
+for(var line=0;line<200;line++,id++){
   var len=6+rnd(16),over=rnd(3)?0:rnd(7),w=[];
   for(var i=0;i<len+over;i++)w.push('w'+(n+i));
-  for(var h=3+rnd(5);h<=len+over;h+=3+rnd(6))send({type:'partial',id:id+line,text:misheard(w.slice(0,h))});
-  if(over)send({type:'partial',id:id+line,text:misheard(w)});
+  for(var h=3+rnd(5);h<=len+over;h+=3+rnd(6))send({type:'partial',id:id,text:misheard(w.slice(0,h))});
+  if(over)send({type:'partial',id:id,text:misheard(w)});
   var fin=w.slice(0,len);said=said.concat(fin);n+=len;
-  send({type:'final',id:id+line,seq:2+line,text:fin.join(' ')});
+  send({type:'final',id:id,seq:seq++,text:fin.join(' ')});
 }
-var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify({steps:out,said:said.join(' '),shown:rows().join(' ')});
+shown.push({said:said.join(' '),shown:rows().join(' ')});
+});
+var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify({steps:out,ways:shown});
 document.body.appendChild(pre);
 },50);
 </script>"""
@@ -251,7 +257,7 @@ def main():
     assert " ".join(m["matched"]) == " ".join(m["natural"]) and m["matched"] != m["natural"], m
     assert e[5] == {"late": "wait|A line whose Spanish never comes.|", "guess": ""}, e[5]
     assert e[6]["same"] and e[6]["shown"] == "" and len(e[6]["rows"]) == 2 and e[6]["batches"][1] > e[6]["batches"][0], e[6]   # old rows stay, new ones rise
-    # A white row never changes: the final only adds what follows, refreshes leave rows alone, and the bar
+    # A white row is only changed by a finished line that differs: refreshes leave rows alone, and the bar
     # covers exactly the newest batch of rows
     h4 = server.VIEWER_HTML.replace("<script>", STUB + "<script>", 1).replace("</body>", STABLE_DRIVE + "</body>", 1)
     with tempfile.TemporaryDirectory() as d:
@@ -265,9 +271,10 @@ def main():
     q = json.loads(html.unescape(m.group(1)))
     first = q[0]["rows"]
     assert len(first) >= 1 and first[0].startswith("one two three four five six seven eight"), q[0]
-    assert q[1]["rows"][:len(first)] == first and q[1]["marked"] == len(first), q[1]   # the white rows are untouched
-    assert len(q[1]["rows"]) > len(first) and q[1]["rows"][-1].endswith("sixteen."), q[1]   # the rest was added
-    assert q[2] == {"rows": q[1]["rows"], "marked": len(first)}, q[2]                  # refreshes rebuild nothing
+    assert " ".join(q[1]["rows"]) == ("One two three FOR five six seven eight nine ten eleven twelve thirteen fourteen "
+                                          "fifteen sixteen."), q[1]   # the finished line always wins
+    assert len(q[1]["rows"]) >= len(first) and q[1]["rows"][-1].endswith("sixteen."), q[1]   # the rest was added
+    assert q[2] == {"rows": q[1]["rows"], "marked": q[1]["marked"]}, q[2]                  # refreshes rebuild nothing
     assert q[3]["cur"] == q[1]["rows"], q[3]                                       # the bar covers every white row of the line
     assert abs(q[3]["top_off"]) <= 2 and abs(q[3]["bottom_off"]) <= 2, q[3]            # and sits exactly on it
     # Guesses hidden, and words that turned white past the cut are not written again by the next line
@@ -299,7 +306,9 @@ def main():
     one, two = "one two three four five", "six seven eight nine ten"
     assert r["steps"][:5] == [[], [one], [one, two], [one, two], True], r["steps"]
     assert " ".join(r["steps"][5]) == "One two tree four five, six seven eight nine ten eleven.", r["steps"][5]
-    assert r["shown"] == r["said"], [(a, b) for a, b in zip(r["shown"].split(), r["said"].split()) if a != b][:5]
+    for way in r["ways"]:   # with the setting on, and off
+        wrong = [(a, b) for a, b in zip(way["shown"].split(), way["said"].split()) if a != b]
+        assert way["shown"] == way["said"], (len(wrong), wrong[:5])
     # Animation (reduced motion off): a new row rises in as one block, and an older line never animates
     h3 = server.VIEWER_HTML.replace("<script>", STUB_ANIM + "<script>", 1).replace("</body>", ANIM_DRIVE + "</body>", 1)
     with tempfile.TemporaryDirectory() as d:
