@@ -8,6 +8,7 @@ import hashlib
 import http.client
 import io
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -435,6 +436,35 @@ def host_checks(tmp):
             raise AssertionError(bad)
         except ValueError:
             pass
+
+    # what it does to a server, and undoing it, in a folder that stands in for the server
+    def shell(script):
+        for place in ("/opt/", "/etc/"):
+            script = script.replace(place, f"{root}{place}")
+        return subprocess.run(["bash", "-s"], input=script, text=True, check=True, capture_output=True,
+                              env={**os.environ, "PATH": f"{root}/bin:" + os.environ["PATH"]}).stdout
+
+    root = tmp / "droplet"
+    was = {"opt/captions/relay.py": "old relay", "opt/captions/server.py": "old server", "etc/caddy/Caddyfile": "old caddy",
+           "etc/systemd/system/captions-relay@.service": "old unit", "etc/captions-relay/north.env": "key",
+           "etc/captions-relay/south.env": "key", "bin/systemctl": f'#!/bin/sh\necho "$@" >> "{root}/ran"\n'}
+    for name, text in was.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    (root / "bin/systemctl").chmod(0o755)
+    shell(deploy_relay.KEEP)
+    assert not (root / "ran").exists() and all((root / n).read_text() == t for n, t in was.items())  # only a copy so far
+    for name in ("opt/captions/relay.py", "opt/captions/monitor.py", "etc/caddy/Caddyfile", "etc/captions-monitor/site.env",
+                 "etc/systemd/system/captions-relay@.service", "etc/systemd/system/captions-monitor.service"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("new")
+    shell(deploy_relay.KEEP)  # run again: the first copy stays
+    assert "back to how it was" in subprocess.run(["bash", str(root / "opt/captions-before/undo.sh")], text=True, check=True,
+        capture_output=True, env={**os.environ, "PATH": f"{root}/bin:" + os.environ["PATH"]}).stdout
+    assert all((root / n).read_text() == t for n, t in was.items())
+    assert not list(root.glob("opt/captions/monitor.py")) and not (root / "etc/captions-monitor/site.env").exists()
+    did = (root / "ran").read_text()
+    assert all(f"restart {u}" in did for u in ("captions-relay@north", "captions-relay@south", "caddy")), did
     print("website setup ok")
 
 

@@ -206,6 +206,10 @@ campus and combined, and each Mac's settings. It is read only. If it stops, capt
 5. Add people under Settings, Sign-ins. They are looked up in Planning Center People, so the owner's account
    needs access to it.
 
+To take the website off again, run `ssh root@DROPLET_IP bash /opt/captions-before/undo.sh`. It puts back the code,
+relay settings and Caddy settings that were there before step 3, and restarts every campus. Step 3 saves that copy
+the first time it runs.
+
 Running step 3 again replaces the registration and gives a new owner's link; people already added stay. Always
 use an up-to-date SundayBridge to set up a campus, or the server goes back to older code without the website.
 

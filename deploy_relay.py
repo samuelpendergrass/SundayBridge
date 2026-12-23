@@ -149,8 +149,35 @@ def install(host, domain, name, flags, run=subprocess.run, folder=None):
     return out
 
 
+# Before the website first goes on: the server as it is now, and undo.sh, which puts it back. A server that already
+# has the website keeps the copy it has. Certificates, campuses, their keys and their logs are not touched by either.
+KEEP = r"""set -eu
+[ -e /opt/captions/monitor.py ] && exit 0
+b=/opt/captions-before
+rm -rf "$b"
+cp -a /opt/captions "$b"
+cp -a /etc/caddy/Caddyfile "$b/Caddyfile"
+cp -a "/etc/systemd/system/captions-relay@.service" "$b/relay.unit"
+cat > "$b/undo.sh" <<'UNDO'
+set -eu
+b=/opt/captions-before
+systemctl disable --now captions-monitor 2>/dev/null || true
+rm -f /opt/captions/*.py
+cp -a "$b"/*.py /opt/captions/
+cp -a "$b/Caddyfile" /etc/caddy/Caddyfile
+cp -a "$b/relay.unit" "/etc/systemd/system/captions-relay@.service"
+rm -f /etc/systemd/system/captions-monitor.service /etc/captions-monitor/site.env
+systemctl daemon-reload
+for f in /etc/captions-relay/*.env; do systemctl restart "captions-relay@$(basename "$f" .env)"; done
+systemctl restart caddy
+echo "The server is back to how it was before the website."
+UNDO
+"""
+
+
 def install_site(host, address, client_id, client_secret, run=subprocess.run):
     """Copies the code and sets up the website. The secret goes in on stdin, so it is never in a command or a file here."""
+    run(["ssh", host, "bash -s"], check=True, text=True, input=KEEP, stdout=subprocess.PIPE)
     run(["scp", "-q", *[str(HERE / f) for f in FILES], f"{host}:/opt/captions/"], check=True)
     done = run(["ssh", host, "chmod 644 /opt/captions/*.py && PYTHONDONTWRITEBYTECODE=1 python3 "
                 f"/opt/captions/relay_host.py site {address}"], check=True, text=True, stdout=subprocess.PIPE,
