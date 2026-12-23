@@ -21,6 +21,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 
 Version history (newest first; bump __version__ below on every change):
   1.69.0 A dot by "Live lyrics" on the dashboard: green while AbleSet is answering, amber while it is not.
+  1.68.2 The window opens once the app has finished launching, so clicks work without leaving the app and coming back.
   1.68.1 No download offer when a service ends, and the window no longer comes forward: the logs are under Schedule, Past.
   1.68.0 "Lines of context for Español" (0 to 3, LLM only). 3 is the same as before.
   1.67.0 "Lines of context" (0 to 4) replaces "Context words from the previous line", which only ever covered one
