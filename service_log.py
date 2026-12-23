@@ -461,9 +461,10 @@ class ServiceLog:
 
     def view(self, days=28):
         """The past services on this Mac, newest first."""
+        on = self.app.engine.state in ("running", "loading")  # once stopped it is past, though it may go on
         since = datetime.fromtimestamp(self.clock()).astimezone() - timedelta(days=days or 36500)
         return {"services": [
-            {"id": s["id"], "title": str(s.get("title") or ""), "start": s["start"], "live": not s.get("ended"),
+            {"id": s["id"], "title": str(s.get("title") or ""), "start": s["start"], "live": on and not s.get("ended"),
              "scheduled": bool(s.get("scheduled")), "earlier": bool(s.get("earlier")), **viewers(s)}
             for s in self.local() if datetime.fromisoformat(s["start"]) > since]}
 

@@ -97,7 +97,10 @@ assert m.log.notice() == []  # not while it is going on
 m.minutes(6, (30, 5))
 m.say("Second service.")
 m.minutes(61, (30, 5))
+rows = lambda: server.services_action(m.app, {"action": "list"}, True)["services"]
+assert [r["live"] for r in rows()] == [True, False]
 m.off()
+assert [r["live"] for r in rows()] == [False, False]  # past as soon as captions stop
 m.minutes(0.5)
 assert len(m.log.notice()) == 1  # the first; the second has only just stopped
 m.minutes(1)

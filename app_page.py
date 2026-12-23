@@ -784,13 +784,13 @@ __SETTINGS__
   }
   function readService(r){
     var d=open(r.title),t=when(r.start);d.className='reader';
-    d.appendChild(h('div',{class:'dim',text:[day(t)+', '+clock(t),r.avg===null?'':num(r.avg)+' viewers on average ('+num(r.en)+' English, '+num(r.es)+' Español), '+num(r.peak)+' at most'].filter(Boolean).join(' · ')}));
+    var said=h('div',{id:'readWords'});said.hidden=true;
     var list=h('div',{id:'readList'},h('div',{class:'quiet',text:'Reading…'}));d.appendChild(list);
-    var said=h('div',{id:'readWords'});said.hidden=true;d.insertBefore(said,list);
     var show=h('button',{class:'btn',id:'bReadWords',text:'Show custom vocabulary','aria-expanded':'false',on:function(){
       said.hidden=!said.hidden;show.setAttribute('aria-expanded',!said.hidden);show.textContent=(said.hidden?'Show':'Hide')+' custom vocabulary';
     }});
-    d.appendChild(h('div',{class:'row between'},show,h('button',{class:'btn go',text:'Download ▾',on:function(){download(r,this)}})));
+    d.insertBefore(h('div',{class:'row between'},h('div',{class:'dim',text:[day(t)+', '+clock(t),r.avg===null?'':num(r.avg)+' viewers on average ('+num(r.en)+' English, '+num(r.es)+' Español), '+num(r.peak)+' at most'].filter(Boolean).join(' · ')}),show),list);d.insertBefore(said,list);
+    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},h('button',{class:'btn go',text:'Download ▾',on:function(){download(r,this)}})));
     api('/api/services',{action:'captions',id:r.id}).then(function(c){
       list.textContent='';
       var v=c.vocab;
@@ -1092,6 +1092,8 @@ __SETTINGS_JS__
     api('/api/state').then(function(s){S=s;lyricsUp=s.lyrics.live;if(failed>1)note('');failed=0;render()}).catch(function(){if(++failed>1)note('The captions program is not answering.')});
     api('/api/pco').then(function(p){P=p;render()}).catch(function(){});
     words('get');
+    // a service that starts, stops or ends shows up by itself; an open Download menu is left alone
+    if(!$('past').hidden&&$('sched').className==='page on'&&!$('pick'))services().catch(function(){});
   }
   var es=new EventSource('events');
   es.onmessage=function(m){
