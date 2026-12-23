@@ -8,7 +8,7 @@ Its service logs are in /var/lib/captions-relay/NAME, readable by root only; rem
   python3 relay_host.py add NAME DOMAIN     add a campus (or reapply); prints its token as JSON
   python3 relay_host.py remove NAME DOMAIN
   python3 relay_host.py site ADDRESS        set up the monitoring website (monitor.py) at https://ADDRESS/, with
-                                            {"client_id", "client_secret"} as JSON on stdin; prints the link that
+                                            {"client_id", "client_secret"} as JSON on stdin ("" keeps the saved ones); prints the link that
                                             makes whoever signs in with it the owner
 
 The website's files are in /etc/captions-monitor: site.env (its Planning Center registration), read.env (the
@@ -97,8 +97,15 @@ def site_address(conf):
 
 
 def add_site(conf, address, given):
-    """Keeps the registration, and returns the owner's one-time code. Only its hash is kept."""
+    """Keeps the registration, and returns the owner's one-time code ("" when nothing new was given). Only its hash is kept."""
     client, secret = (str(given.get(k) or "").strip() for k in ("client_id", "client_secret"))
+    if not client and not secret:  # the same registration again; whoever is the owner stays the owner
+        try:
+            saved = (site_folder(conf) / "site.env").read_text()
+        except OSError:
+            sys.exit("Enter the Client ID and the Secret from Planning Center the first time")
+        private(site_folder(conf) / "site.env", re.sub(r"^MONITOR_URL=.*$", f"MONITOR_URL=https://{address}", saved, flags=re.M))
+        return ""
     for text in (client, secret):  # they go in a settings file
         if not re.fullmatch(r"[A-Za-z0-9_.~+/=-]{8,300}", text):
             sys.exit("The Client ID and Secret should be copied whole from Planning Center")
@@ -247,7 +254,7 @@ def main(argv, conf="/etc/captions-relay", caddy="/etc/caddy/Caddyfile",
     if down:
         sys.exit("; ".join(f"{u} is not running on the server ({why(u)})" for u in down))
     if action == "site":
-        return print(json.dumps({"site": f"https://{site}/", "claim": f"https://{site}/claim?code={code}"}))
+        return print(json.dumps({"site": f"https://{site}/", "claim": code and f"https://{site}/claim?code={code}"}))
     print(json.dumps({"campuses": sorted(every), "token": entry and entry["token"]}))
 
 

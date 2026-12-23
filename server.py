@@ -1228,6 +1228,8 @@ def campus_action(app, body):
         found = app.campus.check(body)
         app.s.set_internal(droplet=found["host"])
         return found
+    if act == "site_update":  # captions carry on
+        return app.campus.site_update(body)
     if act not in ("deploy", "remove", "site", "use", "pick"):
         raise ValueError("unknown action")
     # these interrupt captions on phones
@@ -1236,7 +1238,9 @@ def campus_action(app, body):
     if act == "remove":
         return app.campus.remove(body, lambda: disconnect_relay(app))
     if act == "site":
-        return app.campus.site(body)
+        found = app.campus.site(body)
+        app.s.set_internal(droplet=found["host"])
+        return found
     if act == "pick":  # choose the campus file in a Mac window, then use it
         path = relay_setup.choose_file("Choose the campus file (relay-CAMPUS.json)")
         if path is None:

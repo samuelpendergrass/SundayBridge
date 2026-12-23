@@ -8,7 +8,7 @@ app=${ROOT:-}/opt/captions
 before=${ROOT:-}/opt/captions-website-before
 from=${FROM:-https://raw.githubusercontent.com/samuelpendergrass/SundayBridge}
 files="monitor.py monitor_page.py"
-[ -e "$app/monitor.py" ] || { echo "The website isn't set up on this server."; exit 1; }
+[ -e "$app/monitor.py" ] || { echo "The website isn't set up on this server. Use Set up the website first." >&2; exit 1; }
 
 answers() {
   for _ in 1 2 3 4 5 6 7 8; do
@@ -32,7 +32,7 @@ trap 'rm -rf "$new"' EXIT
 cp "$app"/*.py "$new/"
 for f in $files; do curl -fsSL -m 60 -o "$new/$f" "$from/$version/$f"; done
 (cd "$new" && PYTHONDONTWRITEBYTECODE=1 python3 -c "import monitor, monitor_page") ||
-  { echo "This version needs a newer server than the one here. Nothing was changed."; exit 1; }
+  { echo "This version of the website needs newer code on the server. Use Set up this campus once instead. Nothing was changed." >&2; exit 1; }
 mkdir -p "$before"
 for f in $files; do cp -p "$app/$f" "$before/$f"; done
 put "$new"
@@ -40,6 +40,6 @@ if answers; then
   echo "The website is updated. Captions were not touched."
 else
   put "$before"
-  echo "The new website didn't start, so the old one was put back. Captions were not touched."
+  echo "The new website didn't start, so the old one was put back. Captions were not touched." >&2
   exit 1
 fi

@@ -13,7 +13,7 @@ import deploy_relay  # noqa: E402
 version = re.search(r'^__version__ = "([^"]+)"', (root / "server.py").read_text(encoding="utf-8"), re.M).group(1)
 
 # campus setup copies these to the droplet, so the app carries them as plain files too
-datas = [(str(root / f), ".") for f in deploy_relay.FILES]
+datas = [(str(root / f), ".") for f in dict.fromkeys(deploy_relay.FILES + deploy_relay.SITE_FILES)]
 binaries = []
 hidden = ["bench", "selftest", "tiktoken_ext.openai_public"]
 for package in ("AVFoundation", "mlx", "mlx_whisper", "mlx_lm", "silero_vad_lite", "sentencepiece", "_sounddevice_data",

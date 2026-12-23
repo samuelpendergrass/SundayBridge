@@ -33,6 +33,8 @@ FILES = ["relay.py", "relay_host.py", "server.py", "live.py", "gpu.py", "transla
          "push.py", "pco.py", "planning.py", "bench.py", "app_page.py", "app_settings.py", "updates.py", "lyrics.py", "relay_setup.py", "deploy_relay.py", "ssh_key.py", "guide.py", "paths.py", "transfer.py", "words.py", "sharing.py", "finder.py", "service_log.py",
          "report.py", "monitor.py", "monitor_page.py"]
 
+SITE_FILES = ["monitor.py", "monitor_page.py", "update_website.sh"]  # all it takes to update only the website
+
 # everything but the final answer goes to stderr, so stdout is just the JSON
 SETUP = """set -eu
 export DEBIAN_FRONTEND=noninteractive
@@ -183,6 +185,15 @@ def install_site(host, address, client_id, client_secret, run=subprocess.run):
                 f"/opt/captions/relay_host.py site {address}"], check=True, text=True, stdout=subprocess.PIPE,
                input=json.dumps({"client_id": client_id, "client_secret": client_secret}))
     return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def update_site(host, run=subprocess.run):
+    """Updates only the website, with this copy's files. Captions are not restarted, and nothing is asked."""
+    new = "/opt/captions-website-new"
+    run(["ssh", host, f"mkdir -p {new}/files"], check=True)
+    run(["scp", "-q", *[str(HERE / f) for f in SITE_FILES], f"{host}:{new}/files/"], check=True)
+    run(["ssh", host, f"FROM=file://{new} bash {new}/files/update_website.sh files"], check=True, text=True, stdout=subprocess.PIPE)
+    return {"site_updated": True}
 
 
 if __name__ == "__main__":

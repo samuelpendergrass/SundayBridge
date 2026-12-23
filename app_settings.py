@@ -254,8 +254,10 @@ CAMPUSES = _area(
     _box("Website for every campus",
          '<div class="hint">The dashboard, schedule and past services of every campus, from anywhere. It only looks: nothing can '
          'be changed from it. People sign in with Planning Center, and only those you add get in.</div>'
-         '<div class="item"><span class="v">Updates and restarts every campus on the server, so do it outside service times.</span>'
-         '<button class="btn" id="bSite">Set up the website</button></div>', ident="siteBox"),
+         '<div class="item"><span class="v">Puts this app’s version of the website on the server. Captions are not interrupted.</span>'
+         '<button class="btn" id="bSiteUpdate">Update the website</button></div>'
+         '<div class="item"><span class="v">Only the first time, or to change its address or sign-in. Restarts captions at every campus, '
+         'so do it outside service times.</span><button class="btn" id="bSite">Set up the website</button></div>', ident="siteBox"),
     _box("Copy settings between Macs",
          '<div class="hint">Shares the general vocabulary, word lists, translation, the phone page\'s look and the sentence and '
          'filter settings. Audio input, speech threshold, campus name, banner, schedule, lyrics and the relay link stay as '
@@ -826,6 +828,12 @@ JS = r"""
     };
     name.focus();
   }
+  $('bSiteUpdate').onclick=function(){
+    var box=$('campusState');box.textContent='';$('bSiteUpdate').disabled=true;
+    box.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+    api('/api/campus',{action:'site_update',host:server()}).then(function(){campusBusy=true;watchCampus()})
+      .catch(function(e){$('bSiteUpdate').disabled=false;box.appendChild(h('div',{style:'color:var(--red)',text:e.message}))});
+  };
   // the website for every campus: its registration in Planning Center, and its own address
   $('bSite').onclick=function(){
     var url=null;try{url=S.public_url?new URL(S.public_url):null}catch(e){}
@@ -841,7 +849,7 @@ JS = r"""
     d.appendChild(h('div',{class:'field'},h('b',{text:'Register it in Planning Center'}),h('small',{},'An Organization Administrator opens ',
       h('a',{href:'https://api.planningcenteronline.com/oauth/applications',target:'_blank',rel:'noopener noreferrer',style:'color:inherit',text:'the developer page ↗'}),
       ', adds a new OAuth application, and gives it this callback address:'),back));
-    var id=field('Client ID','From that new application, not the one this Mac uses.','','siteId');
+    var id=field('Client ID','From that new application, not the one this Mac uses. Set up already? Leave this and the Secret blank to keep the saved ones.','','siteId');
     var secret=field('Secret','Goes only to your server. It is not kept on this Mac.','','siteSecret','password');
     var host=field('Relay server','The droplet, as root@ and its address.',server(),'siteHost');
     var go=h('button',{class:'pill',id:'bSiteGo',text:'Set up the website',on:function(){
@@ -916,7 +924,7 @@ JS = r"""
   function showCampus(job){
     var box=$('campusState');box.textContent='';
     var ended=campusBusy&&!job.running;campusBusy=job.running;
-    $('bCampus').disabled=$('bCampusOther').disabled=$('bCampusFile').disabled=$('bSite').disabled=job.running;
+    $('bCampus').disabled=$('bCampusOther').disabled=$('bCampusFile').disabled=$('bSite').disabled=$('bSiteUpdate').disabled=job.running;
     each('.campusRemove',function(b){b.disabled=job.running});
     if(job.running){box.appendChild(h('div',{text:'Working on the server. This can take a few minutes; leave the app open.'}));campusTimer=setTimeout(watchCampus,2000);return}
     if(ended){load();if(area==='campuses')loadCampuses()}
@@ -926,6 +934,11 @@ JS = r"""
       box.appendChild(h('div',{},h('strong',{text:r.removed+' was removed.'})));
       if(r.mine)box.appendChild(h('div',{text:'This Mac no longer sends captions to the public link.'}));
       box.appendChild(h('div',{text:'If it had an Uptime check in DigitalOcean, delete it there.'}));
+      return;
+    }
+    if(r.site_updated||(r.site&&!r.claim)){
+      box.appendChild(h('div',{},h('strong',{text:'The website is updated.'})));
+      box.appendChild(h('div',{text:'Refresh it in your browser to see the new version.'}));
       return;
     }
     if(r.site){

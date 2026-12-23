@@ -390,6 +390,7 @@ def host_checks(tmp):
 
     assert "Set up a campus first" in refused("site", "monitor.c.example.org")
     host("add", "north", "c.example.org")
+    assert "the first time" in refused("site", "monitor.c.example.org", stdin='{}')
     assert "captions-monitor" not in str(ran) and "monitor" not in (tmp / "Caddyfile").read_text()
     read = (folder / "read.env").read_text()
     assert refused("site", "c.example.org") and refused("site", "nonsense")
@@ -399,6 +400,11 @@ def host_checks(tmp):
     env = dict(x.split("=", 1) for x in (folder / "site.env").read_text().splitlines())
     assert env["CLAIM_HASH"] == monitor.digest(done["claim"].split("code=")[1]) and env["PCO_CLIENT_SECRET"] == "secret-456"
     assert ("systemctl", "restart", "captions-monitor") in ran and "secret-456" not in str(ran)
+    # again with both left blank: the saved ones stay, whoever is the owner stays, and only the address can change
+    blank = json.dumps({"client_id": "", "client_secret": ""})
+    assert host("site", "new.c.example.org", stdin=blank) == {"site": "https://new.c.example.org/", "claim": ""}
+    host("site", "monitor.c.example.org", stdin=blank)
+    assert dict(x.split("=", 1) for x in (folder / "site.env").read_text().splitlines()) == env
     for f in ("site.env", "read.env"):
         assert (folder / f).stat().st_mode & 0o777 == 0o600
     # another campus keeps the website, its key and its registration; the captions' address stays first
@@ -436,6 +442,39 @@ def host_checks(tmp):
             raise AssertionError(bad)
         except ValueError:
             pass
+
+    # only the website: nothing else restarts, and a version that does not fit the server changes nothing
+    from pathlib import Path
+    root, here = tmp / "site", Path(__file__).resolve().parent
+    (root / "opt/captions").mkdir(parents=True)
+    (root / "bin").mkdir()
+    for f in deploy_relay.FILES:
+        (root / "opt/captions" / f).write_bytes((here / f).read_bytes())
+    (root / "bin/systemctl").write_text(f'#!/bin/sh\necho "$@" >> "{root}/ran"\n')
+    (root / "bin/curl").write_text('#!/bin/sh\ncase "$*" in *healthz*) exit 0;; esac\nexec /usr/bin/curl "$@"\n')
+    for f in ("systemctl", "curl"):
+        (root / "bin" / f).chmod(0o755)
+
+    def server(cmd, **kw):
+        cmd = [c for c in cmd if c not in ("-o", "BatchMode=yes", "ConnectTimeout=15")]
+        kw.pop("timeout", None)
+        if cmd[0] == "scp":
+            cmd = ["cp", *cmd[2:-1], str(root) + cmd[-1].split(":")[1]]
+        else:
+            cmd = ["bash", "-c", cmd[2].replace("/opt/", f"{root}/opt/")]
+        return subprocess.run(cmd, env={**os.environ, "ROOT": str(root), "PATH": f"{root}/bin:" + os.environ["PATH"]}, **kw)
+
+    (root / "opt/captions/monitor_page.py").write_text("old")
+    setup = relay_setup.Setup(tmp, server)
+    setup.site_update({"host": "203.0.113.5"})
+    setup.thread.join(30)
+    assert setup.status()["done"] == {"site_updated": True}, setup.status()
+    assert (root / "opt/captions/monitor_page.py").read_bytes() == (here / "monitor_page.py").read_bytes()
+    assert (root / "ran").read_text() == "restart captions-monitor\n"
+    (root / "opt/captions/service_log.py").unlink()
+    setup.site_update({"host": "203.0.113.5"})
+    setup.thread.join(30)
+    assert "Set up this campus" in setup.status()["error"] and (root / "ran").read_text().count("restart") == 1, setup.status()
 
     # what it does to a server, and undoing it, in a folder that stands in for the server
     def shell(script):

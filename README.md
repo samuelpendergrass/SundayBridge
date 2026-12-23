@@ -210,9 +210,11 @@ To take the website off again, run `ssh root@DROPLET_IP bash /opt/captions-befor
 relay settings and Caddy settings that were there before step 3, and restarts every campus. Step 3 saves that copy
 the first time it runs.
 
-To update only the website, without restarting any campus, use `update_website.sh`; the command is at its top.
+**Update the website**, beside it, puts this app's version of the website on the server. It asks for nothing and restarts
+no campus. (`update_website.sh` does the same from Terminal.)
 
-Running step 3 again replaces the registration and gives a new owner's link; people already added stay. Always
+Running step 3 again with a new Client ID and Secret replaces the registration and gives a new owner's link; people already
+added stay. Left blank, the saved ones are kept. Always
 use an up-to-date SundayBridge to set up a campus, or the server goes back to older code without the website.
 
 The relays give their information only to a program on the droplet with the read-only key in
