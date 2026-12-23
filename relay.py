@@ -42,7 +42,9 @@ class RelayHub(server.Hub):
     def publish(self, ev):
         with self.lock:
             kind = ev.get("type")
-            if kind == "final" and ev.get("text"):
+            if kind == "final" and ev.get("rejoin") and self._replace(ev):
+                pass
+            elif kind == "final" and ev.get("text"):
                 kept = [e for e in self.backlog if e.get("seq") != ev.get("seq")]
                 self.backlog.clear()
                 self.backlog.extend(kept + [ev])
@@ -178,7 +180,8 @@ class Relay:
                     self.expected_since = self.clock()
             else:
                 self.expected_since = None
-            reply = {"viewers": self.hub.count(), "viewers_es": self.hub.count_es()}
+            reply = {"rejoin": True,  # this phone page can replace a finished line
+                     "viewers": self.hub.count(), "viewers_es": self.hub.count_es()}
             for kind in ("logo", "submark"):
                 wanted = (self.hub.status or {}).get(kind)
                 have = self.images.get(kind)

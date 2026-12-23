@@ -41,6 +41,22 @@ def newest_partial_only(events):
     return [e for i, e in enumerate(events) if e.get("type") != "partial" or i == last]
 
 
+def loose_end(ev, line):
+    """
+    For a relay whose phone page can't change a finished line: the last words of `ev`, which replaces `line`,
+    as a small line below it. Its number lies between two others, so that page takes it as a new line.
+    """
+    new, old = ev["text"].split(), str(line.get("text") or "").split()
+    bare = lambda word: "".join(c for c in word.lower() if c.isalnum())
+    same = 0
+    while same < min(len(new), len(old)) and bare(new[same]) == bare(old[same]):
+        same += 1
+    if len(old) - same > 3:  # changed further back: only what is past its length
+        same = len(old)
+    words = " ".join(new[same:])
+    return {"type": "final", "id": ev.get("id"), "text": words, "seq": ev["seq"] + 0.5} if words else None
+
+
 class Pusher:
     def __init__(self, app, url, token, heartbeat=HEARTBEAT, retry=RETRY):
         self.app, self.token = app, token
@@ -54,6 +70,8 @@ class Pusher:
         self.complained = False
         self.sent = {}      # picture -> address (from the status) the relay already has
         self.about, self.looked = None, 0.0  # what the relay was last told about this Mac, and when it was checked
+        self.replaces = False  # the relay's phone page can put a finished line right
+        self.line = {}         # the last finished line sent
         self._quit = threading.Event()
 
     def _post(self, body):
@@ -88,6 +106,14 @@ class Pusher:
                 print(f"[relay] report: {type(e).__name__}: {e}", file=sys.stderr)
             return {}
 
+    def _suit(self, ev):
+        """The event as this relay can use it, or None for nothing to send."""
+        if ev.get("type") == "final" and ev.get("text"):
+            if ev.get("rejoin") and not self.replaces:
+                return loose_end(ev, self.line)
+            self.line = ev
+        return ev
+
     def step(self):
         """Send whatever is waiting (or just a heartbeat)."""
         hub = self.app.pub_hub
@@ -103,6 +129,10 @@ class Pusher:
                 events.append(self.q.get_nowait())
         except queue.Empty:
             pass
+        if reset:  # lines it does not have yet, as they read now
+            self.line = next((e for e in reversed(events) if e.get("type") == "final" and e.get("text")), {})
+        else:
+            events = [e for e in map(self._suit, events) if e]
         engine = self.app.engine
         body = {"session": self.session, "reset": reset, "events": newest_partial_only(events),
                 "health": {"running": engine.state == "running",
@@ -124,6 +154,7 @@ class Pusher:
         for kind in ("logo", "submark"):
             if kind in body:
                 self.sent[kind] = body[kind]["url"]
+        self.replaces = bool(reply.get("rejoin"))
         es = reply.get("viewers_es")  # an older relay does not say
         hub.remote_es = None if es is None else int(es)
         hub.remote = int(reply.get("viewers", 0))

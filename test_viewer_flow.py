@@ -24,6 +24,12 @@ send({type:'partial',id:1,text:'so in just a few'});snap();
 send({type:'partial',id:2,text:'and then'});send({type:'partial',id:2,text:'and then we will'});snap();
 send({type:'final',id:2,seq:2,text:''});snap();
 send({type:'final',id:3,seq:2,text:'No preview was shown for this one at all today.'});snap();
+send({type:'final',id:5,seq:5,text:'They asked why he eats with those people?'});
+send({type:'partial',id:6,text:'and their friends'});send({type:'partial',id:6,text:'and their friends'});
+send({type:'final',id:6,seq:5,rejoin:true,text:'They asked why he eats with those people and their friends.'});
+var again={rows:rowsText(document.getElementById('log').lastChild),n:document.getElementById('log').children.length};
+send({type:'final',id:6,seq:5,rejoin:true,text:'They asked why he eats with those people and their friends.'});
+again.same=again.n===document.getElementById('log').children.length&&again.rows===rowsText(document.getElementById('log').lastChild);
 for(var i=0;i<14;i++)send({type:'final',id:10+i,seq:10+i,text:'Line number '+i+' of the long history that fills the screen well past the slot.'});
 send({type:'partial',id:30,text:'still guessing here'});
 setTimeout(function(){
@@ -34,6 +40,7 @@ setTimeout(function(){
     bar_opacity:getComputedStyle(bar).opacity,cur_text:cur.textContent,
     guess_top:document.getElementById('partial').getBoundingClientRect().top,
     guess_has_bar:!!document.querySelector('#partial .cur')});
+  out.push(again);
   var pre=document.createElement('pre');pre.id='res';pre.textContent=JSON.stringify(out);document.body.appendChild(pre);
 },2500);
 },50);
@@ -235,6 +242,9 @@ def main():
     assert abs(g["bar_top"] - g["chunk_top"]) <= 2 and abs(g["bar_bottom"] - g["cur_bottom"]) <= 2, g   # the bar spans every row of it
     assert g["bar_opacity"] == "1" and g["cur_text"].startswith("that fills"), g
     assert g["guess_top"] > g["slot"] and not g["guess_has_bar"], g        # guesses sit below, never with a bar
+    a = s[10]   # the last words of a line that was cut are put into that line, and leave no line of their own
+    assert a["rows"].replace(" / ", " ") == "They asked why he eats with those people and their friends." and a["same"], a
+    assert a["n"] == 3, a
     # Spanish: dots while speaking, English dimmed until the Spanish arrives, then the Spanish
     h2 = server.VIEWER_HTML.replace("<script>", STUB.replace("<script>", "<script>localStorage.setItem('lang','es');", 1) + "<script>", 1).replace("</body>", ES_DRIVE + "</body>", 1)
     with tempfile.TemporaryDirectory() as d:

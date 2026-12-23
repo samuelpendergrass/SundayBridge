@@ -517,6 +517,45 @@ def main():
         assert said[0]["end"] == want and -40 < said[0]["db"] < 0, (want, said)
     tx.close()
 
+    # a word or two left behind by a forced cut: the line is heard again with them, and replaces itself
+    def spoken_line(secs_after, fn):
+        said.clear()
+        tx = live.Transcriber(fn, lambda ev: said.append(dict(ev)))
+        a = types.SimpleNamespace(threshold_db=-45.0, hangover=0.7, preroll=0.3, min_speech=0.2, max_utt=6.0,
+                                  partial_every=999, cut_search=2.5, cut_grace=2.0, band_max_utt=0.0)
+        talk = [loud()] * 60 + [quiet()] * 2 + [loud()] * round(secs_after * 10) + [quiet()] * 10
+        live.run(iter(talk), a, tx)
+        tx.close()
+        return [(e["type"], e["id"], e["text"], bool(e.get("rejoin"))) for e in said]
+
+    class Ears:
+        """Hears a second of sound badly, and a long line well."""
+        def __init__(self, whole="we eat with them and their friends"):
+            self.whole, self.log, self.kept = whole, [], []
+
+        def __call__(self, audio):
+            self.log.append(round(len(audio) / SR, 1))
+            return "We eat with them." if len(audio) > 4 * SR else "Hmm."
+
+        def rejoin(self, audio):
+            self.log.append(("again", round(len(audio) / SR, 1)))
+            return self.whole
+
+        def remember(self, text):
+            self.kept.append(text)
+
+        def correct(self, text):
+            self.kept[-1] = text
+
+    ears = Ears()
+    assert spoken_line(1.0, ears) == [("final", 1, "We eat with them.", False), ("final", 2, ears.whole, True)], said
+    assert ears.kept == [ears.whole] and "cont" not in said[1] and said[1]["end"] == "pause", (ears.kept, said)
+    assert [x for x in ears.log if isinstance(x, tuple)] == [("again", 7.5)], ears.log   # once, with all the sound
+    # more than that was left: a line of its own, as before
+    assert not any(e[3] for e in spoken_line(3.0, Ears())), said
+    # hearing it again went wrong and lost the line: the two pieces stay as they were
+    assert [e[2:] for e in spoken_line(1.0, Ears("We"))] [0::len(said) - 1] == [("We eat with them.", False), ("Hmm.", False)], said
+
     print("ok", [round(d, 1) for _, d, _ in finals] or "")
 
 

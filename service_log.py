@@ -59,7 +59,9 @@ def read_captions(records):
     """[{"t", "en", "es"}] from the log's records. Spanish for several lines sits beside the first."""
     lines, by_seq = [], {}
     for r in records:
-        if r.get("type") == "final" and r.get("text"):
+        if r.get("type") == "final" and r.get("rejoin") and r.get("seq") in by_seq:
+            by_seq[r["seq"]]["en"] = str(r["text"])  # the same line, with the words a cut had left behind
+        elif r.get("type") == "final" and r.get("text"):
             lines.append({"t": r.get("t"), "en": str(r["text"]), "es": ""})
             if r.get("seq") is not None:
                 by_seq[r["seq"]] = lines[-1]  # numbers start again when the app does
@@ -295,7 +297,7 @@ class ServiceLog:
                     self._open()
                 self.file.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 self.file.flush()
-                if rec.get("type") == "final":
+                if rec.get("type") == "final" and not rec.get("rejoin"):
                     self.cur["lines"] += 1
             except Exception as e:  # noqa: BLE001
                 self._complain(e)
@@ -349,7 +351,7 @@ class ServiceLog:
                     s["ended"] = stamp(path.stat().st_mtime) if path.exists() else s["start"]
                     if path.exists():
                         with open(path, encoding="utf-8") as f:
-                            s["lines"] = sum('"type": "final"' in x for x in f)
+                            s["lines"] = sum('"type": "final"' in x and '"rejoin": true' not in x for x in f)
                     self._save(s)
         old, done = self.data / "transcript.jsonl", self.folder / "earlier-done"
         if not done.exists():

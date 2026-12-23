@@ -72,6 +72,21 @@ def main():
     types = [e["type"] for e in drain(q2) if e["type"] != "status"]
     assert types == ["final", "final", "translation", "translation"], types
 
+    # the last words of a line that was cut: the line changes where it stands, in both languages and for late joiners
+    eng._emit({"type": "final", "id": 30, "text": "He eats with them?", "t": 0, "lag": 0.5})
+    assert wait_for(lambda: any(e.get("text") == "ES:He eats with them?" for e in list(q.queue)))
+    before = drain(q)[-2]["seq"]
+    eng._emit({"type": "final", "id": 31, "text": "He eats with them and us.", "rejoin": True, "t": 0, "lag": 0.5})
+    assert wait_for(lambda: q.qsize() >= 2)
+    line, es = drain(q)
+    assert (line["seq"], line["rejoin"], line["text"]) == (before, True, "He eats with them and us."), line
+    assert (es["keys"], es["text"]) == ([before], "ES:He eats with them and us."), es
+    kept = [e["text"] for e in app.pub_hub.backlog]
+    assert kept[-1] == "He eats with them and us." and "He eats with them?" not in kept, kept
+    eng._emit({"type": "final", "id": 32, "text": "Next one.", "t": 0, "lag": 0.5})
+    assert wait_for(lambda: q.qsize() >= 2) and drain(q)[0]["seq"] == before + 1
+    drain(oq)
+
     # latency is for this Mac only: English as measured, Spanish from the same moment until translated
     drain(oq), drain(q)
     eng._emit({"type": "final", "id": 4, "text": "Grace to you.", "t": 0, "lag": 0.5, "delay": 2.0})
