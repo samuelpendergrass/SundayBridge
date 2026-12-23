@@ -23,6 +23,9 @@ Version history (newest first; bump __version__ below on every change):
   1.70.0 A website for every campus (monitor.py on the server): the dashboard with live captions, the schedule,
          past services and viewers, read only, with Planning Center sign-in. This Mac now also tells the server its
          next service, names, vocabulary and settings for it (report.py). Set up from the Campuses page.
+  1.69.1 Phones and the dashboard always end up with the finished English line. A row that turned white from
+         previews used to keep their wording even when the finished line differed, and shorter rows made that
+         more common.
   1.69.0 A dot by "Live lyrics" on the dashboard: green while AbleSet is answering, amber while it is not.
   1.68.2 The window opens once the app has finished launching, so clicks work without leaving the app and coming back.
   1.68.1 No download offer when a service ends, and the window no longer comes forward: the logs are under Schedule, Past.
@@ -2027,21 +2030,6 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
     });
     if(b)curBatch=b;
   }
-  // The words of a final text that come after the rows already committed. The committed rows stay as they are
-  // even if the final worded them differently.
-  function restAfter(cw,fw){
-    var n=cw.length,i=0;
-    if(!n)return fw;
-    while(i<n&&i<fw.length&&wnorm(cw[i])===wnorm(fw[i]))i++;
-    if(i===n)return fw.slice(n);
-    var tail=cw.slice(-3).map(wnorm),best=-1;                 // reworded inside: find where the committed text ends
-    for(var j=tail.length;j<=fw.length;j++){
-      var ok=true;
-      for(var q=0;q<tail.length;q++)if(wnorm(fw[j-tail.length+q])!==tail[q]){ok=false;break}
-      if(ok&&(best<0||Math.abs(j-n)<Math.abs(best-n)))best=j;
-    }
-    return fw.slice(best>=0?best:Math.min(n,fw.length));
-  }
   // rows that can no longer grow: every row except a last one that is still open
   function doneRows(words){
     var rs=rowsOf(words,false),n=rs.length;
@@ -2072,14 +2060,14 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
   function unshown(id,words){
     if(!carry||id!==carry.id)return words;
     var k=agreed(carry.words,words);
-    if(carry.p&&k<carry.words.length&&words.length>k){         // early rows: the end of the line before was misheard
+    if(k<carry.words.length&&words.length>k){                  // the end of the line before was misheard
       setWords(carry.p,carry.line.concat(carry.words),carry.line.concat(carry.words.slice(0,k)),true);
       carry.words=carry.words.slice(0,k);
       return words.slice(k);
     }
     return (k>=2||k===carry.words.length)?words.slice(k):words;
   }
-  // "Show rows sooner": rows shown after a single preview can turn out wrong, so they are corrected in place.
+  // Rows shown from previews can turn out wrong, so they are corrected in place: the finished line always wins.
   // While the wording holds, each row keeps its words; if it changed, the line is laid out again.
   var HOLD=2;                                                  // the last words of a preview are the likeliest to change
   function setWords(p,had,words,done){
@@ -2216,14 +2204,10 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
         if(((pv2&&pv2.p)||fw.length<all.length)&&!(canTr&&lang==='es')){   // rows already white stay; only the rest is added
           var cw=pv2?pv2.cw:[];
           over=overflow(cw,fw);
-          if(early)setWords(p,cw,fw.concat(over),true);
-          else{
-            var rest=restAfter(cw,fw);
-            if(rest.length)commitRows(p,rest,true);
-          }
+          setWords(p,cw,fw.concat(over),true);
           r.key='en|'+enWords+'|'+ev.text;
         }
-        carry=over.length?{id:ev.id+1,words:over,p:early?p:null,line:fw}:null;
+        carry=over.length?{id:ev.id+1,words:over,p:p,line:fw}:null;
         if(pv2)delete provs[ev.id];
         paint(r);
         if(canTr&&!r.done)setTimeout(function(){    // Spanish never came: show the English
