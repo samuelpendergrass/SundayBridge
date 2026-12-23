@@ -30,7 +30,7 @@ import relay_host
 
 HERE = Path(__file__).resolve().parent
 FILES = ["relay.py", "relay_host.py", "server.py", "live.py", "gpu.py", "translate.py", "schedule.py",
-         "push.py", "pco.py", "planning.py", "bench.py", "app_page.py", "app_settings.py", "updates.py", "lyrics.py", "relay_setup.py", "deploy_relay.py", "ssh_key.py", "guide.py", "paths.py", "transfer.py", "words.py", "sharing.py", "finder.py", "service_log.py",
+         "push.py", "pco.py", "planning.py", "bench.py", "app_page.py", "app_settings.py", "updates.py", "lyrics.py", "relay_setup.py", "deploy_relay.py", "ssh_key.py", "guide.py", "paths.py", "transfer.py", "words.py", "sharing.py", "versions.py", "finder.py", "service_log.py",
          "report.py", "monitor.py", "monitor_page.py"]
 
 SITE_FILES = ["monitor.py", "monitor_page.py", "update_website.sh"]  # all it takes to update only the website

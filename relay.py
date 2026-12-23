@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import server
 import service_log
+import versions
 
 STALE = 20.0       # seconds without the Mac before phones are told captions are not live
 OFFLINE = 60.0     # ... before /mac-health reports it
@@ -83,6 +84,7 @@ class Relay:
         self.expected_since = None
         self.words_file = Path(__file__).resolve().parent / "words.json"  # written over SSH by a campus Mac
         self.settings_file = self.words_file.parent / "shared-settings.json"
+        self.versions_folder = self.words_file.parent / "settings-versions"
         kept = os.environ.get("STATE_DIRECTORY")  # set by relay_host.py's unit
         self.services_dir = Path(kept) if kept else None
         self.monitor = monitor if len(monitor) >= 20 else ""
@@ -267,6 +269,10 @@ def make_handler(relay):
                     except FileNotFoundError:
                         text = "{}"
                     server.send(self, 200, text, "application/json", {"Cache-Control": "no-store"})
+                elif path == "/settings-versions":  # for campus Macs only (versions.py)
+                    if not relay.authorized(self.headers.get("Authorization", "")):
+                        return server.send(self, 403, "Forbidden", "text/plain")
+                    server.send_json(self, 200, {"versions": versions.read_folder(relay.versions_folder)})
                 elif path == "/services" and relay.services_dir:
                     if not relay.authorized(self.headers.get("Authorization", "")):
                         return server.send(self, 403, "Forbidden", "text/plain")

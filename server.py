@@ -23,6 +23,8 @@ Version history (newest first; bump __version__ below on every change):
   1.70.0 A website for every campus (monitor.py on the server): the dashboard with live captions, the schedule,
          past services and viewers, read only, with Planning Center sign-in. This Mac now also tells the server its
          next service, names, vocabulary and settings for it (report.py). Set up from the Campuses page.
+         Compare settings: numbered, dated settings versions on the server, each with a comment. A Mac shows its own
+         settings beside a version, and saves ticked ones as the next version or takes them from it (versions.py).
   1.69.4 Español from an LLM no longer gets stuck repeating one line (translate.py 1.10.1).
   1.69.3 Words left over when a long line is cut are heard again together with it, and the line is corrected where
          it stands, in English and Español, instead of a stray "of it." below. Phones on a public link need the
@@ -255,6 +257,7 @@ import ssh_key
 import updates
 import finder
 import sharing
+import versions
 import words
 import lyrics
 import planning
@@ -1148,6 +1151,7 @@ class App:
         self.words = words.Words(settings, Path(settings.path).parent, run=relay_setup.runner())
         self.sharing = sharing.Sharing(self, Path(settings.path).parent, clean, PROFILE_KEYS, sniff_image,
                                        MAX_LOGO, run=relay_setup.runner())
+        self.versions = versions.Versions(self, Path(settings.path).parent, clean, run=relay_setup.runner())
         self.log = service_log.ServiceLog(self, Path(settings.path).parent)
         engine.record = self.log.record
         self.updater = updates.Updater(__version__, Path(settings.path).parent, engine, self.scheduler,
@@ -1350,6 +1354,29 @@ def sharing_action(app, body):
         app.sharing.send(relay_setup.Setup.values({"host": host, "domain": "example.org", "name": "settings"})[0])
     return {"can_send": can_send, "sends": transfer.contents(app) if can_send else [],
             "message": app.sharing.message()}
+
+
+def versions_action(app, body):
+    """Compare settings: this Mac beside a settings version on the server. Saving one needs the server's SSH key."""
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    act, n, v = body.get("action"), int(body.get("n") or 0), app.versions
+    host = str(app.s.d.get("droplet") or "") if app.local_key else ""
+    if host:
+        host = relay_setup.Setup.values({"host": host, "domain": "example.org", "name": "settings"})[0]
+    if act == "refresh":
+        v.fetch(host)
+    elif act == "save":
+        if not host:
+            raise ValueError("Versions are saved from a SundayBridge app that is set up for the server (Campuses).")
+        n = v.save(host, n, body.get("keys"), body.get("note"), __version__)
+    elif act == "use":
+        v.use(n, body.get("keys"))
+    elif act == "undo":
+        v.undo()
+    elif act != "get":
+        raise ValueError("unknown action")
+    return {**v.view(n), "can_save": bool(host)}
 
 
 def transfer_action(app, body):
@@ -1714,6 +1741,8 @@ def make_operator_handler(app):
                     return send_json(self, 200, transfer_action(app, body))
                 elif path == "/api/share":
                     return send_json(self, 200, sharing_action(app, body))
+                elif path == "/api/versions":
+                    return send_json(self, 200, versions_action(app, body))
                 elif path == "/api/services":
                     window = not self.headers.get("Authorization")  # signed in with the app's own cookie
                     return send_json(self, 200, services_action(app, body, window))

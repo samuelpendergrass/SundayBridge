@@ -7,6 +7,7 @@ function, so it uses that page's S (state), P (Planning Center), api, h, render 
 # (id, name) in the order of the gear menu and the side panel
 AREAS = (("appearance", "Appearance"), ("audio", "Audio"), ("lyrics", "Lyrics"), ("planning", "Planning Center"),
          ("schedule", "Schedule"), ("link", "Public link and relay"), ("campuses", "Campuses"),
+         ("compare", "Compare settings"),
          ("advanced", "Advanced settings"), ("about", "About"))
 
 
@@ -96,6 +97,28 @@ details.group>summary:hover{background:#ffffff0d;border-radius:10px}
 #dropped{max-height:220px;overflow:auto}
 #dropped div{padding:5px 0;border-bottom:1px solid #ffffff14}
 #dropped small{display:block;color:var(--dim)}
+/* Compare settings: this Mac beside a version, with what differs highlighted */
+.cmp{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:clip;flex:none}
+.cmp th,.cmp td{width:28%;padding:7px 10px;text-align:left;vertical-align:top;font-weight:400;color:#e6def4;border-bottom:1px solid #ffffff17;overflow-wrap:anywhere}
+.cmp th:first-child{width:44%}
+.cmp thead th{font-size:12px;font-weight:600;color:var(--dim);border-bottom-color:#fff3}
+.cmp thead th:first-child{font-size:14px;color:var(--ink)}
+.cmp tbody tr:last-child>*{border-bottom:0}
+.cmp label{display:flex;gap:10px;align-items:flex-start}
+.cmp label span{color:var(--ink)}
+.cmp input,.cmp .gap{flex:none;width:18px;height:18px;margin:0}
+.cmp tr.differs>*{background:#f2c14e21}
+.cmp tr.differs label{cursor:pointer}
+.cmp tr.differs .mine{color:#f7cf6b;font-weight:600}
+.cmp small{display:block;font-size:12px;font-weight:400;color:#e6def4}
+#cmpPick{flex:1 1 260px;min-width:0;max-width:520px}
+#cmpBar{position:sticky;bottom:-16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 -2px;padding:12px;border-radius:10px 10px 0 0;background:#1a1130;border:1px solid var(--line)}
+#cmpBar[hidden],#cmpBar [hidden]{display:none}
+#cmpBar .said{flex:1 1 120px}
+#cmpAbout{overflow-wrap:anywhere}
+#cmpAbout:empty,#cmpSaid:empty{display:none}
+#cmpBar .pill:disabled{opacity:.45;cursor:default}
+#cmpNote{width:100%}
 #setError{color:var(--red);font-weight:600}
 #setWarn{color:#f2c14e}
 """
@@ -277,6 +300,23 @@ CAMPUSES = _area(
          '<button class="btn" id="bKey">SSH key</button></div>'
          '<div class="item"><span class="k">Setup guide</span><span class="v">Setting up the server, step by step</span>'
          '<a class="btn" id="guideLink" href="relay-guide" target="_blank">Open guide ↗</a></div>'))
+
+COMPARE = _area(
+    "compare",
+    '<div class="hint">A version is a numbered save of the settings on the server. Saving one changes no other Mac: each Mac keeps '
+    'its settings until you use a version there.</div>'
+    '<div class="row"><select id="cmpPick" aria-label="Version to compare with"></select>'
+    '<button class="btn" id="bCmpRefresh">Refresh</button>'
+    '<span class="seg" role="group" aria-label="Which settings to list" style="display:flex;gap:2px;padding:2px;border-radius:7px;background:#0006;margin-left:auto">'
+    '<button type="button" id="bCmpDiff" aria-pressed="true">Differences</button>'
+    '<button type="button" id="bCmpAll" aria-pressed="false">All settings</button></span></div>'
+    '<div id="cmpAbout"></div><div id="cmpSaid" role="status"></div><div id="cmpList" style="display:flex;flex-direction:column;gap:12px"></div>'
+    '<div class="hint">Not compared, because they belong to each room or campus: audio input, speech threshold, campus name, '
+    'banner, schedule, Planning Center plans, lyrics and the server link. Pictures and saved profiles are not in versions either.</div>'
+    '<div id="cmpBar" hidden><span class="said" id="cmpState" role="status"></span>'
+    '<button type="button" class="textlink" id="bCmpUndo" style="margin:0" hidden></button>'
+    '<button class="btn" id="bCmpTick">Tick all</button><button class="pill plain" id="bCmpUse"></button>'
+    '<button class="pill" id="bCmpSave"></button></div>')
 
 AUDIO = _area(
     "audio",
@@ -492,7 +532,7 @@ ABOUT = _area(
 
 HTML = ('<section class="page" id="set"><nav id="side" aria-label="Settings areas">' + _menu("") + '</nav><div id="panels">'
         '<div id="setError" role="alert"></div><div id="setWarn"></div>'
-        + APPEARANCE + AUDIO + LYRICS + PLANNING + SCHEDULE + LINK + CAMPUSES + ADVANCED + ABOUT + "</div></section>"
+        + APPEARANCE + AUDIO + LYRICS + PLANNING + SCHEDULE + LINK + CAMPUSES + COMPARE + ADVANCED + ABOUT + "</div></section>"
         '<div id="restartBar" role="status" hidden><span><b>Restart captions to apply your changes.</b>'
         '<small>Captions pause for a few seconds while they restart.</small></span>'
         '<button class="pill" id="bRestart">Restart now</button><button type="button" class="textlink" id="bRestartLater">Later</button></div>')
@@ -546,6 +586,7 @@ JS = r"""
     document.querySelector('main').scrollTop=0;
     campusAsked=false;
     if(key==='campuses'){shareSent='';share().catch(function(){})}
+    if(key==='compare')compare({action:'refresh'},'Reading the versions…').catch(function(){});
     if(key==='campuses'&&S)loadCampuses();     // the list is read from the server each time the page opens
   }
   function menu(open){$('gearMenu').hidden=!open;$('gear').setAttribute('aria-expanded',open)}
@@ -1012,6 +1053,113 @@ JS = r"""
   $('bExport').onclick=function(){transfer('export')};
   $('bImport').onclick=function(){transfer('pick')};
   $('bImportUndo').onclick=function(){transfer('undo')};
+
+  // ---- compare settings ------------------------------------------------------
+  var C=null,ticked={},cmpAll=false,cmpBusy=false;
+  function stamp(iso){
+    var d=new Date(iso),o={month:'short',day:'numeric',hour:'numeric',minute:'2-digit'};
+    if(isNaN(d))return '';
+    if(d.getFullYear()!==new Date().getFullYear())o.year='numeric';
+    return d.toLocaleString([],o);
+  }
+  function differing(){
+    var out=[];(C?C.groups:[]).forEach(function(g){g.rows.forEach(function(r){if(r.differs)out.push(r)})});return out;
+  }
+  function compare(body,doing){
+    cmpBusy=true;$('cmpSaid').textContent=doing||'';drawCompare();
+    return api('/api/versions',body).then(function(r){
+      cmpBusy=false;C=r;$('cmpSaid').textContent='';
+      // a row that no longer differs must not stay ticked out of sight
+      var now={};differing().forEach(function(x){if(ticked[x.key])now[x.key]=true});ticked=now;
+      drawCompare();return r;
+    }).catch(function(e){cmpBusy=false;$('cmpSaid').textContent=e.message;drawCompare();throw e});
+  }
+  function drawCompare(){
+    var list=$('cmpList'),sel=$('cmpPick'),diff=differing(),newest=C&&C.versions.length?C.versions[0].n:0,about='';
+    list.textContent='';sel.textContent='';
+    if(C&&!newest&&!cmpBusy)$('cmpSaid').textContent='No versions yet. The first one holds every setting listed here.';
+    (C?C.versions:[]).forEach(function(v){
+      sel.appendChild(h('option',{value:v.n,text:'Version '+v.n+' · '+stamp(v.made)+(v.note?' · '+v.note:'')}));
+      if(v.n===C.n)about=(v.note?'“'+v.note+'” ':'')+'Saved '+stamp(v.made)+(v.from?' from '+v.from:'')+'.';
+    });
+    $('cmpAbout').textContent=about;
+    sel.hidden=!newest;sel.disabled=cmpBusy;$('bCmpRefresh').disabled=cmpBusy;if(newest)sel.value=C.n;
+    $('bCmpDiff').textContent='Differences'+(newest?' ('+diff.length+')':'');
+    $('bCmpDiff').setAttribute('aria-pressed',!cmpAll);$('bCmpAll').setAttribute('aria-pressed',cmpAll);
+    $('cmpBar').hidden=!C||(newest>0&&!diff.length&&!C.undo);
+    if(!C)return;
+    if(C.unknown)list.appendChild(h('div',{style:'color:#f2c14e',text:'Version '+C.n+' has '+(C.unknown===1?'1 setting':C.unknown+' settings')+' this app doesn’t know. Update SundayBridge on this Mac to see '+(C.unknown===1?'it.':'them.')}));
+    if(newest&&!diff.length&&!cmpAll)list.appendChild(h('div',{class:'box',style:'padding:28px 16px;text-align:center'},h('b',{style:'font-size:15px',text:'This Mac matches version '+C.n}),h('span',{class:'dim',text:'Change any setting and it shows up here.'})));
+    C.groups.forEach(function(g){
+      var rows=g.rows.filter(function(r){return cmpAll||!newest||r.differs});
+      if(!rows.length)return;
+      var body=h('tbody');
+      rows.forEach(function(r){
+        var box=null;
+        if(r.differs){
+          box=h('input',{type:'checkbox','data-cmp':r.key});box.checked=!!ticked[r.key];
+          box.onchange=function(){if(box.checked)ticked[r.key]=true;else delete ticked[r.key];cmpButtons()};
+        }
+        body.appendChild(h('tr',r.differs?{class:'differs'}:{},
+          h('th',{scope:'row'},h('label',{},box||(newest?h('span',{class:'gap'}):null),h('span',{text:r.name}))),
+          h('td',{class:'mine'},r.mine,r.mine_note?h('small',{text:r.mine_note}):null),
+          newest?h('td',{},r.theirs,r.theirs_note?h('small',{text:r.theirs_note}):null):null));
+      });
+      list.appendChild(h('table',{class:'cmp'},h('thead',{},h('tr',{},h('th',{scope:'col',text:g.name}),h('th',{scope:'col',text:'This Mac'}),
+        newest?h('th',{scope:'col',text:'Version '+C.n}):null)),body));
+    });
+    cmpButtons();
+  }
+  function cmpButtons(){
+    var diff=differing(),newest=C.versions.length?C.versions[0].n:0,on=diff.filter(function(r){return ticked[r.key]}),old=C.n!==newest;
+    $('cmpState').textContent=!newest?'':on.length?on.length+' of '+diff.length+' ticked':!diff.length?'':old?'Tick what to take from version '+C.n:'Tick what to save or replace';
+    $('bCmpTick').hidden=!diff.length||!newest;$('bCmpTick').textContent=on.length===diff.length?'Untick all':'Tick all';
+    $('bCmpUse').hidden=!diff.length;$('bCmpUse').textContent='Use version '+C.n+' here';
+    $('bCmpUse').disabled=cmpBusy||!on.some(function(r){return r.usable});
+    $('bCmpSave').hidden=!C.can_save||old||(newest>0&&!diff.length);$('bCmpSave').textContent='Save as version '+(newest+1);
+    $('bCmpSave').disabled=cmpBusy||(newest>0&&!on.length);
+    $('bCmpUndo').hidden=!C.undo||cmpBusy;
+    if(C.undo)$('bCmpUndo').textContent='Undo using version '+C.undo.n;
+  }
+  $('cmpPick').onchange=function(){ticked={};compare({action:'get',n:+this.value}).catch(function(){})};
+  $('bCmpRefresh').onclick=function(){compare({action:'refresh'},'Reading the versions…').catch(function(){})};
+  $('bCmpDiff').onclick=function(){cmpAll=false;drawCompare()};
+  $('bCmpAll').onclick=function(){cmpAll=true;drawCompare()};
+  $('bCmpTick').onclick=function(){
+    var diff=differing(),all=diff.every(function(r){return ticked[r.key]});ticked={};
+    if(!all)diff.forEach(function(r){ticked[r.key]=true});
+    drawCompare();
+  };
+  function names(rows){
+    var some=rows.slice(0,6).map(function(r){return r.name}).join(', ');
+    return some+(rows.length>6?' and '+(rows.length-6)+' more':'');
+  }
+  $('bCmpUse').onclick=function(){
+    var on=differing().filter(function(r){return ticked[r.key]}),take=on.filter(function(r){return r.usable}),left=on.length-take.length,n=C.n;
+    sure('Use version '+n+' on this Mac?','Changes '+names(take)+'.'+(left?' '+left+' ticked can’t be taken with this app’s version.':'')+' You can undo it.','Use it',function(){
+      compare({action:'use',n:n,keys:take.map(function(r){return r.key})},'Changing this Mac…').then(function(){
+        $('cmpSaid').textContent='This Mac now uses '+(take.length===1?'that setting':'those '+take.length+' settings')+' from version '+n+'.';load();
+      }).catch(function(){});
+    });
+  };
+  $('bCmpUndo').onclick=function(){
+    var n=C.undo.n,at=C.n;
+    sure('Undo using version '+n+'?','Puts back what this Mac had before for those settings.','Undo',function(){
+      compare({action:'undo',n:at},'Putting them back…').then(function(){$('cmpSaid').textContent='Undone.';load()}).catch(function(){});
+    });
+  };
+  $('bCmpSave').onclick=function(){
+    var base=C.versions.length?C.n:0,on=differing().filter(function(r){return ticked[r.key]}),every=[];
+    C.groups.forEach(function(g){g.rows.forEach(function(r){every.push(r.key)})});
+    var note=h('input',{type:'text',id:'cmpNote',maxlength:200,'aria-label':'Comment',placeholder:'What it improves, or why (optional)'});
+    sure('Save as version '+(base+1)+'?',base?'Version '+base+' with these from this Mac: '+names(on)+'.':'The first version holds all '+every.length+' settings from this Mac.','Save',function(){
+      compare({action:'save',n:base,keys:base?on.map(function(r){return r.key}):every,note:note.value},'Saving…').then(function(r){
+        $('cmpSaid').textContent='Saved as version '+r.n+'.';
+      }).catch(function(){});
+    });
+    $('dialog').insertBefore(note,$('dialog').lastChild);note.focus();
+    note.onkeydown=function(e){if(e.key==='Enter')$('sureYes').click()};
+  };
 
   // ---- about this copy -----------------------------------------------------
   function renderAbout(){

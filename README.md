@@ -380,6 +380,21 @@ sending. Each campus picks it up within 5 minutes and applies it when its captio
 import** puts back what it replaced. The server needs **Set up this campus** once after updating, outside any
 service, and every campus needs 1.58.0 or later.
 
+## Compare settings (server 1.70.0)
+
+**Settings, Compare settings** shows this Mac's settings beside a version saved on the server, with what differs
+highlighted. Each version has a number, a date and an optional comment.
+
+- **Save as version N** saves the newest version with the ticked settings from this Mac. No other Mac changes. It needs
+  the server's SSH key, after Campuses has been used on that Mac.
+- **Use version N here** takes the ticked settings from the version. It is refused while captions are live, and
+  **Undo** puts back what it replaced.
+- The speech model and spoken language are compared too. Room and campus settings, pictures and saved profiles are not.
+- A Mac without the server's SSH key reads versions through its campus's relay, so the server needs **Set up this
+  campus** once after updating, outside any service.
+- A setting added to the app must be listed in `versions.py`, as compared or as staying on each Mac; `test_versions.py`
+  fails otherwise.
+
 ## Manuscript word finder (server 1.60.0)
 
 In the words row, **Read manuscript…** takes a Word (.docx) or text file and lists names and unusual words,
