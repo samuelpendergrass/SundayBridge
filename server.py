@@ -22,7 +22,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 Version history (newest first; bump __version__ below on every change):
   1.69.3 Words left over when a long line is cut are heard again together with it, and the line is corrected where
          it stands, in English and Español, instead of a stray "of it." below. Phones on a public link need the
-         relay updated too; until then those words stay a line of their own. Needs live.py 1.9.19.
+         relay updated too; until then those words are still a line of their own there. Needs live.py 1.9.19.
   1.69.2 Speech that sounds like music for a moment no longer cuts a line short in the middle of a word. The service
          log says why each line ended and how loud it was. Needs live.py 1.9.18.
   1.69.1 Phones and the dashboard always end up with the finished English line. A row that turned white from
@@ -541,9 +541,9 @@ LYRIC_WAIT = 4.0  # longest the first lyric of a song waits for the sentence bef
 class Cfg:
     """Live attribute view of the settings dict, for live.run()."""
 
-    def __init__(self, d, lyrics=lambda: None, lyrics_taken=None, previews_yield=None, rejoin=None):
+    def __init__(self, d, lyrics=lambda: None, lyrics_taken=None, previews_yield=None):
         self._d, self._lyrics, self._taken = d, lyrics, lyrics_taken
-        self._yield, self._rejoin = previews_yield, rejoin
+        self._yield = previews_yield
 
     def __getattr__(self, k):
         if k == "lyrics":
@@ -552,8 +552,6 @@ class Cfg:
             return self._taken
         if k == "previews_yield":
             return self._yield
-        if k == "rejoin":
-            return self._rejoin
         try:
             return self._d[k]
         except KeyError:
@@ -575,7 +573,6 @@ class Hub:
         self.tbacklog = deque(maxlen=backlog)  # Spanish for the sentences above
         self.status = None
         self.seq = 0
-        self.rejoin_ok = True  # False while the public relay is too old to replace a finished line
         self.boot = secrets.token_hex(4)
 
     def subscribe(self, internal=False, spanish=False):
@@ -858,8 +855,7 @@ class Engine:
                 self.tx = tx
             source = self._make_source(stop)
             self._set_state("running" if transcribe else "monitoring")
-            live.run(source, Cfg(self.s.d, self.lyric_state, self.lyrics_taken, self.spanish_waiting,
-                                 lambda: self.pub_hub.rejoin_ok), tx or live.NullTranscriber(),
+            live.run(source, Cfg(self.s.d, self.lyric_state, self.lyrics_taken, self.spanish_waiting), tx or live.NullTranscriber(),
                      on_level=self._on_level, detector=self._detect)
         except Exception as e:  # noqa: BLE001
             error = f"{type(e).__name__}: {e}"

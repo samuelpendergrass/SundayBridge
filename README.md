@@ -472,7 +472,7 @@ The viewer's language control shows the current language (English or Español); 
 A line at its length limit is cut at the best gap there is. When the speaker then stops within 2 seconds, those last
 words are heard again together with the line, and the finished line is corrected where it stands, in English and
 Español. The line itself is never held back for this. Phones on a public link get it once the relay is updated; the
-Mac notices an older relay and leaves those words as a line of their own.
+Mac notices an older relay and sends it those words as a small line of their own.
 
 ## Settings profiles (server 1.21.0)
 

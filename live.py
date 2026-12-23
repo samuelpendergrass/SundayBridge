@@ -935,8 +935,6 @@ def run(source, args, tx, on_level=None, detector=None):
     one, before it is known whether the song carries on; None otherwise.
     args.previews_yield (optional): callable; while it returns true previews come less often,
     because the Spanish is waiting for the graphics chip they share.
-    args.rejoin (optional): callable; false when a finished line can't be replaced any more, so the words
-    a forced cut leaves behind stay a line of their own.
     args.lyrics_taken (optional): called, through tx, once what was said before a song is out.
     """
     preroll, preroll_n = deque(), 0
@@ -962,9 +960,8 @@ def run(source, args, tx, on_level=None, detector=None):
 
     def left_over(audio):
         """The line before, when `audio` is only the last words of it, cut off by the length limit."""
-        allowed = getattr(args, "rejoin", None)
         if cont and cut and len(audio) <= (REJOIN_SECONDS + TAIL_SECONDS) * SR \
-                and len(cut[0]) + len(audio) <= REJOIN_MAX * SR and (allowed is None or allowed()):
+                and len(cut[0]) + len(audio) <= REJOIN_MAX * SR:
             return cut
         return None
 

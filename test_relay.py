@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (app.pub_hub.count(), app.pub_hub.count_es()) == (1, 0)
 
     # a finished line that is put right keeps its place, also when everything is sent again
-    assert app.pub_hub.rejoin_ok
+    assert p.replaces
     app.pub_hub.publish({"type": "final", "text": "Second line and more.", "id": 3, "seq": 2, "rejoin": True})
     p.step()
     assert lines(r.hub) == [(1, "Before connecting."), (2, "Second line and more.")], lines(r.hub)
@@ -75,12 +75,16 @@ with tempfile.TemporaryDirectory() as tmp:
     for ev in list(app.pub_hub.backlog):
         r.hub.publish(ev)
     assert lines(r.hub) == [(1, "Before connecting."), (2, "Second line and more.")], lines(r.hub)
-    real, r.ingest = r.ingest, lambda body: {k: v for k, v in real(body).items() if k != "rejoin"}
+    # an older relay's phone page can't do that: it gets the last words as a small line of its own
+    line = {"seq": 2, "text": "I know of who you are."}
+    ends = [push.loose_end({"seq": 2, "id": 9, "text": t}, line) for t in
+            ("I know of who you were.", "I know of who you are, my friend.", "I know of who you are,")]
+    assert [e and (e["seq"], e["text"]) for e in ends] == [(2.5, "were."), (2.5, "my friend."), None], ends
+    p.replaces = False
+    assert p._suit({"type": "final", "text": "Second line and more of it.", "id": 4, "seq": 2, "rejoin": True}) == {
+        "type": "final", "text": "of it.", "id": 4, "seq": 2.5}
     p.step()
-    assert not app.pub_hub.rejoin_ok   # an older relay's phone page would lose the words
-    r.ingest = real
-    p.step()
-    assert app.pub_hub.rejoin_ok
+    assert p.replaces
 
     app.set_logo(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
     p.step()  # one send: the logo arrives together with the status that names it

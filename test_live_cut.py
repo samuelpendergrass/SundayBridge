@@ -518,11 +518,11 @@ def main():
     tx.close()
 
     # a word or two left behind by a forced cut: the line is heard again with them, and replaces itself
-    def spoken_line(secs_after, fn, **kw):
+    def spoken_line(secs_after, fn):
         said.clear()
         tx = live.Transcriber(fn, lambda ev: said.append(dict(ev)))
         a = types.SimpleNamespace(threshold_db=-45.0, hangover=0.7, preroll=0.3, min_speech=0.2, max_utt=6.0,
-                                  partial_every=999, cut_search=2.5, cut_grace=2.0, band_max_utt=0.0, **kw)
+                                  partial_every=999, cut_search=2.5, cut_grace=2.0, band_max_utt=0.0)
         talk = [loud()] * 60 + [quiet()] * 2 + [loud()] * round(secs_after * 10) + [quiet()] * 10
         live.run(iter(talk), a, tx)
         tx.close()
@@ -551,9 +551,8 @@ def main():
     assert spoken_line(1.0, ears) == [("final", 1, "We eat with them.", False), ("final", 2, ears.whole, True)], said
     assert ears.kept == [ears.whole] and "cont" not in said[1] and said[1]["end"] == "pause", (ears.kept, said)
     assert [x for x in ears.log if isinstance(x, tuple)] == [("again", 7.5)], ears.log   # once, with all the sound
-    # more than that was left, or it can't be replaced: a line of its own, as before
+    # more than that was left: a line of its own, as before
     assert not any(e[3] for e in spoken_line(3.0, Ears())), said
-    assert [e[2] for e in spoken_line(1.0, Ears(), rejoin=lambda: False)][-1] == "Hmm.", said
     # hearing it again went wrong and lost the line: the two pieces stay as they were
     assert [e[2:] for e in spoken_line(1.0, Ears("We"))] [0::len(said) - 1] == [("We eat with them.", False), ("Hmm.", False)], said
 
