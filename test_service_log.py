@@ -92,7 +92,6 @@ m.say("Two lines")
 m.say("make a sentence.")
 m.app.engine._on_translation([(2, 2), (3, 3)], "Two lines make a sentence.", "Dos líneas hacen una frase.", 0.2)
 m.app.engine._report_drop("Thanks for watching!", "made up")
-assert m.log.notice() == []  # not while it is going on
 # captions never stop between these two services, yet each has its own log
 m.minutes(6, (30, 5))
 m.say("Second service.")
@@ -101,9 +100,7 @@ rows = lambda: server.services_action(m.app, {"action": "list"}, True)["services
 assert [r["live"] for r in rows()] == [True, False]
 m.off()
 assert [r["live"] for r in rows()] == [False, False]  # past as soon as captions stop
-m.minutes(0.5)
-assert len(m.log.notice()) == 1  # the first; the second has only just stopped
-m.minutes(1)
+m.minutes(1.5)
 second, first = m.log.local()
 assert (first["id"], second["id"]) == ("20261220-0900", "20261220-1005")
 assert first["title"] == "The Light" and first["scheduled"] and first["campus"] == "North"
@@ -125,12 +122,9 @@ assert [(x["en"], x["es"]) for x in m.log.captions(first["id"])] == [
 assert "made up" in (m.folder / "services" / "20261220-0900.captions.jsonl").read_text()
 assert not (m.folder / "transcript.jsonl").exists()
 
-# offered until downloaded or put away
-assert [s["id"] for s in m.log.notice()] == [second["id"], first["id"]]
 got = server.services_action(m.app, {"action": "save", "id": first["id"]}, window=False)
 assert "Buenos días." in got["text"] and "15 on average" in got["text"] and "made up" not in got["text"]
 assert got["name"] == "2026-12-20 The Light North.txt", got["name"]
-assert [s["id"] for s in m.app.state()["finished"]] == [second["id"]]
 for lang, has, lacks in (("en", "Good morning.", "Buenos días."), ("es", "Buenos días.", "Good morning.")):
     one_ = server.services_action(m.app, {"action": "save", "id": first["id"], "lang": lang}, window=False)
     assert has in one_["text"] and lacks not in one_["text"]
@@ -144,7 +138,7 @@ for bad, ident in (("fr", first["id"]), ("es", second["id"])):  # the second has
 saved = tmp / "saved.txt"
 server.relay_setup.choose_new_file = lambda prompt, name: str(saved)
 assert server.services_action(m.app, {"action": "save", "id": second["id"]}, window=True) == {"saved": str(saved)}
-assert "Second service." in saved.read_text(encoding="utf-8") and m.log.notice() == []
+assert "Second service." in saved.read_text(encoding="utf-8")
 
 # started by hand: logged, not averaged; nothing said leaves nothing behind
 m.on(scheduled=False)
@@ -209,7 +203,7 @@ rows += [{"type": "final", "text": "Only one.", "t": start + 90000}]
 (old.folder / "transcript.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n{cut off", encoding="utf-8")
 old.log.tidy()
 old.log.tidy()
-assert [s["lines"] for s in old.log.local()] == [4, 5] and old.log.notice() == []
+assert [s["lines"] for s in old.log.local()] == [4, 5]
 assert server.services_action(old.app, {"action": "captions", "id": old.log.local()[0]["id"]}, True)["vocab"] is None
 assert old.log.captions(old.log.local()[1]["id"])[4]["es"] == "Línea 4."
 

@@ -28,7 +28,6 @@ import words
 FOLDER = "services"
 ID = re.compile(r"\d{8}-\d{4}(?:\d\d)?")
 SAMPLE_EVERY, SEND_EVERY, GRACE = 15.0, 300.0, 60.0
-NOTICE_FOR = timedelta(days=3)  # how long a finished service is offered for download
 OLD_GAP = 600.0  # a silence this long in the old single log starts another service
 MAX_SEND = 4_500_000  # the relay takes 5 MB
 
@@ -148,10 +147,8 @@ class ServiceLog:
             raise ValueError("There is no such service.")
         return self.folder / (f"{ident}.captions.jsonl" if captions else f"{ident}.json")
 
-    def _save(self, summary, news=True):
-        """`news`: something the server should hear about."""
-        if news:
-            summary["rev"] = int(summary.get("rev") or 0) + 1
+    def _save(self, summary):
+        summary["rev"] = int(summary.get("rev") or 0) + 1  # tells the server there is something new
         self.folder.mkdir(parents=True, exist_ok=True)
         path = self._path(summary["id"])
         tmp = path.with_suffix(".tmp")
@@ -233,7 +230,7 @@ class ServiceLog:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.file = open(self._path(found["id"], True), "a", encoding="utf-8")
         self.cur = {"began": stamp(self.clock()), "minutes": [], "lines": 0, "rev": 0, "scheduled": True,
-                    **(old or {}), **found, "campus": d.get("campus_name") or "", "ended": "", "seen": False}
+                    **(old or {}), **found, "campus": d.get("campus_name") or "", "ended": ""}
         self._note_vocabulary()
         self._note_settings()
         self._save(self.cur)
@@ -371,7 +368,7 @@ class ServiceLog:
                 self._path(ident, True).write_text(
                     "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in group), encoding="utf-8")
                 self._save({"id": ident, "title": "Earlier captions", "series": "", "start": stamp(a), "end": "",
-                            "began": stamp(a), "ended": stamp(b), "scheduled": False, "earlier": True, "seen": True,
+                            "began": stamp(a), "ended": stamp(b), "scheduled": False, "earlier": True,
                             "campus": self.app.s.d.get("campus_name") or "", "minutes": [], "lines": len(finals)})
 
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -387,23 +384,6 @@ class ServiceLog:
                 group.append(r)
                 last = t
         keep()
-
-    # ---- offering a finished service ---------------------------------------------------------
-    def notice(self):
-        """Services that ended lately and were neither downloaded nor put away."""
-        with self.lock:
-            newest = datetime.fromtimestamp(self.clock()).astimezone() - NOTICE_FOR
-            return [{"id": s["id"], "title": s["title"], "start": s["start"], **viewers(s)} for s in self.local()
-                    if s.get("ended") and not s.get("seen") and s.get("lines")
-                    and datetime.fromisoformat(s["ended"]) > newest][:4]
-
-    def put_away(self, idents):
-        with self.lock:
-            for i in idents:
-                s = self._load(i)
-                if s and s.get("ended") and not s.get("seen"):
-                    s["seen"] = True
-                    self._save(s, news=False)
 
     # ---- to this campus's relay --------------------------------------------------------------
     def _relay(self):

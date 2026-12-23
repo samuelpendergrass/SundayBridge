@@ -20,6 +20,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.68.1 No download offer when a service ends, and the window no longer comes forward: the logs are under Schedule, Past.
   1.68.0 "Lines of context for Español" (0 to 3, LLM only). 3 is the same as before.
   1.67.0 "Lines of context" (0 to 4) replaces "Context words from the previous line", which only ever covered one
          line. 1 is the same as before. Needs live.py 1.9.17.
@@ -207,7 +208,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.68.0"
+__version__ = "1.68.1"
 MIN_LIVE = (1, 9, 17)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -1149,7 +1150,7 @@ class App:
         """What the Mac app's menu needs; cheap enough to ask every second."""
         return {"settings": self.s.public(), "engine": self.engine.snapshot(),
                 "schedule": self.scheduler.info(), "public_url": self.relay_url,
-                "update": self.updater.status()["available"], "finished": [s["id"] for s in self.log.notice()]}
+                "update": self.updater.status()["available"]}
 
     def state(self):
         try:
@@ -1164,7 +1165,7 @@ class App:
                 "can_quit": bool(self.on_quit), "packaged": paths.PACKAGED, "login": self.login[0]() if self.login else None,
                 "update": self.updater.status(), "mic_problem": self.mic() if self.mic else "",
                 "schedule": self.scheduler.info(), "lyrics": self.lyrics.status(),
-                "devices": devices, "device_error": dev_err, "finished": self.log.notice(),
+                "devices": devices, "device_error": dev_err,
                 "profiles": list(self.s.profiles()), "profile": self.s.active_profile()}
 
 
@@ -1344,9 +1345,6 @@ def services_action(app, body, window):
     if not isinstance(body, dict):
         raise ValueError("expected an object")
     act, days = body.get("action"), int(body.get("days") or 0)
-    if act == "put_away":
-        app.log.put_away([str(i) for i in body.get("ids") or []])
-        return {}
     if act in ("captions", "save"):
         ident = str(body.get("id") or "")
         summary, lines, name = app.log.one(ident)
@@ -1360,7 +1358,6 @@ def services_action(app, body, window):
                        + {"en": " English", "es": " Español"}.get(lang, ""))
         title = " ".join(title.split())[:120] + ".txt"
         if not window:
-            app.log.put_away([ident])
             return {"name": title, "text": text}
         path = relay_setup.choose_new_file("Save the captions", title)
         if path is None:
@@ -1369,7 +1366,6 @@ def services_action(app, body, window):
             Path(path).write_text(text, encoding="utf-8")
         except OSError as e:
             raise ValueError(f"Couldn't save the file: {e.strerror or e}") from None
-        app.log.put_away([ident])
         return {"saved": path}
     if act != "list":
         raise ValueError("unknown action")
