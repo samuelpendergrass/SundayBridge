@@ -23,6 +23,7 @@ Version history (newest first; bump __version__ below on every change):
   1.70.0 A website for every campus (monitor.py on the server): the dashboard with live captions, the schedule,
          past services and viewers, read only, with Planning Center sign-in. This Mac now also tells the server its
          next service, names, vocabulary and settings for it (report.py). Set up from the Campuses page.
+  1.69.4 Español from an LLM no longer gets stuck repeating one line (translate.py 1.10.1).
   1.69.3 Words left over when a long line is cut are heard again together with it, and the line is corrected where
          it stands, in English and Español, instead of a stray "of it." below. Phones on a public link need the
          relay updated too; until then those words are still a line of their own there. Needs live.py 1.9.19.
