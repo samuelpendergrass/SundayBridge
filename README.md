@@ -261,7 +261,7 @@ a `relay-CAMPUS.json` written for another Mac is there too.
 
 ## Services: caption logs and viewers (server 1.65.0)
 
-**Past services**, a button on the Schedule page, lists each service with its captions, Español and viewers
+**Past**, beside Upcoming on the Schedule page, lists each service with its captions, Español and viewers
 in place of what is coming up. View opens the captions; Download saves English, Español or both as text. When captions end, the window offers the
 log, and waits until any service that follows is over.
 
@@ -269,9 +269,10 @@ log, and waits until any service that follows is over.
   time is one log, and so is each run started by hand.
 - Phones are counted every 15 seconds. For a Planning Center service only the time from its start to its
   end counts. Nothing is counted while the public link is down.
-- **Per service** is the average of the services' averages. **Per week** adds up the services from Monday to
-  Sunday; **Combined** adds up every campus. Someone at two services counts twice. A week is averaged once
-  it is over. Captions started by hand are listed but not averaged.
+- Averages by campus and combined are worked out (`averages` in `service_log.py`) but not shown in the app:
+  they are meant for the monitoring website. Per service is the average of the services' averages. Per week
+  adds up the services from Monday to Sunday, and combined adds up every campus. Someone at two services
+  counts twice. A week is averaged once it is over. Captions started by hand are listed but not averaged.
 - The files are in the data folder's `services` folder. `transcript.jsonl`, the single log used before, is
   no longer added to; it is split up once and listed as "Earlier captions", without viewer numbers.
 

@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.66.1 Past services is only the list, and everything above it on the Schedule page stays put. The averages
+         by campus and combined are still worked out (service_log.py), for a website to show later.
   1.66.0 Past services: a button on the Schedule page shows them in place of what is coming up; the Services
          tab is gone. Download asks for English, Español or both.
   1.65.0 Services: each service has its own log of captions, Español and viewers, on a new Services page, with
@@ -197,7 +199,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.66.0"
+__version__ = "1.66.1"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
