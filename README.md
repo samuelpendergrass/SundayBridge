@@ -269,6 +269,11 @@ log, and waits until any service that follows is over.
   time is one log, and so is each run started by hand.
 - Phones are counted every 15 seconds. For a Planning Center service only the time from its start to its
   end counts. Nothing is counted while the public link is down.
+- **Show custom vocabulary**, in View, lists what that service had to help with spelling: the people picked
+  from Planning Center, the weekend's words (manuscript words included) and the general vocabulary. A name or
+  word taken off during the service stays listed.
+- The settings a service began with, and each change during it with its time, are kept in its `ID.json` under
+  `settings`. The app does not show them. PIN, account ids, addresses and the schedule are left out.
 - Averages by campus and combined are worked out (`averages` in `service_log.py`) but not shown in the app:
   they are meant for the monitoring website. Per service is the average of the services' averages. Per week
   adds up the services from Monday to Sunday, and combined adds up every campus. Someone at two services
@@ -276,10 +281,10 @@ log, and waits until any service that follows is over.
 - The files are in the data folder's `services` folder. `transcript.jsonl`, the single log used before, is
   no longer added to; it is split up once and listed as "Earlier captions", without viewer numbers.
 
-**All campuses:** a Mac sends each finished service to its own relay with its campus key, without the
+**For the website:** a Mac sends each finished service to its own relay with its campus key, without the
 filtered-out text. The relay keeps it in `/var/lib/captions-relay/CAMPUS` on the droplet (`ID.json` for the
 service and its viewers minute by minute, `ID.captions.json` for the captions), which only root can read;
-no web page shows it. A Mac with the droplet's SSH key reads every campus's from there. This needs
+no web page shows it yet. The app shows only its own campus. This needs
 **Set up this campus** once, outside every campus's services; services logged before that are sent then.
 Removing a campus leaves its logs on the droplet.
 

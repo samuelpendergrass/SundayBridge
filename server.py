@@ -20,6 +20,9 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.66.2 Each service keeps the custom vocabulary it had (names, words for the date, general vocabulary), shown
+         from View, and its settings with any change and when (not shown yet). Past services shows only this campus. Every campus together is left to the monitoring website; finished
+         services are still sent to the server for it.
   1.66.1 Past services is only the list, and everything above it on the Schedule page stays put. The averages
          by campus and combined are still worked out (service_log.py), for a website to show later.
   1.66.0 Past services: a button on the Schedule page shows them in place of what is coming up; the Services
@@ -199,7 +202,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.66.1"
+__version__ = "1.66.2"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -1088,7 +1091,7 @@ class App:
         self.words = words.Words(settings, Path(settings.path).parent, run=relay_setup.runner())
         self.sharing = sharing.Sharing(self, Path(settings.path).parent, clean, PROFILE_KEYS, sniff_image,
                                        MAX_LOGO, run=relay_setup.runner())
-        self.log = service_log.ServiceLog(self, Path(settings.path).parent, run=relay_setup.runner())
+        self.log = service_log.ServiceLog(self, Path(settings.path).parent)
         engine.record = self.log.record
         self.updater = updates.Updater(__version__, Path(settings.path).parent, engine, self.scheduler,
                                        paths.PACKAGED)
@@ -1127,6 +1130,12 @@ class App:
             pass
         self.s.set_internal(**{f"{kind}_type": "", f"{kind}_ver": int(time.time() * 1000)})
         self.engine.after_settings({"logo"})
+
+    def settings_for_log(self):
+        """What a service's log keeps: every setting an operator can change, less accounts, addresses and vocabulary."""
+        leave = {"pco_client_id", "lyrics_host", "file", "schedule", "prompt"}
+        return {"server": __version__, "live": LIVE_VERSION,
+                **{k: self.s.d.get(k) for k in SPEC if k not in leave}}
 
     def state_for_menu(self):
         """What the Mac app's menu needs; cheap enough to ask every second."""
@@ -1327,17 +1336,14 @@ def services_action(app, body, window):
     if not isinstance(body, dict):
         raise ValueError("expected an object")
     act, days = body.get("action"), int(body.get("days") or 0)
-    host = str(app.s.d.get("droplet") or "") if app.local_key else ""
-    if host:
-        host = relay_setup.Setup.values({"host": host, "domain": "example.org", "name": "services"})[0]
     if act == "put_away":
         app.log.put_away([str(i) for i in body.get("ids") or []])
         return {}
     if act in ("captions", "save"):
-        campus, ident = str(body.get("campus") or ""), str(body.get("id") or "")
-        summary, lines, name = app.log.one(campus or app.log.campus_key(), ident, host)
+        ident = str(body.get("id") or "")
+        summary, lines, name = app.log.one(ident)
         if act == "captions":
-            return {"lines": lines, "too_long": bool(summary.get("too_long"))}
+            return {"lines": lines, "vocab": summary.get("vocab")}
         lang = str(body.get("lang") or "both")
         if lang not in ("en", "es", "both"):
             raise ValueError("Choose English, Español or both.")
@@ -1357,11 +1363,9 @@ def services_action(app, body, window):
             raise ValueError(f"Couldn't save the file: {e.strerror or e}") from None
         app.log.put_away([ident])
         return {"saved": path}
-    if act == "refresh" and host:
-        app.log.fetch_all(host)
-    elif act not in ("list", "refresh"):
+    if act != "list":
         raise ValueError("unknown action")
-    return {**app.log.view(days), "can_all": bool(host)}
+    return app.log.view(days)
 
 
 def pick_logo(app, kind="logo"):

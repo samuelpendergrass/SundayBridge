@@ -165,7 +165,7 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .foot{display:flex;gap:12px;align-items:center;justify-content:space-between}
 .foot .textlink{margin:0}
 .foot .pill:disabled{opacity:.4;cursor:default}
-#schedLine:empty,#logNote:empty{display:none}
+#schedLine:empty{display:none}
 /* past services: the list that takes the place of what is coming up */
 #past[hidden],#comingBox[hidden]{display:none}
 #past .end{display:flex;flex-wrap:wrap;gap:10px;margin-left:auto}
@@ -177,6 +177,8 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .svc .seen{width:150px;font-variant-numeric:tabular-nums}
 #dialog.reader{width:820px;height:640px;padding:18px 20px 16px;gap:10px}
 #readList{flex:1;min-height:0;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:2px 12px;-webkit-user-select:text;user-select:text}
+#readWords{flex:none;max-height:45%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+#readWords[hidden]{display:none}
 #readList .line time{width:74px}
 /* a service has finished: sits in the corner and waits, over nothing that needs a click */
 #finished{position:fixed;right:16px;bottom:16px;z-index:4;width:360px;max-width:calc(100% - 32px);border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px #000a}
@@ -233,10 +235,7 @@ __SETTINGS_CSS__</style>
     </div></div>
     <div class="box" id="comingBox"><h2>Coming up · caption times · pick a date to edit its words</h2><div id="coming"></div></div>
     <div class="box" id="past" hidden>
-      <div class="row"><h2>Past services</h2><span class="end"><select id="logCampus" aria-label="Campus" hidden></select>
-        <select id="logDays" aria-label="Period"><option value="28">Last 4 weeks</option><option value="91">Last 3 months</option><option value="0">All</option></select>
-        <button class="btn" id="bLogRead" hidden>Read all campuses</button></span></div>
-      <div class="dim" id="logNote" role="status"></div>
+      <div class="row"><h2>Past services</h2><span class="end"><select id="logDays" aria-label="Period"><option value="28">Last 4 weeks</option><option value="91">Last 3 months</option><option value="0">All</option></select></span></div>
       <div id="logList"></div>
     </div>
   </section>
@@ -715,9 +714,9 @@ __SETTINGS__
   var L=null,logKey='',logAsk=0;
   function num(n){return n===null||n===undefined?'–':String(Math.round(n))}
   function people(n){return num(n)+(num(n)==='1'?' viewer':' viewers')}
-  function services(action){
+  function services(){
     var mine=++logAsk;
-    return api('/api/services',{action:action,days:+$('logDays').value}).then(function(r){
+    return api('/api/services',{action:'list',days:+$('logDays').value}).then(function(r){
       if(mine===logAsk){L=r;renderLog()}
     });
   }
@@ -725,38 +724,17 @@ __SETTINGS__
   function showPast(on){
     $('past').hidden=!on;$('comingBox').hidden=on;
     $('bPast').setAttribute('aria-pressed',on);$('bComing').setAttribute('aria-pressed',!on);
-    if(on)openLog();
+    if(on)services().catch(fail);
   }
   $('bPast').onclick=function(){showPast(true)};
   $('bComing').onclick=function(){showPast(false)};
-  // what this Mac has shows at once; the other campuses are read from the server after it
-  function openLog(){
-    services('list').then(function(){if(L.can_all)readAll()}).catch(fail);
-  }
-  function readAll(){
-    $('bLogRead').disabled=true;$('logNote').textContent='Reading every campus from the server…';
-    services('refresh').catch(fail).then(function(){$('bLogRead').disabled=false;noteLog()});
-  }
-  function noteLog(){
-    if(!L)return;
-    $('logNote').textContent=L.problem||(L.can_all?(L.read?'All campuses read '+day(when(L.read))+' at '+clock(when(L.read))+'.':''):
-      'Shows this Mac’s services. A Mac set up for the server (Settings, Campuses) shows every campus.');
-  }
   function renderLog(){
-    noteLog();$('bLogRead').hidden=!L.can_all;
-    var sel=$('logCampus'),want=sel.value;
-    var key=JSON.stringify([L,want]);
+    var key=JSON.stringify(L);
     if(key===logKey)return;
     logKey=key;
-    sel.textContent='';sel.appendChild(h('option',{value:'*',text:'All campuses'}));
-    L.campuses.forEach(function(c){sel.appendChild(h('option',{value:c.key,text:c.name}))});
-    sel.hidden=L.campuses.length<2;
-    sel.value=want&&L.campuses.some(function(c){return c.key===want})?want:'*';
-    var many=L.campuses.length>1;
     var box=$('logList');box.textContent='';
     L.services.forEach(function(r){
-      if(sel.value!=='*'&&r.campus!==sel.value)return;
-      var t=when(r.start),info=[many?r.name:'',r.live?'live now':r.earlier?'before services were logged':r.scheduled?'':'started by hand'].filter(Boolean).join(' · ');
+      var t=when(r.start),info=[r.live?'live now':r.earlier?'before services were logged':r.scheduled?'':'started by hand'].filter(Boolean).join(' · ');
       box.appendChild(h('div',{class:'item svc'},h('span',{class:'at',text:day(t)+', '+clock(t)}),
         h('span',{class:'what'},r.title,info?h('span',{class:'dim',text:' · '+info}):null),
         h('span',{class:'seen dim',text:r.live?'':r.avg===null?'Viewers not counted':people(r.avg)+' · '+num(r.peak)+' at most'}),
@@ -796,7 +774,7 @@ __SETTINGS__
   },true);
   function saveLog(r,lang,button){
     button.disabled=true;
-    return api('/api/services',{action:'save',lang:lang,campus:r.campus||'',id:r.id}).then(function(f){
+    return api('/api/services',{action:'save',lang:lang,id:r.id}).then(function(f){
       if(f.text!==undefined){  // in a browser
         var a=h('a',{href:URL.createObjectURL(new Blob([f.text],{type:'text/plain'})),download:f.name});
         document.body.appendChild(a);a.click();a.remove();
@@ -806,23 +784,30 @@ __SETTINGS__
   }
   function readService(r){
     var d=open(r.title),t=when(r.start);d.className='reader';
-    d.appendChild(h('div',{class:'dim',text:[r.name,day(t)+', '+clock(t),r.avg===null?'':num(r.avg)+' viewers on average ('+num(r.en)+' English, '+num(r.es)+' Español), '+num(r.peak)+' at most'].filter(Boolean).join(' · ')}));
+    d.appendChild(h('div',{class:'dim',text:[day(t)+', '+clock(t),r.avg===null?'':num(r.avg)+' viewers on average ('+num(r.en)+' English, '+num(r.es)+' Español), '+num(r.peak)+' at most'].filter(Boolean).join(' · ')}));
     var list=h('div',{id:'readList'},h('div',{class:'quiet',text:'Reading…'}));d.appendChild(list);
-    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},h('button',{class:'btn go',text:'Download ▾',on:function(){download(r,this)}})));
-    api('/api/services',{action:'captions',campus:r.campus||'',id:r.id}).then(function(c){
+    var said=h('div',{id:'readWords'});said.hidden=true;d.insertBefore(said,list);
+    var show=h('button',{class:'btn',id:'bReadWords',text:'Show custom vocabulary','aria-expanded':'false',on:function(){
+      said.hidden=!said.hidden;show.setAttribute('aria-expanded',!said.hidden);show.textContent=(said.hidden?'Show':'Hide')+' custom vocabulary';
+    }});
+    d.appendChild(h('div',{class:'row between'},show,h('button',{class:'btn go',text:'Download ▾',on:function(){download(r,this)}})));
+    api('/api/services',{action:'captions',id:r.id}).then(function(c){
       list.textContent='';
+      var v=c.vocab;
+      if(!v)said.appendChild(h('div',{class:'dim',text:'Custom vocabulary was not saved for this service.'}));
+      else [['Names from Planning Center',v.names.join(', ')],['Weekend words',v.words.join(', ')],['General vocabulary',v.general]].forEach(function(x){
+        said.appendChild(h('div',{},h('h2',{text:x[0]}),h('div',{class:x[1]?'':'dim',text:x[1]||'None'})));
+      });
       var two=c.lines.some(function(l){return l.es});
       if(two)list.appendChild(h('div',{class:'line dim'},h('time',{text:''}),h('span',{class:'en',text:'English'}),h('span',{class:'es',text:'Español'})));
       c.lines.forEach(function(l){
         list.appendChild(h('div',{class:'line'},h('time',{text:l.t?new Date(l.t*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):''}),
           h('span',{class:'en',text:l.en}),two?h('span',{class:'es',lang:'es',text:l.es}):null));
       });
-      if(!c.lines.length)list.appendChild(h('div',{class:'quiet',text:c.too_long?'Too long to send to the server. The captions are on that campus’s Mac.':'No captions were logged.'}));
+      if(!c.lines.length)list.appendChild(h('div',{class:'quiet',text:'No captions were logged.'}));
     }).catch(function(e){list.textContent='';list.appendChild(h('div',{class:'quiet',text:e.message}))});
   }
-  $('logDays').onchange=function(){services('list').catch(fail)};
-  $('logCampus').onchange=function(){if(L)renderLog()};
-  $('bLogRead').onclick=readAll;
+  $('logDays').onchange=function(){services().catch(fail)};
   // offered when captions end. Out of the way while the next service is live; back after it.
   var finishedKey='';
   function renderFinished(){

@@ -1,7 +1,7 @@
-"""Services: the caption log, viewer averages, and their way to the server and back. No model needed.
+"""Services: the caption log, viewer averages, and their way to the server. No model needed.
 Run: python test_service_log.py"""
 import json
-import subprocess
+import re
 import tempfile
 import urllib.error
 import urllib.request
@@ -73,12 +73,21 @@ m = Mac("north", nine - timedelta(minutes=5))
 m.plan(("The Light", nine, nine + hour), ("The Light", nine + timedelta(minutes=65), nine + timedelta(minutes=125)))
 
 # five minutes before the service, with nobody there, do not pull its average down
+people = {"09:00": ["Ada Pew"], "10:05": ["Ben Font"]}  # each service time has its own people
+m.app.planning._chosen = lambda event, when: [{"name": n} for n in people[when[-5:]]]
+m.app.words.words = lambda key: ["Bonhoeffer"]
+m.app.s.update({"prompt": "Terms: oikos."})
 m.on()
 m.minutes(5, (0, 0))
 m.say("Good morning.")
 m.app.engine._on_translation([(1, 1)], "Good morning.", "Buenos días.", 0.2)
 m.minutes(30, (10, 2))
-m.minutes(30, (20, 4))
+people["09:00"] = ["Cy Nave"]  # changed during the service: both were used
+changed_at = m.t
+m.app.s.update({"paused": True, "row_words": 4})
+m.minutes(1, (20, 4))
+m.app.s.update({"paused": False})
+m.minutes(29, (20, 4))
 m.say("Two lines")
 m.say("make a sentence.")
 m.app.engine._on_translation([(2, 2), (3, 3)], "Two lines make a sentence.", "Dos líneas hacen una frase.", 0.2)
@@ -97,6 +106,17 @@ assert (first["id"], second["id"]) == ("20261220-0900", "20261220-1005")
 assert first["title"] == "The Light" and first["scheduled"] and first["campus"] == "North"
 assert service_log.viewers(first) == {"avg": 15.0, "peak": 20, "en": 12.0, "es": 3.0}
 assert service_log.viewers(second)["avg"] == 30.0
+assert first["vocab"] == {"names": ["Ada Pew", "Cy Nave"], "words": ["Bonhoeffer"], "general": "Terms: oikos."}
+kept = first["settings"]
+assert kept["start"]["server"] == server.__version__ and kept["start"]["paused"] is False
+assert kept["changes"] == [{"t": changed_at, "set": {"paused": True, "row_words": 4}},
+                           {"t": changed_at + 60, "set": {"paused": False}}]
+assert second["settings"]["start"]["row_words"] == 4 and second["settings"]["changes"] == []
+# this goes to the server: nothing that signs in anywhere, also if such a setting is added one day
+assert not [k for k in kept["start"] if re.search("pin$|token|secret|password|key|client|host|droplet", k)]
+assert m.app.pin not in json.dumps(first) and TOKEN not in json.dumps(first)
+assert second["vocab"]["names"] == ["Ben Font"]
+assert server.services_action(m.app, {"action": "captions", "id": first["id"]}, True)["vocab"] == first["vocab"]
 assert [(x["en"], x["es"]) for x in m.log.captions(first["id"])] == [
     ("Good morning.", "Buenos días."), ("Two lines", "Dos líneas hacen una frase."), ("make a sentence.", "")]
 assert "made up" in (m.folder / "services" / "20261220-0900.captions.jsonl").read_text()
@@ -134,9 +154,8 @@ m.minutes(1)
 m.off()
 m.minutes(2)
 assert [s["title"] for s in m.log.local()] == ["Live Captions", "The Light", "The Light"]
-v = m.log.view()
-assert v["combined"]["services"] == 2 and v["combined"]["avg"] == 22.5 and v["combined"]["week"] == 45.0
-assert v["weeks"]["2026-12-14"] == {"total": 45.0, "services": 2, "campuses": ["North"]}
+v = service_log.averages(m.log.local(), nine.date())
+assert v["services"] == 2 and v["avg"] == 22.5 and v["week"] == 45.0
 
 # closed and opened again in the middle: the same service goes on
 ten = datetime(2026, 12, 27, 10, 0)
@@ -188,6 +207,7 @@ rows += [{"type": "final", "text": "Only one.", "t": start + 90000}]
 old.log.tidy()
 old.log.tidy()
 assert [s["lines"] for s in old.log.local()] == [4, 5] and old.log.notice() == []
+assert server.services_action(old.app, {"action": "captions", "id": old.log.local()[0]["id"]}, True)["vocab"] is None
 assert old.log.captions(old.log.local()[1]["id"])[4]["es"] == "Línea 4."
 
 # ---- the server -------------------------------------------------------------------------------
@@ -241,31 +261,18 @@ use(old, "old")
 assert two.log.send() and old.log.send() and not list((state / "old").iterdir())
 
 
-# a Mac set up for the server reads every campus, with the real commands
-def ssh(cmd, **kw):
-    assert cmd[:2] == ["ssh", "root@example.org"]
-    return subprocess.run(["sh", "-c", cmd[2].replace(service_log.SERVER_FOLDER, str(state))],
-                          stdout=subprocess.PIPE, text=True, check=True)
-
-
-m.log.run = ssh
-m.app.local_key = "k"
-m.app.s.set_internal(droplet="root@example.org")
+# the app lists its own campus only, for the period asked for
 m.t = datetime(2026, 12, 28, 8, 0).timestamp()
-seen = server.services_action(m.app, {"action": "refresh", "days": 28}, window=True)
-assert [c["name"] for c in seen["campuses"]] == ["Again", "North"] and seen["can_all"] and not seen["problem"]
-assert len(seen["services"]) == 4  # this Mac's own are not listed twice
-assert seen["combined"]["avg"] == 17.0 and seen["combined"]["week"] == 25.5 and seen["combined"]["weeks"] == 2
-other = server.services_action(m.app, {"action": "captions", "campus": "again", "id": "20261227-1000"}, True)
-assert [x["en"] for x in other["lines"]] == ["Before.", "After."]
-for campus, ident in (("again; reboot", "20261227-1000"), ("again", "x; reboot"), ("again", "20200101-0000")):
+assert len(server.services_action(m.app, {"action": "list", "days": 28}, True)["services"]) == 3
+assert server.services_action(m.app, {"action": "list", "days": 3}, True)["services"] == []
+got = server.services_action(m.app, {"action": "captions", "id": first["id"]}, True)
+assert got["lines"][0]["en"] == "Good morning."
+for ident in ("20261227-1000", "x; reboot", "../settings"):
     try:
-        server.services_action(m.app, {"action": "captions", "campus": campus, "id": ident}, True)
-        raise AssertionError(campus)
+        server.services_action(m.app, {"action": "captions", "id": ident}, True)
+        raise AssertionError(ident)
     except ValueError:
         pass
-m.log.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "none\n", "")
-assert "Set up this campus" in server.services_action(m.app, {"action": "refresh"}, True)["problem"]
 
 # a week still going on does not pull the weekly average down
 week = [{"id": "x", "start": f"2026-12-{d}T09:00:00+00:00", "end": "", "ended": "x", "scheduled": True,
