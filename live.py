@@ -20,6 +20,9 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.18 The shorter limit for music needs the music to have lasted BAND_HOLD seconds by then. Steady speech could
+         look like a band for a moment, and past the short limit that cut the line at once, inside a word.
+         Each finished line says why it ended ("end": pause, limit, music or other) and how loud it was ("db").
   1.9.17 Context for Whisper can be the last few finished lines (cfg "context_lines"), not only the one before.
          It replaces "context_words", which never reached past one line.
   1.9.16 A line's transcription starts 0.3 s into a pause instead of when the pause is long enough to end
@@ -70,7 +73,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.17"
+__version__ = "1.9.18"
 import argparse
 import json
 import re
@@ -213,21 +216,23 @@ class Transcriber(threading.Thread):
         self.held = []       # what the filters removed from it, reported only if it is used
         self.on_held = None  # called with (text, reason) for each of those
         self.tail = 0.0  # audio heard after the end of the next line submitted, in seconds
+        self.why = "other"  # what ended the next line submitted: pause, limit, music or other
         self.start()
 
     def submit_final(self, uid, audio, cont=False):
         with self.cv:
             heard = time.time() - self.tail  # when its last words arrived
             self.tail = 0.0
+            why, self.why = self.why, "other"
             if self.partial and self.partial[0] == uid:
                 self.partial = None
-            self.finals.append((uid, audio, time.time(), cont, heard))
+            self.finals.append((uid, audio, time.time(), cont, heard, why))
             self.cv.notify_all()
 
     def submit_mark(self, done):
         """Call done() once every line submitted before this has been sent out."""
         with self.cv:
-            self.finals.append((None, done, 0.0, False, 0.0))
+            self.finals.append((None, done, 0.0, False, 0.0, ""))
             self.cv.notify_all()
 
     def submit_partial(self, uid, audio, ahead=False):
@@ -276,7 +281,7 @@ class Transcriber(threading.Thread):
                     return  # closed and nothing left to do
                 if self.finals:
                     kind = "final"
-                    uid, audio, t0, cont, heard = self.finals.popleft()
+                    uid, audio, t0, cont, heard, why = self.finals.popleft()
                 else:
                     uid, audio, t0, ahead = self.partial
                     kind = "ahead" if ahead else "partial"
@@ -302,6 +307,7 @@ class Transcriber(threading.Thread):
                       "t": time.time(), "lag": time.time() - t0}
                 if kind == "final":
                     ev["delay"] = time.time() - heard  # includes the wait for a pause
+                    ev["end"], ev["db"] = why, round(float(dbfs(audio)), 1)
                 if cont:
                     ev["cont"] = True  # continues the sentence of the line before
                 self.emit(ev)
@@ -811,6 +817,9 @@ def steadiness(levels_db):
     return float(level), float(level - np.percentile(lv, 10))
 
 
+BAND_HOLD = 1.0  # seconds band_playing has to stay true before lines are cut shorter
+
+
 def band_playing(chunks, gap_db, min_level_db, n=30):
     """
     True while a steady band seems to be playing under the last n chunks (3 s): the
@@ -898,6 +907,7 @@ def run(source, args, tx, on_level=None, detector=None):
     cont = False  # the current utterance continues a sentence cut by the length limit
     held = []     # audio from a gap after a lyric: speech if the lyrics don't come back
     in_song = False
+    band_for = 0.0  # seconds a band has been heard without a break, in the current line
 
     def line_audio(trim_silence):
         """The audio of the current line if it ends here, or None when there is nothing to transcribe."""
@@ -910,11 +920,11 @@ def run(source, args, tx, on_level=None, detector=None):
             < args.min_speech * SR
         return audio if len(audio) >= 0.5 * SR and not silent_tail else None  # ignore blips
 
-    def finish(trim_silence):
+    def finish(trim_silence, why="other"):
         nonlocal buf, n_buf, in_speech, silence
         audio = line_audio(trim_silence)
         if audio is not None:
-            tx.tail = trim_silence
+            tx.tail, tx.why = trim_silence, why
             tx.submit_final(uid, audio, cont)
         buf, n_buf, in_speech, silence = [], 0, False, 0.0
 
@@ -922,16 +932,20 @@ def run(source, args, tx, on_level=None, detector=None):
         """(length limit, wait for a pause) now: shorter while a band plays, since no pause comes"""
         lim, grace = args.max_utt, getattr(args, "cut_grace", 2.0)
         bm = getattr(args, "band_max_utt", 0.0)
-        if bm and bm < lim and n_buf / SR >= bm and band_playing(
-                buf, getattr(args, "band_gap_db", 6.0), getattr(args, "band_min_level_db", -32.0)):
-            return bm, min(grace, 1.0)
-        return lim, grace
+        short = min(grace, 1.0)
+        secs = n_buf / SR
+        # A band first heard once the short limit has already passed would cut the line there and then,
+        # wherever the speaker is in a word, so that line keeps the normal limit.
+        late = max(0.0, secs - bm - short)
+        if bm and bm < lim and secs >= bm and band_for >= BAND_HOLD + late - 1e-6:
+            return bm, short, "music"
+        return lim, grace, "limit"
 
     def preview_every():
         yielding = getattr(args, "previews_yield", None)
         return max(args.partial_every, YIELD_EVERY) if yielding and yielding() else args.partial_every
 
-    def forced_cut(lim, grace):
+    def forced_cut(lim, grace, why):
         """
         The line is at its length limit and the speaker has not paused long enough
         to end it. Cut at a real pause in the last cut_search seconds. If there is
@@ -946,12 +960,12 @@ def run(source, args, tx, on_level=None, detector=None):
                 return False
             j = quietest_split(buf, search)
             if j is None:
-                finish(0.0)
+                finish(0.0, why)
                 return True
         head, tail = buf[:j], buf[j:]
         audio = np.concatenate(head)
         if len(audio) >= 0.5 * SR:
-            tx.tail = sum(len(c) for c in tail) / SR
+            tx.tail, tx.why = sum(len(c) for c in tail) / SR, why
             tx.submit_final(uid, audio, cont)
         uid += 1  # the rest carries on the same sentence
         cont = True
@@ -969,7 +983,7 @@ def run(source, args, tx, on_level=None, detector=None):
 
     def hear(chunk, dur, loud):
         """Add one chunk to the line being captioned."""
-        nonlocal buf, n_buf, in_speech, silence, speech_run, preroll_n, uid, cont, last_partial
+        nonlocal buf, n_buf, in_speech, silence, speech_run, preroll_n, uid, cont, last_partial, band_for
         if not in_speech:
             preroll.append(chunk)
             preroll_n += len(chunk)
@@ -989,8 +1003,10 @@ def run(source, args, tx, on_level=None, detector=None):
             buf.append(chunk)
             n_buf += len(chunk)
             before, silence = silence, 0.0 if loud else silence + dur
+            band = band_playing(buf, getattr(args, "band_gap_db", 6.0), getattr(args, "band_min_level_db", -32.0))
+            band_for = band_for + dur if band else 0.0
             if silence >= args.hangover:
-                finish(silence)
+                finish(silence, "pause")
             elif n_buf / SR >= limits()[0] and forced_cut(*limits()):
                 pass  # a long run-on was cut (see forced_cut)
             elif silence:
