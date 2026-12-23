@@ -350,6 +350,24 @@ def test_needs_gpu():
     print("ok  previews give way to Spanish")
 
 
+def test_context_setting():
+    """The translator is given as many earlier sentences as the setting says, the newest ones, from the next line on."""
+    given, done, n = [], [], [3]
+
+    class Seen(Stub):
+        def translate(self, text, context=(), glossary=""):
+            given.append([en for en, _ in context])
+            return "ES " + text
+
+    w = translate.TranslationWorker(Seen(), lambda: "", lambda *a: done.append(a), lambda: n[0])
+    for i, n[0] in enumerate((3, 3, 3, 3, 3, 1.0, 0, 2)):
+        w.submit(i, [i], f"S{i}.")
+        assert wait_for(lambda: len(done) == i + 1)
+    w.close()
+    assert given[4:] == [["S1.", "S2.", "S3."], ["S4."], [], ["S5.", "S6."]], given
+    print("ok  sentences of context for the Español LLM")
+
+
 def test_prompt_memory():
     """A tiny random model: keeping the read prompt gives the same words, and reads far less."""
     try:
@@ -428,6 +446,7 @@ def test_prompt_memory():
 if __name__ == "__main__":
     main()
     test_needs_gpu()
+    test_context_setting()
     test_prompt_memory()
     test_styles_and_thinking()
     test_english_first()

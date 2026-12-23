@@ -399,7 +399,7 @@ ADVANCED = _area(
          _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. "
                 "Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.",
                 '<textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>'),
-         _field("Lines of context", "How many finished lines the speech model reads from just before this one, so it knows how a sentence began. 1 = only the line before, 0 = off. More can help when a pause splits a sentence, but a misheard word can carry further. Lines over 30 seconds old are left out, and so is anything beyond about 60 words. Español does not use this: the LLM translator always sees the last three sentences, and Marian sees none.",
+         _field("Lines of context", "How many finished lines the speech model reads from just before this one, so it knows how a sentence began. 1 = only the line before, 0 = off. More can help when a pause splits a sentence, but a misheard word can carry further. Lines over 30 seconds old are left out, and so is anything beyond about 60 words. Español has its own setting, under Models.",
                 _number("context_lines", 0, 4, 1)),
          _field("Español glossary", "Terms to translate your way, one per line: English =&gt; Español. Repeat a name on both sides to keep it untranslated.",
                 '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
@@ -428,6 +428,8 @@ ADVANCED = _area(
                 "rephrased freely. A change needs a restart.",
                 '<select data-k="translate_style"><option value="standard">Standard</option>'
                 '<option value="conversational">Conversational</option></select>'),
+         _field("Lines of context for Español", "LLM only; Marian uses no context. How many earlier sentences, with their Español, the model reads before translating the next one. Fewer is a little faster. More helps it keep names, wording and who is being spoken to the same. 3 is the usual, 0 = none.",
+                _number("translate_context", 0, 3, 1)),
          _check("translate_group", "Retranslate the whole sentence when a line continues" + _cost("medium"),
                 "When a sentence spills onto a second line, its Español is redone as one sentence, so earlier Español may change. "
                 "Only used when Español line breaks (under Appearance) is Natural."),
