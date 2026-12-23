@@ -177,31 +177,42 @@ p{margin:0}
 .feed iframe{display:block;width:100%;height:236px;border:0;color-scheme:dark;opacity:0;transition:opacity .25s;-webkit-mask-image:linear-gradient(transparent,#000 40px);mask-image:linear-gradient(transparent,#000 40px)}
 .feed iframe.in{opacity:1}
 @media (max-width:760px){
-.card .line1{grid-template-columns:72px minmax(0,1fr);column-gap:16px}
+/* pressing anywhere on the campus works; the round button only shows which way it goes */
+.card .line1{position:relative;grid-template-columns:72px minmax(0,1fr) 32px;column-gap:10px}
+.card.live .line1:hover .btn{background:#ffffff26}
+.act .btn{position:static;display:grid;place-items:center;width:32px;min-height:32px;padding:0;border-radius:50%}
+.act .btn span{display:none}
+.act .btn::before{content:"";width:8px;height:8px;border:solid var(--ink);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);transition:transform var(--move)}
+.act .btn[aria-expanded=true]::before{transform:translateY(2px) rotate(225deg)}
+.act .btn::after,.slim .btn::after{content:"";position:absolute;inset:-9px -20px;border-radius:12px}
+.act .btn:focus-visible{outline:0}
+.act .btn:focus-visible::after{outline:2px solid #c9a6ff;outline-offset:-3px}
 .ring{width:72px;height:72px;grid-row:1/span 2}
 .ring::before{inset:5px}
 .ring>div{width:62px;font-size:10px}
 .ring b{font-size:15px}
-.count,.act{grid-column:2}
-.act{grid-column:1/-1}
-.act.none{display:none}
+.count{grid-area:2/2}
+.act{grid-area:1/3/span 2}
 .count>div>b{padding-top:8px;font-size:16px}
-.act .btn{margin-top:14px}
-/* one language at a time: both stay in the same place, so changing between them moves nothing */
-.feedRow{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
-.langs{display:flex}
-.langs button{flex:1}
-.feed{grid-column:1;grid-row:2;padding-right:0;transition:opacity .2s,visibility 0s}
+/* one language at a time, with a small switch beside the numbers: both stay in the same place, so changing moves nothing */
+.feedRow{display:grid;grid-template-columns:minmax(0,1fr);padding-top:8px}
+.langs{display:flex;grid-area:1/1;justify-self:end;align-self:start;position:relative;z-index:1}
+.seg.langs button{position:relative;min-height:28px;min-width:40px;padding:0 8px;font-size:12px}
+.langs button::after{content:"";position:absolute;inset:-9px 0}
+.feed{grid-area:1/1;padding-right:0;transition:opacity .2s,visibility 0s}
+.feed h3{margin-bottom:2px;line-height:32px}
 .feedRow:not(.es) .feed.es,.feedRow.es .feed.en{opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s .2s}
+.langs~.feed h3{padding-left:0}
 .langs~.feed h3 b{display:none}
 .langs~.feed h3 span::before{content:none!important}
-.brief .n{display:inline}
-.brief .left{display:none}
+.brief .n:not(:empty){display:inline}
+.brief .n::before{content:' · '}
+.brief .left,.live .brief .now{display:none}
+.live .brief .n::before{content:none}
 .head{gap:8px}
 .head h2{font-size:17px;line-height:25px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.brief{font-size:13px}
-.slim .count,.slim .act{grid-template-rows:0fr;opacity:0;transition:grid-template-rows var(--move),opacity .14s}
-.slim:has(.btn:focus-visible){outline:2px solid #c9a6ff;outline-offset:2px}
+.brief{font-size:12.5px}
+.slim .count{grid-template-rows:0fr;opacity:0;transition:grid-template-rows var(--move),opacity .14s}
 }
 .btn{min-height:40px;padding:0 16px;border-radius:8px;border:1px solid #ffffff29;background:#ffffff17;color:var(--ink);font:inherit;font-weight:500;cursor:pointer;white-space:nowrap}
 .btn:hover{background:#ffffff26}
@@ -366,12 +377,12 @@ SCRIPT = r"""
     var k={id:id};
     k.word=h('b');k.small=h('span');k.ring=h('div',{class:'ring',role:'img'},h('div',{},k.word,k.small));
     k.name=h('h2');k.title=h('div');k.note=h('div',{class:'dim'});
-    k.now=h('span');k.left=h('span',{class:'left'});k.n=h('span',{class:'n'});
+    k.now=h('span',{class:'now'});k.left=h('span',{class:'left'});k.n=h('span',{class:'n'});
     k.count=h('b');k.split=h('div',{class:'dim'});
-    k.show=h('button',{type:'button',class:'btn',on:function(){
+    k.says=h('span');k.show=h('button',{type:'button',class:'btn',on:function(){
       opened=k.on?'':id;try{localStorage.setItem('opened',JSON.stringify(opened))}catch(e){}
       follow(k.box);dashboard();
-    }});
+    }},k.says);
     k.helpText=h('p');k.help=fold('help full',k.helpText);
     k.row=h('div',{class:'feedRow'});k.feeds=fold('feeds shut',k.row);
     k.box=h('article',{class:'card'},h('div',{class:'line1'},k.ring,
@@ -408,11 +419,11 @@ SCRIPT = r"""
     var counts=c.kind!=='old';
     var waiting=!c.connected;
     var n=!counts?'':waiting?(c.viewers?c.viewers+(c.viewers===1?' phone waiting':' phones waiting'):''):c.viewers+' watching';
-    put(k.count,n);put(k.n,n&&(c.viewers||can)?' · '+n:'');
+    put(k.count,n);put(k.n,c.viewers||can?n:'');
     put(k.now,c.word&&c.connected?c.word:c.title);put(k.left,c.word&&c.connected&&c.small?' · '+c.small:'');
     put(k.split,!counts||waiting||c.viewers_es===null?'':'English '+(c.viewers-c.viewers_es)+' · Español '+c.viewers_es);
     if(c.help)put(k.helpText,c.help);k.help.classList.toggle('shut',!c.help);
-    k.act.classList.toggle('none',!can);put(k.show,on?'Hide captions':'Show captions');k.show.setAttribute('aria-expanded',on);
+    k.act.classList.toggle('none',!can);put(k.says,on?'Hide captions':'Show captions');k.show.setAttribute('aria-expanded',on);
     k.show.setAttribute('aria-label',(on?'Hide captions, ':'Show captions, ')+c.name);
     k.feeds.classList.toggle('shut',!on);
     var want=on&&tab==='dashboard'?(c.two?'en es':'en'):'';
@@ -421,7 +432,7 @@ SCRIPT = r"""
     else if(k.have!==want){  // the phone page itself, one for each language; gone when not looked at
       k.have=want;k.row.textContent='';k.head={};
       if(want==='en es')k.row.appendChild(h('div',{class:'seg langs',role:'group','aria-label':'Language'},
-        h('button',{type:'button',lang:'en',text:'English',on:function(){speak('en')}}),h('button',{type:'button',lang:'es',text:'Español',on:function(){speak('es')}})));
+        h('button',{type:'button',lang:'en','aria-label':'English',text:'EN',on:function(){speak('en')}}),h('button',{type:'button',lang:'es','aria-label':'Español',text:'ES',on:function(){speak('es')}})));
       (want?want.split(' '):[]).forEach(function(l){
         k.head[l]=h('span');
         var name=l==='es'?'Español':'English';
