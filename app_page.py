@@ -137,7 +137,7 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .ask p{margin:0;color:var(--dim);overflow-wrap:anywhere}
 .ask .row{justify-content:flex-end;gap:8px;margin-top:12px}
 .ask .btn{min-width:78px;justify-content:center}
-#finished .btn.go,.reader .btn.go,.ask .btn.go{background:var(--btn);border-color:transparent;color:#fff}
+.reader .btn.go,.ask .btn.go{background:var(--btn);border-color:transparent;color:#fff}
 /* the plan picker: one fixed size, so opening a folder does not move the window */
 #dialog.picker{width:480px;height:520px;padding:18px 20px 16px;gap:10px}
 .picker h1{font-size:15px;font-weight:600}
@@ -180,14 +180,6 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 #readWords{flex:none;max-height:45%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
 #readWords[hidden]{display:none}
 #readList .line time{width:74px}
-/* a service has finished: sits in the corner and waits, over nothing that needs a click */
-#finished{position:fixed;right:16px;bottom:16px;z-index:4;width:360px;max-width:calc(100% - 32px);border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px #000a}
-main:has(#sched.on)~#finished{position:static;flex:none;width:auto;max-width:none;margin:0 16px 16px}   /* below the Schedule page, not over its buttons */
-#finished[hidden],main:has(#sched.on #past:not([hidden]))~#finished{display:none}   /* past services have the same buttons */
-#finished .one{display:flex;gap:12px;align-items:center;justify-content:space-between}
-#finished .one>span{min-width:0;overflow-wrap:anywhere}
-#finished .one .dim{display:block}
-#finished .btn{flex:none}
 __SETTINGS_CSS__</style>
 </head>
 <body>
@@ -242,7 +234,6 @@ __SETTINGS_CSS__</style>
 
 __SETTINGS__
 </main>
-<div id="finished" role="status" hidden></div>
 <div id="veil"><div id="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle"></div></div>
 
 <script>
@@ -708,7 +699,7 @@ __SETTINGS__
     $('lyricsEnNote').style.color=found&&missing(en)?'var(--red)':'';
     $('lyricsEsNote').style.color=found&&missing(es)?'var(--red)':'';
   }
-  function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule();renderFinished()}
+  function render(){if(!S)return;renderRest();renderHero();renderCards();renderSchedule()}
 
   // ---- services: captions and viewers -----------------------------------------
   var L=null,logKey='',logAsk=0;
@@ -779,7 +770,6 @@ __SETTINGS__
         var a=h('a',{href:URL.createObjectURL(new Blob([f.text],{type:'text/plain'})),download:f.name});
         document.body.appendChild(a);a.click();a.remove();
       }
-      if(f.saved||f.text!==undefined)load();
     }).catch(fail).then(function(){button.disabled=false});
   }
   function readService(r){
@@ -808,24 +798,6 @@ __SETTINGS__
     }).catch(function(e){list.textContent='';list.appendChild(h('div',{class:'quiet',text:e.message}))});
   }
   $('logDays').onchange=function(){services().catch(fail)};
-  // offered when captions end. Out of the way while the next service is live; back after it.
-  var finishedKey='';
-  function renderFinished(){
-    var list=S.finished||[],box=$('finished'),show=list.length&&(kind()==='ready'||kind()==='problem');
-    box.hidden=!show;
-    var key=JSON.stringify(list);
-    if(!show||key===finishedKey)return;
-    finishedKey=key;box.textContent='';
-    box.appendChild(h('div',{class:'row between',style:'flex-wrap:nowrap'},h('strong',{text:list.length===1?'Service finished':list.length+' services finished'}),
-      h('button',{class:'btn',id:'bFinishedClose',text:'Not now',title:'The logs stay under Schedule, Past',on:function(){
-        box.hidden=true;api('/api/services',{action:'put_away',ids:list.map(function(s){return s.id})}).then(load).catch(fail);
-      }})));
-    list.forEach(function(s){
-      var t=when(s.start);
-      box.appendChild(h('div',{class:'one'},h('span',{},s.title,h('span',{class:'dim',text:day(t)+', '+clock(t)+(s.avg===null?'':' · '+num(s.avg)+' viewers on average')})),
-        h('button',{class:'btn go',text:'Download ▾','aria-label':'Download log of '+s.title,on:function(){download(s,this)}})));
-    });
-  }
   // what phones show comes from the phone page itself; what is only heard is listed here instead
   function renderFeeds(shown){
     var two=S.settings.translate!=='off';
