@@ -16,6 +16,7 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import live
 import paths
 
 FILE = "words.json"  # in the Mac's data folder
@@ -221,7 +222,7 @@ class Words:
             unsent = words != self.shared.get(key, [])
         d = self.s.d
         used = (self.count(str(d.get("prompt") or "")) + self.count(str(d.get("prompt_names") or ""))
-                + int(float(d.get("context_words") or 0) * 1.4))  # the previous line also goes in the hint
+                + int(live.context_cap(d.get("context_lines")) * 1.4))  # what was just said also goes in the hint
         room = PROMPT_LIMIT - used - self.count(sentence(words))
         return {"date": key, "label": label(key), "today": key == day_key(self.today()),
                 "words": [{"text": w, "here": w.casefold() in mine} for w in words], "removed": removed,

@@ -31,7 +31,7 @@ GROUPS = (
         "hangover", "preroll", "min_speech", "max_utt", "partial_every", "cut_search", "cut_grace",
         "band_max_utt", "silent_text", "added_words", "band_filter", "band_auto", "band_gap_db",
         "band_min_level_db", "band_min_logprob", "vad_mode", "vad_threshold", "max_no_speech",
-        "min_logprob", "max_compression", "drop_annotations", "mute_censored", "min_words", "context_words")),
+        "min_logprob", "max_compression", "drop_annotations", "mute_censored", "min_words", "context_lines")),
     ("Planning Center Client ID and timing", ("pco_client_id", "pco_before", "pco_after")),
     ("Church name", ("church_name",)),
 )
@@ -64,6 +64,12 @@ def write(path, data):
         json.dump(data, f, indent=1, ensure_ascii=False)
 
 
+def context_lines(values, old):
+    """Settings from before "Lines of context": 0 words of the previous line meant off, any other number the one line."""
+    if "context_words" in old and "context_lines" not in old:
+        values["context_lines"] = 1 if old["context_words"] else 0
+
+
 def read(path, clean, profile_keys, sniff, max_image):
     """The file, with every value checked, so that nothing is changed by a file that is partly wrong."""
     wrong = ValueError("That is not a SundayBridge settings file.")
@@ -84,11 +90,13 @@ def read(path, clean, profile_keys, sniff, max_image):
     backup = data.get("backup") is True
     if "short_rows" in data["settings"] and "row_words" not in data["settings"]:  # from before the slider
         data["settings"]["row_words"] = 5 if data["settings"]["short_rows"] else 8
+    context_lines(data["settings"], dict(data["settings"]))
     try:
         settings = {k: clean(k, v) for k, v in data["settings"].items()
                     if k in SHARED and (backup or k not in KEEP_IF_BLANK or str(v).strip())}
         profiles = {}
         for name, values in (data.get("profiles") or {}).items():
+            context_lines(values, dict(values))
             profiles[str(name)[:40]] = {k: clean(k, v) for k, v in values.items() if k in profile_keys}
         images = {}
         for kind, text in (data.get("images") or {}).items():

@@ -8,7 +8,7 @@ per context setting, and compares each result with a reference.
 Usage:
   python bench_cuts.py service.wav --start 600 --duration 300
   python bench_cuts.py service.wav --start 600 --duration 300 --reference ref.txt
-  python bench_cuts.py service.wav --context-words 0 15 30 60 --max-utt 7
+  python bench_cuts.py service.wav --context-lines 0 1 3 --max-utt 7
 
 Settings come from settings.json (the operator panel's saved values: model,
 vocabulary hint, hangover, max_utt, ...). Anything you give on the command line
@@ -117,7 +117,7 @@ def main():
     ap.add_argument("--duration", type=float, default=300)
     ap.add_argument("--reference", help="hand-corrected transcript .txt")
     ap.add_argument("--settings", default=str(paths.data_dir() / "settings.json"))
-    ap.add_argument("--context-words", type=int, nargs="*", default=[0, 30])
+    ap.add_argument("--context-lines", type=int, nargs="*", default=[0, 1, 3])
     ap.add_argument("--max-utt", type=float)
     ap.add_argument("--hangover", type=float)
     ap.add_argument("--cut-search", type=float)
@@ -170,10 +170,10 @@ def main():
         print(f"Reference: one Whisper run over the whole clip ({time.time() - t0:.0f}s)")
     ref = bench.normalize(ref_text)
 
-    print(f"\n{'context words':>14}{'lines':>8}{'words/line':>12}{'time(s)':>9}"
+    print(f"\n{'context lines':>14}{'lines':>8}{'words/line':>12}{'time(s)':>9}"
           f"{'dropped':>9}{'WER vs ' + ref_label:>30}")
-    for n in args.context_words:
-        run_cfg = dict(cfg, context_words=n)
+    for n in args.context_lines:
+        run_cfg = dict(cfg, context_lines=n)
         drops, stats, times = [], [], []
         fn = live.make_whisper_fn(cfg["model"], cfg["language"], run_cfg,
                                   on_drop=lambda t, r, d=drops: d.append(f"{t}   [{r}]"),
