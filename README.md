@@ -482,7 +482,7 @@ corrected in place. Tests: `test_viewer_flow.py` (headless Chrome) and
 
 ## Shorter lines while music plays under the speaker
 
-A band never goes quiet, so there are no pauses to cut on and lines ran to the full length limit (7 s plus a wait for a pause). `live.py` now checks the last 3 s with the same rule as the music filter. While a band is detected, lines are cut at `band_max_utt` (default 4 s, with at most 1 s of waiting for a quiet spot). Speech without a band is unaffected. Set it to 0 to turn it off. It is also on the operator page, under the line-length settings.
+A band never goes quiet, so there are no pauses to cut on and lines ran to the full length limit (7 s plus a wait for a pause). `live.py` now checks the last 3 s with the same rule as the music filter. While a band is detected, lines are cut at `band_max_utt` (default 4 s, with at most 1 s of waiting for a quiet spot). The band has to be heard for a full second first, so speech that is steady for a moment is not cut short. Each finished line in the service log has `end` (`pause`, `limit`, `music` or `other`) and `db`, its loudness. Speech without a band is unaffected. Set it to 0 to turn it off. It is also on the operator page, under the line-length settings.
 
 The viewer's language control shows the current language (English or Español); tapping it opens a small menu to choose the other.
 

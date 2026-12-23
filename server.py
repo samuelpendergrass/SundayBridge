@@ -23,6 +23,8 @@ Version history (newest first; bump __version__ below on every change):
   1.70.0 A website for every campus (monitor.py on the server): the dashboard with live captions, the schedule,
          past services and viewers, read only, with Planning Center sign-in. This Mac now also tells the server its
          next service, names, vocabulary and settings for it (report.py). Set up from the Campuses page.
+  1.69.2 Speech that sounds like music for a moment no longer cuts a line short in the middle of a word. The service
+         log says why each line ended and how loud it was. Needs live.py 1.9.18.
   1.69.1 Phones and the dashboard always end up with the finished English line. A row that turned white from
          previews used to keep their wording even when the finished line differed, and shorter rows made that
          more common.
@@ -217,7 +219,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
 __version__ = "1.70.0"
-MIN_LIVE = (1, 9, 17)  # oldest live.py this server can work with
+MIN_LIVE = (1, 9, 18)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac

@@ -498,6 +498,25 @@ def main():
     tx.close()
     assert [e.get("cont", False) for e in got] == [True, False], got
 
+    # speech that is steady for a moment, first heard as a band after the short limit, is not cut there
+    blip = [quiet() if i in (3, 10, 17, 22, 27, 32, 37) else loud() for i in range(69)]
+    held = [live.band_playing(blip[:n], 6.0, -32.0) for n in range(1, 70)]
+    assert not any(held[:51]) and any(held[51:60]), held.index(True)
+    assert run_band(blip, 4.0) == run_band(blip, 0.0) and len(got) == 1, got
+
+    # every finished line says what ended it, and how loud it was
+    said = []
+    tx = live.Transcriber(lambda audio: "words", lambda ev: said.append(ev) if ev["type"] == "final" else None)
+    for src_chunks, want in ((band_src[:60], "music"), ([loud() for _ in range(100)] + [quiet()] * 10, "limit"),
+                             ([loud() for _ in range(30)] + [quiet()] * 10, "pause")):
+        said.clear()
+        a = types.SimpleNamespace(threshold_db=-45.0, hangover=0.7, preroll=0.3, min_speech=0.2, max_utt=7.0,
+                                  partial_every=999, cut_search=2.5, cut_grace=0.0,
+                                  band_max_utt=4.0 if want == "music" else 0.0)
+        live.run(iter(src_chunks), a, tx)
+        assert said[0]["end"] == want and -40 < said[0]["db"] < 0, (want, said)
+    tx.close()
+
     print("ok", [round(d, 1) for _, d, _ in finals] or "")
 
 
