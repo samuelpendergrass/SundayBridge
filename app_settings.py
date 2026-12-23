@@ -399,8 +399,8 @@ ADVANCED = _area(
          _field("Always correct", "Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. "
                 "Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.",
                 '<textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>'),
-         _field("Context words from the previous line", "The model is given this many words just said, which helps sentences "
-                "that carry across lines. 0 = off.", _number("context_words", 0, 80, 5)),
+         _field("Lines of context", "How many finished lines the speech model reads from just before this one, so it knows how a sentence began. 1 = only the line before, 0 = off. More can help when a pause splits a sentence, but a misheard word can carry further. Lines over 30 seconds old are left out, and so is anything beyond about 60 words. Español does not use this: the LLM translator always sees the last three sentences, and Marian sees none.",
+                _number("context_lines", 0, 4, 1)),
          _field("Español glossary", "Terms to translate your way, one per line: English =&gt; Español. Repeat a name on both sides to keep it untranslated.",
                 '<textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos"></textarea>'),
          '<div class="hint">Changes apply from the next sentence.</div>')),

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Settings profiles: apply, save, delete, and what they leave alone. Run: python test_profiles.py"""
+import json
 import tempfile
 from pathlib import Path
 
@@ -38,6 +39,12 @@ def main():
         assert rejects(s.profile_action, "save", "  ")
         s.profile_action("delete", "Slow speaker")
         assert list(s.profiles()) == ["Recommended"]
+        # "Context words" from before "Lines of context": 0 stays off, any other number is the one line it covered
+        for words, lines in ((0, 0), (30, 1), (60, 1)):
+            path.write_text(json.dumps({"context_words": words, "profiles": {"Old": {"context_words": 30 - words}}}))
+            s = server.Settings(path)
+            assert s.d["context_lines"] == lines, words
+            assert s.profiles()["Old"]["context_lines"] == (0 if words == 30 else 1), words
     print("profiles ok")
 
 

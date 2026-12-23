@@ -100,13 +100,14 @@ see "…" while the preview is running.
 - `python bench_translate.py --from-log --group` shows what the translators produce
   for whole sentences.
 
-### Previous line as context for Whisper
+### Lines of context for Whisper (live 1.9.17, server 1.67.0)
 
-Whisper is given the last 30 words of the previous finished line (after your
-*Always correct* rules, but never *Text cleanup*) after the vocabulary hint, so it knows how a sentence began and which
-names are in play. Change it in the operator panel (*Words of the previous line
-given to Whisper*, 0 = off); it applies from the next line. The context is dropped
-after a 30 s gap and when you restart.
+After the vocabulary hint, Whisper is given the last finished lines (after your *Always correct* rules, but
+never *Text cleanup*), so it knows how a sentence began and which names are in play. *Lines of context* sets how
+many: 1 is only the line before, up to 4, 0 = off. It applies from the next line. Lines more than 30 s old are left
+out, one line gives at most 30 words, several at most 60, and a restart starts empty. It replaces the earlier
+*Context words from the previous line*, which never reached past one line.
+Español does not use it: the LLM translator is given the last three sentences with their Spanish, Marian nothing.
 If a line starts by repeating five or more words of the context (Whisper
 sometimes copies it), that line is transcribed again without context and the
 second result is used; the copied version is listed under *Filtered out*. A line
@@ -121,14 +122,14 @@ has no sound under it* (or use `--keep-silent-text` with `live.py`) to turn it o
 To measure whether it helps on your own recording:
 
 ```bash
-python bench_cuts.py service.wav --start 600 --duration 300 --context-words 0 30 60
+python bench_cuts.py service.wav --start 600 --duration 300 --context-lines 0 1 3
 python bench_cuts.py service.wav --start 600 --duration 300 --reference ref.txt   # best
 ```
 
 It replays the clip through the same cutting and filtering as the live captions
 using your `settings.json`, once per setting, and prints the word error rate.
 Without `--reference` it compares against one Whisper run over the whole clip.
-Read `out/cuts-ctx0.txt` against `out/cuts-ctx30.txt` too: a context can make
+Read `out/cuts-ctx0.txt` against `out/cuts-ctx1.txt` too: a context can make
 Whisper repeat a line, which a number won't show.
 
 `python test_translation_flow.py` and `python test_live_cut.py` check the
@@ -403,8 +404,8 @@ last 14 words. A benchmark at `--max-utt 15` against `--max-utt 7` gave nearly t
 
 ### Tuning music handling (bench_cuts --stats)
 
-`python bench_cuts.py service.wav --start 60 --duration 1200 --context-words 30 --stats`
-also writes `out/cuts-ctx30-stats.tsv`: one row per line Whisper produced, kept or dropped, with its
+`python bench_cuts.py service.wav --start 60 --duration 1200 --context-lines 1 --stats`
+also writes `out/cuts-ctx1-stats.tsv`: one row per line Whisper produced, kept or dropped, with its
 time, the model's scores, the loudness of the line and of its quietest tenth (`floor_db`, high when a
 band plays steadily under a voice) and a tonal/noise measure (`flatness`). Fill the first column with
 `S` (spoken) or `M` (sung) to see which numbers separate them.

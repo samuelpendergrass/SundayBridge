@@ -49,7 +49,7 @@ assert seen == [("partial", "Jesus' love"), ("final", "Jesus' love")], seen
 class Seen:
     enabled = True
 
-    def remember(self, text):
+    def correct(self, text):
         self.context = text
 
     def add(self, text, cont):

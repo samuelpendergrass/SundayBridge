@@ -20,6 +20,8 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.17 Context for Whisper can be the last few finished lines (cfg "context_lines"), not only the one before.
+         It replaces "context_words", which never reached past one line.
   1.9.16 A line's transcription starts 0.3 s into a pause instead of when the pause is long enough to end
          the line; it is the same audio, so the text is the same, sooner. No preview starts during a pause,
          and previews come less often while the Spanish has work waiting ("previews_yield").
@@ -68,7 +70,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.16"
+__version__ = "1.9.17"
 import argparse
 import json
 import re
@@ -440,26 +442,25 @@ def filter_segments(segments, cfg, on_drop=None):
     return text
 
 
-CONTEXT_MAX_AGE = 30.0  # seconds; an older previous line is no longer context
+CONTEXT_MAX_AGE = 30.0  # seconds; an older line is no longer context
+CONTEXT_MAX_LINES = 4
 
 
-def context_tail(prev_text, prev_age, words):
-    """The last `words` words of the previous line, or "" when there is no usable context."""
-    n = int(words or 0)
-    if n > 0 and prev_text and prev_age <= CONTEXT_MAX_AGE:
-        return " ".join(prev_text.split()[-n:])
-    return ""
+def context_cap(lines):
+    """The most words `lines` lines of context may take, so the vocabulary keeps its room in Whisper's short prompt."""
+    return min(60, 30 * max(0, int(lines or 0)))
 
 
-def build_prompt(hint, prev_text, prev_age, words):
+def context_text(recent, now, lines):
     """
-    The prompt Whisper sees: your vocabulary hint, then the last `words` words of
-    the previous line, so it knows what came just before (names, how a sentence
-    started, whether this audio continues it). Whisper keeps the END of a prompt
-    that is too long, so the previous line is placed last.
+    What was just said: the last `lines` finished lines, oldest first, leaving out any older than
+    CONTEXT_MAX_AGE. recent: [text, time] of each line. Over the word cap, the oldest words go.
     """
-    tail = context_tail(prev_text, prev_age, words)
-    return f"{hint} {tail}".strip() if tail else hint
+    n = int(lines or 0)
+    if n <= 0:
+        return ""
+    words = " ".join(text for text, t in list(recent)[-n:] if now - t <= CONTEXT_MAX_AGE).split()
+    return " ".join(words[-context_cap(n):])
 
 
 COPY_WORDS = 5  # words in a row
@@ -520,10 +521,11 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
     on_stats(records): optional, for tuning; gets segment_stats() for each line.
 
     cfg: optional dict that is read on every call, so the prompt, the filter
-    thresholds, the ignore list and context_words can be changed while running.
+    thresholds, the ignore list and context_lines can be changed while running.
 
     The returned function has a .remember(text) method: tell it each finished
-    line so the next transcription can use it as context.
+    line so the next transcriptions can use it as context. .correct(text) replaces
+    the line remembered last, for wording that was put right afterwards.
 
     If a line with context starts by repeating the context, it is transcribed
     again without context and that result is used. Text that is really repeated
@@ -532,7 +534,7 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
     import mlx_whisper
 
     cfg = cfg if cfg is not None else {}
-    prev = {"text": "", "t": 0.0}
+    recent = deque(maxlen=CONTEXT_MAX_LINES)  # [text, time] of the last finished lines
 
     def run(audio, prompt):
         drops = []
@@ -574,13 +576,13 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
         # scheduled people's names, then today's words, go last: Whisper keeps the end of a long prompt
         hint = " ".join(x for x in (cfg.get("prompt", INITIAL_PROMPT), cfg.get("prompt_names", ""),
                                     cfg.get("week_words", "")) if x).strip()
-        ctx = context_tail(prev["text"], time.time() - prev["t"],
-                           cfg.get("context_words", 0))
+        # what was just said goes last of all
+        ctx = context_text(recent, time.time(), cfg.get("context_lines", 0))
         text, drops, segs = run(audio, f"{hint} {ctx}".strip() if ctx else hint)
         if ctx and text and copies_context(text, ctx):
             plain, drops2, segs2 = run(audio, hint)
             if normalize(plain) != normalize(text):
-                drops2.append((text, "repeated the previous line; transcribed again "
+                drops2.append((text, "repeated what was just said; transcribed again "
                                      "without context"))
             text, drops, segs = plain, drops2, segs2
         if on_drop:
@@ -592,9 +594,13 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
 
     def remember(text):
         if text and text.strip():
-            prev["text"], prev["t"] = text.strip(), time.time()
+            recent.append([text.strip(), time.time()])
 
-    fn.remember = remember
+    def correct(text):
+        if recent and text and text.strip():
+            recent[-1][0] = text.strip()
+
+    fn.remember, fn.correct = remember, correct
     return fn
 
 
@@ -1103,8 +1109,8 @@ def main():
     ap.add_argument("--partial-every", type=float, default=1.5)
     ap.add_argument("--keep-silent-text", dest="silent_text", action="store_false",
                     help="do not drop short text that has no sound under it")
-    ap.add_argument("--context-words", type=int, default=30,
-                    help="words of the previous line given to Whisper as context (0 = off)")
+    ap.add_argument("--context-lines", type=int, default=1,
+                    help="finished lines just before this one given to Whisper as context (0 = off, at most 4)")
     ap.add_argument("--voice-detect", action="store_true",
                     help="also require a voice-like sound (pip install silero-vad-lite)")
     ap.add_argument("--vad-threshold", type=float, default=0.5,
@@ -1132,7 +1138,7 @@ def main():
             return
         print(f"Loading {args.model} ...", file=sys.stderr)
         fn = make_whisper_fn(args.model, args.language,
-                             {"context_words": args.context_words,
+                             {"context_lines": args.context_lines,
                               "threshold_db": args.threshold_db,
                               "silent_text": args.silent_text})
         t0 = time.time()

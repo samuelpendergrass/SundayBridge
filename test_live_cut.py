@@ -293,13 +293,17 @@ def main():
     busy = np.concatenate([loud() for _ in range(30)])
     assert live.remove_added_words(busy, normal, -45.0, never) == normal
 
-    # previous line as context for Whisper
-    assert live.build_prompt("Hint.", "one two three four five", 1.0, 3) == "Hint. three four five"
-    assert live.build_prompt("Hint.", "one two", 1.0, 30) == "Hint. one two"
-    assert live.build_prompt("Hint.", "one two", 1.0, 0) == "Hint."          # off
-    assert live.build_prompt("Hint.", "", 1.0, 30) == "Hint."               # nothing yet
-    assert live.build_prompt("Hint.", "one two", 99.0, 30) == "Hint."       # too old
-    assert live.build_prompt("", "one two", 1.0, 30) == "one two"
+    # what was just said, as context for Whisper: whole lines, newest last
+    said = [["one two", 0.0], ["three", 20.0], ["four five", 35.0]]
+    assert live.context_text(said, 40.0, 1) == "four five"
+    assert live.context_text(said, 40.0, 2) == "three four five"
+    assert live.context_text(said, 40.0, 4) == "three four five"      # the first is over 30 s old
+    assert live.context_text(said, 29.0, 3) == "one two three four five"
+    assert live.context_text(said, 99.0, 3) == live.context_text([], 0.0, 3) == live.context_text(said, 40.0, 0) == ""
+    long = [[" ".join(f"{n}{i}" for i in range(40)), 0.0] for n in "abc"]
+    assert live.context_text(long, 1.0, 1).split() == [f"c{i}" for i in range(10, 40)]   # one line: 30 words, as before
+    several = live.context_text(long, 1.0, 3).split()
+    assert len(several) == 60 and several[0] == "b20" and several[-1] == "c39", several
 
     # a line that starts by repeating its context is transcribed again without it
     ctx_text = ("Secondly Colossians four be wise. And the way that you act toward outsiders "
@@ -322,7 +326,7 @@ def main():
     fake.transcribe = transcribe
     sys.modules["mlx_whisper"] = fake
     reported = []
-    fn = live.make_whisper_fn("m", "en", {"prompt": "Hint.", "context_words": 30,
+    fn = live.make_whisper_fn("m", "en", {"prompt": "Hint.", "context_lines": 1,
                                           "silent_text": False},
                               on_drop=lambda t, r: reported.append((t, r)))
     z = np.zeros(SR, dtype=np.float32)
@@ -331,7 +335,7 @@ def main():
                  "People in your world. Make the most."]
     assert fn(z) == "People in your world. Make the most."
     assert len(calls) == 2 and "outsiders" in calls[0] and calls[1] == "Hint.", calls
-    assert reported and "repeated the previous line" in reported[0][1], reported
+    assert reported and "repeated what was just said" in reported[0][1], reported
     assert reported[0][0].startswith("And the way"), reported
     # an ordinary line: one call, nothing reported
     calls.clear(), reported.clear()
@@ -345,6 +349,15 @@ def main():
                  "That you may declare the praises of him who called you."]
     assert fn(z) == "That you may declare the praises of him who called you."
     assert len(calls) == 2 and not reported, (calls, reported)
+    # several lines: all of them go in the prompt after the hint, and a corrected line counts once
+    calls.clear()
+    fn = live.make_whisper_fn("m", "en", {"prompt": "Hint.", "context_lines": 3, "silent_text": False})
+    for line in ("Too old to matter.", "And so", "pastor jon said"):
+        fn.remember(line)
+    fn.correct("Pastor John said")
+    fn.remember("that grace")
+    script[:] = ["is enough."]
+    assert fn(z) == "is enough." and calls == ["Hint. And so Pastor John said that grace"], calls
     # a loop across many short segments is kept once; a real double stays
     seg = lambda x: {"text": x, "no_speech_prob": 0.0, "avg_logprob": -0.3}
     rep = []

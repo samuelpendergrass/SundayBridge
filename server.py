@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.67.0 "Lines of context" (0 to 4) replaces "Context words from the previous line", which only ever covered one
+         line. 1 is the same as before. Needs live.py 1.9.17.
   1.66.3 Past services updates by itself when captions start, stop or a service ends. The custom vocabulary
          button is above its panel.
   1.66.2 Each service keeps the custom vocabulary it had (names, words for the date, general vocabulary), shown
@@ -204,8 +206,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.66.3"
-MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
+__version__ = "1.67.0"
+MIN_LIVE = (1, 9, 17)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -294,7 +296,7 @@ DEFAULTS = {
     # transcription
     "model": "mlx-community/whisper-large-v3-turbo", "language": "en",
     "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "", "screen_rules": "",
-    "context_words": 30,
+    "context_lines": 1,  # finished lines before this one that Whisper is given (live.context_text)
     # Spanish translation: "off", "marian" or "llm" (see translate.py)
     "translate": "off", "translate_model": "", "translate_style": "standard", "translate_glossary": "",
     "translate_group": True, "english_first": True,
@@ -348,7 +350,7 @@ SPEC = {
     "max_compression": ("num", 1, 10), "drop_annotations": ("bool",), "mute_censored": ("bool",),
     "min_words": ("num", 0, 20), "paused": ("bool",), "pause_label": ("str",),
     "model": ("str",), "language": ("str",), "prompt": ("str",),
-    "context_words": ("num", 0, 80),
+    "context_lines": ("num", 0, 4),
     "blocklist": ("str",), "corrections": ("str",), "screen_rules": ("str",),
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
     "translate_model": ("str",), "translate_style": ("choice", list(translate.STYLES)), "translate_glossary": ("str",),
@@ -367,7 +369,7 @@ PROFILE_KEYS = (
     "threshold_db", "hangover", "preroll", "min_speech", "max_utt", "partial_every", "cut_search",
     "cut_grace", "band_max_utt", "silent_text", "added_words", "band_filter", "band_auto", "band_gap_db",
     "band_min_level_db", "band_min_logprob", "vad_mode", "vad_threshold", "max_no_speech",
-    "min_logprob", "max_compression", "drop_annotations", "min_words", "context_words", "show_guess",
+    "min_logprob", "max_compression", "drop_annotations", "min_words", "context_lines", "show_guess",
     "show_guess_es",
 )
 RECOMMENDED_NAME = "Recommended"
@@ -430,6 +432,8 @@ class Settings:
                         self.d[k] = v
                 if self.d.get("pause_label") == "♪ Music":
                     self.d["pause_label"] = ""  # the old default: phones no longer say "Music"
+                for values in (self.d, *(self.d.get("profiles") or {}).values()):
+                    transfer.context_lines(values, saved if values is self.d else values)
                 if "row_words" not in saved and saved.get("short_rows"):
                     self.d["row_words"] = SHORT_ROW_WORDS
                 if "accent_style" not in saved and str(self.d["accent"]).lower() not in ("#ff9a1f", "#2458c9"):
@@ -1014,8 +1018,8 @@ class Engine:
         if led and ev["type"] == "final":
             ev["cont"] = True  # keep the "carries on" mark the dots stood for (Spanish grouping)
         publish = bool(self.s.d["publish"])
-        if ev["type"] == "final" and text and hasattr(self.fn, "remember"):
-            self.fn.remember(base)  # context for Whisper: the corrected text
+        if ev["type"] == "final" and text and hasattr(self.fn, "correct"):
+            self.fn.correct(base)  # context for Whisper: the corrected text
         opev = dict(ev)
         self.op_hub.publish(opev)  # fills in opev["seq"] for finals
         if ev["type"] == "final" and text:
@@ -2507,9 +2511,9 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>Always correct</label>
       <div class="note">Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.</div>
       <textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>
-      <label>Context words from the previous line</label>
-      <div class="note">The model is given this many words just said, which helps sentences that carry across lines. 0 = off.</div>
-      <input type="number" data-k="context_words" min="0" max="80" step="5">
+      <label>Lines of context</label>
+      <div class="note">How many finished lines the speech model reads from just before this one, so it knows how a sentence began. 1 = only the line before, 0 = off. More can help when a pause splits a sentence, but a misheard word can carry further. Lines over 30 seconds old are left out, and so is anything beyond about 60 words. Español does not use this: the LLM translator always sees the last three sentences, and Marian sees none.</div>
+      <input type="number" data-k="context_lines" min="0" max="4" step="1">
       <div class="note">The hint, context and word lists apply from the next sentence. Model and language need a restart.</div>
     </div>
 
