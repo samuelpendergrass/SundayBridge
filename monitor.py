@@ -142,7 +142,8 @@ def campus_view(name, snap, t):
             return {**out, "kind": "problem", "word": "", "note": "Captions should be live" if due else "Captions were live",
                     "help": "Check that the Mac is on, that it has internet, and that the app is open. Captions may still be "
                             "running there, but phones can't get them."}
-        return {**out, "kind": "off", "word": "Off", "note": "Nothing is scheduled right now"}
+        return {**out, "kind": "off", "word": "Off", "note": "Nothing is scheduled right now" if about else
+                "Not heard from since the server last restarted" if not since else ""}
     out["viewers"] = snap["viewers"] + int(now.get("viewers") or 0)
     if snap["viewers_es"] is not None:
         out["viewers_es"] = snap["viewers_es"] + int(now.get("viewers_es") or 0)

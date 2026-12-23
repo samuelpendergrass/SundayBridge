@@ -210,6 +210,8 @@ To take the website off again, run `ssh root@DROPLET_IP bash /opt/captions-befor
 relay settings and Caddy settings that were there before step 3, and restarts every campus. Step 3 saves that copy
 the first time it runs.
 
+To update only the website, without restarting any campus, use `update_website.sh`; the command is at its top.
+
 Running step 3 again replaces the registration and gives a new owner's link; people already added stay. Always
 use an up-to-date SundayBridge to set up a campus, or the server goes back to older code without the website.
 
