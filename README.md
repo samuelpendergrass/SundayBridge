@@ -269,6 +269,11 @@ log, and waits until any service that follows is over.
   time is one log, and so is each run started by hand.
 - Phones are counted every 15 seconds. For a Planning Center service only the time from its start to its
   end counts. Nothing is counted while the public link is down.
+- **Show custom vocabulary**, in View, lists what that service had to help with spelling: the people picked
+  from Planning Center, the weekend's words (manuscript words included) and the general vocabulary. A name or
+  word taken off during the service stays listed.
+- The settings a service began with, and each change during it with its time, are kept in its `ID.json` under
+  `settings`. The app does not show them. PIN, account ids, addresses and the schedule are left out.
 - Averages by campus and combined are worked out (`averages` in `service_log.py`) but not shown in the app:
   they are meant for the monitoring website. Per service is the average of the services' averages. Per week
   adds up the services from Monday to Sunday, and combined adds up every campus. Someone at two services

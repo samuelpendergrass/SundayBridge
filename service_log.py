@@ -2,7 +2,7 @@
 A log of each service: its captions in English and Spanish, and how many people were watching.
 
 Each service has two files in the data folder's "services" folder, named by when it starts:
-  20261220-0900.json            what it was, and the viewers minute by minute
+  20261220-0900.json            what it was, its custom vocabulary and settings, and the viewers
   20261220-0900.captions.jsonl  one line for each caption, translation and filtered-out text
 
 A finished service is also sent to this campus's relay with its campus key, without the filtered-out
@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import planning
+import words
 
 FOLDER = "services"
 ID = re.compile(r"\d{8}-\d{4}(?:\d\d)?")
@@ -233,7 +234,34 @@ class ServiceLog:
         self.file = open(self._path(found["id"], True), "a", encoding="utf-8")
         self.cur = {"began": stamp(self.clock()), "minutes": [], "lines": 0, "rev": 0, "scheduled": True,
                     **(old or {}), **found, "campus": d.get("campus_name") or "", "ended": "", "seen": False}
+        self._note_vocabulary()
+        self._note_settings()
         self._save(self.cur)
+
+    def _note_vocabulary(self):
+        """
+        What the speech model was given to spell right: the people picked from Planning Center, the words
+        for the date and the general vocabulary. A name or word taken off during the service stays listed.
+        """
+        app, had = self.app, self.cur.get("vocab") or {}
+        event = app.planning.current_event()
+        people = app.planning._chosen(event, planning.time_key(event)) if event else []
+        self.cur["vocab"] = {
+            "names": words.unique([*had.get("names", []), *(p["name"] for p in people)]),
+            "words": words.unique([*had.get("words", []), *app.words.words(words.day_key(app.words.today()))]),
+            "general": str(app.s.d.get("prompt") or "")}
+
+    def _note_settings(self):
+        """The settings the service began with, and each change after that with its time. True for a change."""
+        now = self.app.settings_for_log()
+        kept = self.cur.setdefault("settings", {"start": now, "changes": []})
+        was = dict(kept["start"])
+        for c in kept["changes"]:
+            was.update(c["set"])
+        new = {k: v for k, v in now.items() if k not in was or was[k] != v}
+        if new:
+            kept["changes"].append({"t": self.clock(), "set": json.loads(json.dumps(new))})
+        return bool(new)
 
     def _finish(self):
         """The service is over (or another has begun)."""
@@ -288,10 +316,15 @@ class ServiceLog:
             if state == "running":
                 self.off_since = None
                 self._open()
+                changed = self._note_settings()
                 minute = int(now // 60)
-                if minute != self.minute:
+                if minute == self.minute:
+                    if changed:
+                        self._save(self.cur)
+                else:
                     self._close_minute()
                     self.minute = minute
+                    self._note_vocabulary()
                     self._save(self.cur)
                 # while the public link is down its phones can't be counted, so nothing is
                 if app.s.d["publish"] and (app.relay is None or app.relay.status == "connected"):

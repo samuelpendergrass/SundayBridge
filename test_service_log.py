@@ -1,6 +1,7 @@
 """Services: the caption log, viewer averages, and their way to the server. No model needed.
 Run: python test_service_log.py"""
 import json
+import re
 import tempfile
 import urllib.error
 import urllib.request
@@ -72,12 +73,21 @@ m = Mac("north", nine - timedelta(minutes=5))
 m.plan(("The Light", nine, nine + hour), ("The Light", nine + timedelta(minutes=65), nine + timedelta(minutes=125)))
 
 # five minutes before the service, with nobody there, do not pull its average down
+people = {"09:00": ["Ada Pew"], "10:05": ["Ben Font"]}  # each service time has its own people
+m.app.planning._chosen = lambda event, when: [{"name": n} for n in people[when[-5:]]]
+m.app.words.words = lambda key: ["Bonhoeffer"]
+m.app.s.update({"prompt": "Terms: oikos."})
 m.on()
 m.minutes(5, (0, 0))
 m.say("Good morning.")
 m.app.engine._on_translation([(1, 1)], "Good morning.", "Buenos días.", 0.2)
 m.minutes(30, (10, 2))
-m.minutes(30, (20, 4))
+people["09:00"] = ["Cy Nave"]  # changed during the service: both were used
+changed_at = m.t
+m.app.s.update({"paused": True, "row_words": 4})
+m.minutes(1, (20, 4))
+m.app.s.update({"paused": False})
+m.minutes(29, (20, 4))
 m.say("Two lines")
 m.say("make a sentence.")
 m.app.engine._on_translation([(2, 2), (3, 3)], "Two lines make a sentence.", "Dos líneas hacen una frase.", 0.2)
@@ -96,6 +106,17 @@ assert (first["id"], second["id"]) == ("20261220-0900", "20261220-1005")
 assert first["title"] == "The Light" and first["scheduled"] and first["campus"] == "North"
 assert service_log.viewers(first) == {"avg": 15.0, "peak": 20, "en": 12.0, "es": 3.0}
 assert service_log.viewers(second)["avg"] == 30.0
+assert first["vocab"] == {"names": ["Ada Pew", "Cy Nave"], "words": ["Bonhoeffer"], "general": "Terms: oikos."}
+kept = first["settings"]
+assert kept["start"]["server"] == server.__version__ and kept["start"]["paused"] is False
+assert kept["changes"] == [{"t": changed_at, "set": {"paused": True, "row_words": 4}},
+                           {"t": changed_at + 60, "set": {"paused": False}}]
+assert second["settings"]["start"]["row_words"] == 4 and second["settings"]["changes"] == []
+# this goes to the server: nothing that signs in anywhere, also if such a setting is added one day
+assert not [k for k in kept["start"] if re.search("pin$|token|secret|password|key|client|host|droplet", k)]
+assert m.app.pin not in json.dumps(first) and TOKEN not in json.dumps(first)
+assert second["vocab"]["names"] == ["Ben Font"]
+assert server.services_action(m.app, {"action": "captions", "id": first["id"]}, True)["vocab"] == first["vocab"]
 assert [(x["en"], x["es"]) for x in m.log.captions(first["id"])] == [
     ("Good morning.", "Buenos días."), ("Two lines", "Dos líneas hacen una frase."), ("make a sentence.", "")]
 assert "made up" in (m.folder / "services" / "20261220-0900.captions.jsonl").read_text()
@@ -186,6 +207,7 @@ rows += [{"type": "final", "text": "Only one.", "t": start + 90000}]
 old.log.tidy()
 old.log.tidy()
 assert [s["lines"] for s in old.log.local()] == [4, 5] and old.log.notice() == []
+assert server.services_action(old.app, {"action": "captions", "id": old.log.local()[0]["id"]}, True)["vocab"] is None
 assert old.log.captions(old.log.local()[1]["id"])[4]["es"] == "Línea 4."
 
 # ---- the server -------------------------------------------------------------------------------

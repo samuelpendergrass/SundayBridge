@@ -177,6 +177,8 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .svc .seen{width:150px;font-variant-numeric:tabular-nums}
 #dialog.reader{width:820px;height:640px;padding:18px 20px 16px;gap:10px}
 #readList{flex:1;min-height:0;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:2px 12px;-webkit-user-select:text;user-select:text}
+#readWords{flex:none;max-height:45%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+#readWords[hidden]{display:none}
 #readList .line time{width:74px}
 /* a service has finished: sits in the corner and waits, over nothing that needs a click */
 #finished{position:fixed;right:16px;bottom:16px;z-index:4;width:360px;max-width:calc(100% - 32px);border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px #000a}
@@ -784,9 +786,18 @@ __SETTINGS__
     var d=open(r.title),t=when(r.start);d.className='reader';
     d.appendChild(h('div',{class:'dim',text:[day(t)+', '+clock(t),r.avg===null?'':num(r.avg)+' viewers on average ('+num(r.en)+' English, '+num(r.es)+' Español), '+num(r.peak)+' at most'].filter(Boolean).join(' · ')}));
     var list=h('div',{id:'readList'},h('div',{class:'quiet',text:'Reading…'}));d.appendChild(list);
-    d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},h('button',{class:'btn go',text:'Download ▾',on:function(){download(r,this)}})));
+    var said=h('div',{id:'readWords'});said.hidden=true;d.insertBefore(said,list);
+    var show=h('button',{class:'btn',id:'bReadWords',text:'Show custom vocabulary','aria-expanded':'false',on:function(){
+      said.hidden=!said.hidden;show.setAttribute('aria-expanded',!said.hidden);show.textContent=(said.hidden?'Show':'Hide')+' custom vocabulary';
+    }});
+    d.appendChild(h('div',{class:'row between'},show,h('button',{class:'btn go',text:'Download ▾',on:function(){download(r,this)}})));
     api('/api/services',{action:'captions',id:r.id}).then(function(c){
       list.textContent='';
+      var v=c.vocab;
+      if(!v)said.appendChild(h('div',{class:'dim',text:'Custom vocabulary was not saved for this service.'}));
+      else [['Names from Planning Center',v.names.join(', ')],['Weekend words',v.words.join(', ')],['General vocabulary',v.general]].forEach(function(x){
+        said.appendChild(h('div',{},h('h2',{text:x[0]}),h('div',{class:x[1]?'':'dim',text:x[1]||'None'})));
+      });
       var two=c.lines.some(function(l){return l.es});
       if(two)list.appendChild(h('div',{class:'line dim'},h('time',{text:''}),h('span',{class:'en',text:'English'}),h('span',{class:'es',text:'Español'})));
       c.lines.forEach(function(l){

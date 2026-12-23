@@ -20,7 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
-  1.66.2 Past services shows only this campus. Every campus together is left to the monitoring website; finished
+  1.66.2 Each service keeps the custom vocabulary it had (names, words for the date, general vocabulary), shown
+         from View, and its settings with any change and when (not shown yet). Past services shows only this campus. Every campus together is left to the monitoring website; finished
          services are still sent to the server for it.
   1.66.1 Past services is only the list, and everything above it on the Schedule page stays put. The averages
          by campus and combined are still worked out (service_log.py), for a website to show later.
@@ -1130,6 +1131,12 @@ class App:
         self.s.set_internal(**{f"{kind}_type": "", f"{kind}_ver": int(time.time() * 1000)})
         self.engine.after_settings({"logo"})
 
+    def settings_for_log(self):
+        """What a service's log keeps: every setting an operator can change, less accounts, addresses and vocabulary."""
+        leave = {"pco_client_id", "lyrics_host", "file", "schedule", "prompt"}
+        return {"server": __version__, "live": LIVE_VERSION,
+                **{k: self.s.d.get(k) for k in SPEC if k not in leave}}
+
     def state_for_menu(self):
         """What the Mac app's menu needs; cheap enough to ask every second."""
         return {"settings": self.s.public(), "engine": self.engine.snapshot(),
@@ -1336,7 +1343,7 @@ def services_action(app, body, window):
         ident = str(body.get("id") or "")
         summary, lines, name = app.log.one(ident)
         if act == "captions":
-            return {"lines": lines}
+            return {"lines": lines, "vocab": summary.get("vocab")}
         lang = str(body.get("lang") or "both")
         if lang not in ("en", "es", "both"):
             raise ValueError("Choose English, Español or both.")
