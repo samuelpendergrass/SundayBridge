@@ -33,6 +33,9 @@ header strong{display:block;text-align:right;text-wrap:balance}
 header nav{display:flex;gap:2px;padding:2px;border-radius:8px;background:#0006}
 .seg button{height:28px;padding:0 18px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
 .seg button[aria-pressed=true]{background:#ffffff2e;font-weight:600}
+.seg.grad{display:flex;gap:2px;padding:3px;margin-left:auto;border-radius:18px;background:#0006;border:1px solid #ffffff24}
+.seg.grad button{border-radius:15px}
+.seg.grad button[aria-pressed=true]{background:var(--btn);color:#fff}
 main{flex:1;min-height:0;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
 main>section.page{display:none;flex:1 0 auto;flex-direction:column;gap:12px}
 main>section.page.on{display:flex}
@@ -218,7 +221,7 @@ __SETTINGS_CSS__</style>
     <div class="row between"><h1>Schedule</h1><label class="row" style="gap:8px"><input type="checkbox" id="autoOn">Start and stop automatically</label></div>
     <div class="dim" id="schedLine"></div>
     <div id="planCard"></div>
-    <div class="row"><button class="pill" id="bAdd" title="Add times from Planning Center or weekly times">Add</button><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span><button class="btn" id="bPast" style="margin-left:auto" aria-expanded="false" aria-controls="past">Past services</button></div>
+    <div class="row"><button class="pill" id="bAdd" title="Add times from Planning Center or weekly times">Add</button><button class="btn" id="bRefresh">Refresh times</button><span class="dim" id="pcoRead"></span><span class="seg grad" role="group" aria-label="Which services to list"><button type="button" id="bComing" aria-pressed="true">Upcoming</button><button type="button" id="bPast" aria-pressed="false">Past</button></span></div>
     <div id="wordHome"><div id="wordBox" class="box">
       <button type="button" id="wordHead" aria-expanded="false" aria-controls="wordBody"><span class="k" id="wordTitle">Words for captions</span><span class="sum" id="wordSum"></span><span id="wordFlag"></span><span class="chev" aria-hidden="true">›</span></button>
       <div id="wordBody" hidden>
@@ -718,13 +721,14 @@ __SETTINGS__
       if(mine===logAsk){L=r;renderLog()}
     });
   }
-  // past services take the place of what is coming up, and the same button goes back
+  // past services take the place of what is coming up, and Upcoming goes back
   function showPast(on){
     $('past').hidden=!on;$('comingBox').hidden=on;
-    $('bPast').textContent=on?'Upcoming schedule':'Past services';$('bPast').setAttribute('aria-expanded',on);
+    $('bPast').setAttribute('aria-pressed',on);$('bComing').setAttribute('aria-pressed',!on);
     if(on)openLog();
   }
-  $('bPast').onclick=function(){showPast($('past').hidden)};
+  $('bPast').onclick=function(){showPast(true)};
+  $('bComing').onclick=function(){showPast(false)};
   // what this Mac has shows at once; the other campuses are read from the server after it
   function openLog(){
     services('list').then(function(){if(L.can_all)readAll()}).catch(fail);
@@ -828,7 +832,7 @@ __SETTINGS__
     if(!show||key===finishedKey)return;
     finishedKey=key;box.textContent='';
     box.appendChild(h('div',{class:'row between',style:'flex-wrap:nowrap'},h('strong',{text:list.length===1?'Service finished':list.length+' services finished'}),
-      h('button',{class:'btn',id:'bFinishedClose',text:'Not now',title:'The logs stay under Schedule, Past services',on:function(){
+      h('button',{class:'btn',id:'bFinishedClose',text:'Not now',title:'The logs stay under Schedule, Past',on:function(){
         box.hidden=true;api('/api/services',{action:'put_away',ids:list.map(function(s){return s.id})}).then(load).catch(fail);
       }})));
     list.forEach(function(s){
