@@ -6,15 +6,14 @@ Each service has two files in the data folder's "services" folder, named by when
   20261220-0900.captions.jsonl  one line for each caption, translation and filtered-out text
 
 A finished service is also sent to this campus's relay with its campus key, without the filtered-out
-text. The relay keeps it where only the server's administrator can read it, and a Mac that is set up for
-the server reads every campus's from there over SSH. Nothing here is ever on the public caption pages.
+text. The relay keeps it where only the server's administrator can read it, for the monitoring website. The
+app shows only its own campus. Nothing here is ever on the public caption pages.
 
 Viewers: the phones connected are counted every 15 seconds. For a Planning Center service only the time
 between its start and end counts, not the minutes captions run before and after.
 """
 import json
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -26,16 +25,11 @@ from pathlib import Path
 import planning
 
 FOLDER = "services"
-SERVER_FOLDER = "/var/lib/captions-relay"  # one folder per campus; see relay_host.py
 ID = re.compile(r"\d{8}-\d{4}(?:\d\d)?")
-CAMPUS = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?")
 SAMPLE_EVERY, SEND_EVERY, GRACE = 15.0, 300.0, 60.0
 NOTICE_FOR = timedelta(days=3)  # how long a finished service is offered for download
 OLD_GAP = 600.0  # a silence this long in the old single log starts another service
 MAX_SEND = 4_500_000  # the relay takes 5 MB
-# a line with the campus, then the service's own line, for every service on the server
-LIST = (f"cd {SERVER_FOLDER} 2>/dev/null || {{ echo none; exit 0; }}; for f in */*.json; do [ -e \"$f\" ] || continue; "
-        "case \"$f\" in *.captions.json) continue;; esac; dirname \"$f\"; cat \"$f\"; echo; done")
 
 
 def stamp(t):
@@ -111,7 +105,7 @@ def averages(services, today):
     """
     For the services of one campus, or of all: the average service and the average week. A week is the
     sum of its services' averages. Only scheduled services count, and a week counts once it is over
-    (unless there is no other).
+    (unless there is no other). The app does not show these; they are for the website.
     """
     counted = [(s, viewers(s)) for s in services if s.get("scheduled") and s.get("ended")]
     counted = [(s, v) for s, v in counted if v["avg"] is not None]
@@ -130,10 +124,10 @@ def averages(services, today):
 
 
 class ServiceLog:
-    def __init__(self, app, folder, clock=time.time, opener=urllib.request.urlopen, run=subprocess.run):
+    def __init__(self, app, folder, clock=time.time, opener=urllib.request.urlopen):
         self.app, self.data = app, Path(folder)
         self.folder = self.data / FOLDER
-        self.clock, self.opener, self.run = clock, opener, run
+        self.clock, self.opener = clock, opener
         self.lock = threading.RLock()
         self.index = None      # id -> summary, read from the folder once
         self.cur = None        # the service going on
@@ -144,7 +138,6 @@ class ServiceLog:
         self.sent = {}         # id -> the version the relay has
         self.asked = ""        # the relay `sent` is about
         self.problem = ""      # why services are not reaching the server
-        self.remote, self.remote_problem, self.remote_at = [], "", ""
         self.complained = False
         self.wake, self._quit = threading.Event(), threading.Event()
 
@@ -387,12 +380,6 @@ class ServiceLog:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
-    def campus_key(self):
-        """This campus's name on the server, or ""."""
-        cfg = self._relay()
-        name = cfg[0].rsplit("/", 1)[-1] if cfg else ""
-        return name if CAMPUS.fullmatch(name) else ""
-
     def send(self):
         """Sends finished services the relay does not have. The old log stays on this Mac."""
         cfg = self._relay()
@@ -422,8 +409,7 @@ class ServiceLog:
                 self.sent[s["id"]] = s["rev"]
         except urllib.error.HTTPError as e:
             self.asked = ""
-            self.problem = ("The server doesn't keep service logs yet, so other Macs can't see this campus. On the "
-                            "Campuses page, use Set up this campus once, outside every campus's services."
+            self.problem = ("The server doesn't keep service logs yet: it needs Set up this campus once."
                             if e.code == 404 else f"The server didn't take the service log ({e.code}).")
             return False
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -433,92 +419,20 @@ class ServiceLog:
         self.problem = ""
         return True
 
-    # ---- every campus, for a Mac set up for the server -----------------------------------------
-    def _ssh(self, host, command):
-        try:
-            return self.run(["ssh", host, command], stdout=subprocess.PIPE).stdout
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise ValueError(f"Couldn't reach the server: {e}") from None
-        except RuntimeError as e:
-            raise ValueError(str(e)) from None
-
-    def fetch_all(self, host):
-        """Reads the numbers of every campus. The captions are read one service at a time, when opened."""
-        try:
-            text = self._ssh(host, LIST)
-        except ValueError as e:
-            self.remote_problem = str(e)
-            return False
-        rows = text.splitlines()
-        if rows[:1] == ["none"]:
-            self.remote_problem = ("The server doesn't keep service logs yet. On the Campuses page, use Set up this "
-                                   "campus once, outside every campus's services.")
-            return False
-        found = []
-        for key, line in zip(rows[::2], rows[1::2]):
-            try:
-                s = json.loads(line)
-                datetime.fromisoformat(s["start"])
-                viewers(s)
-            except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-                continue
-            if CAMPUS.fullmatch(key) and ID.fullmatch(str(s.get("id"))):
-                found.append((key, s))
-        self.remote, self.remote_problem = found, ""
-        self.remote_at = stamp(self.clock())
-        return True
-
-    def one(self, campus, ident, host=""):
+    def one(self, ident):
         """(summary, caption lines, campus name) of one service."""
-        self._path(ident)
-        if campus == self.campus_key() or not campus:
-            s = self._load(ident)
-            if s:
-                return s, self.captions(ident), self.names().get(campus, "")
-        s = next((s for k, s in self.remote if k == campus and s["id"] == ident), None)
-        if s is None or not host or not CAMPUS.fullmatch(campus):
+        s = self._load(ident) if ID.fullmatch(ident) else None
+        if s is None:
             raise ValueError("There is no such service.")
-        try:
-            lines = json.loads(self._ssh(host, f"cat {SERVER_FOLDER}/{campus}/{ident}.captions.json"))
-            lines = [{"t": x.get("t"), "en": str(x["en"]), "es": str(x.get("es") or "")} for x in lines]
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
-            raise ValueError(f"Couldn't read that service from the server. {e}") from None
-        return s, lines, self.names().get(campus, campus)
-
-    def names(self):
-        """Campus name on the server -> the name people know it by."""
-        out = {}
-        for key, s in sorted(self.remote, key=lambda x: x[1]["start"]):
-            out[key] = str(s.get("campus") or "") or out.get(key) or key
-        out[self.campus_key()] = self.app.s.d.get("campus_name") or self.campus_key() or "This Mac"
-        return out
+        return s, self.captions(ident), str(s.get("campus") or "")
 
     def view(self, days=28):
-        """What Past services shows: numbers by campus and combined, and the list of services."""
-        mine, now = self.campus_key(), datetime.fromtimestamp(self.clock()).astimezone()
-        every = {(mine, s["id"]): s for s in self.local()}
-        for key, s in self.remote:
-            every.setdefault((key, s["id"]), s)
-        if days:
-            every = {k: s for k, s in every.items() if datetime.fromisoformat(s["start"]) > now - timedelta(days=days)}
-        names, today, keys = self.names(), now.date(), sorted({k for k, _ in every})
-        rows = [{"campus": key, "id": s["id"], "name": names.get(key, key), "title": str(s.get("title") or ""),
-                 "start": s["start"], "live": not s.get("ended"), "scheduled": bool(s.get("scheduled")),
-                 "earlier": bool(s.get("earlier")), "lines": int(s.get("lines") or 0),
-                 "week": week_of(s).isoformat(), **viewers(s)} for (key, _), s in every.items()]
-        rows.sort(key=lambda r: (datetime.fromisoformat(r["start"]), r["campus"]), reverse=True)
-        weeks = {}
-        for r in rows:
-            if r["scheduled"] and not r["live"] and r["avg"] is not None:
-                w = weeks.setdefault(r["week"], {"total": 0, "services": 0, "campuses": set()})
-                w["total"] = round(w["total"] + r["avg"], 1)
-                w["services"] += 1
-                w["campuses"].add(r["name"])
-        return {"services": rows, "weeks": {k: {**w, "campuses": sorted(w["campuses"])} for k, w in weeks.items()},
-                "campuses": [{"key": k, "name": names.get(k, k),
-                              **averages([s for (c, _), s in every.items() if c == k], today)} for k in keys],
-                "combined": averages(list(every.values()), today), "read": self.remote_at,
-                "problem": self.remote_problem or self.problem}
+        """The past services on this Mac, newest first."""
+        since = datetime.fromtimestamp(self.clock()).astimezone() - timedelta(days=days or 36500)
+        return {"services": [
+            {"id": s["id"], "title": str(s.get("title") or ""), "start": s["start"], "live": not s.get("ended"),
+             "scheduled": bool(s.get("scheduled")), "earlier": bool(s.get("earlier")), **viewers(s)}
+            for s in self.local() if datetime.fromisoformat(s["start"]) > since]}
 
     # ---- in the background -------------------------------------------------------------------------
     def _loop(self, work, every, wake):

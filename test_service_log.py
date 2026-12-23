@@ -1,7 +1,6 @@
-"""Services: the caption log, viewer averages, and their way to the server and back. No model needed.
+"""Services: the caption log, viewer averages, and their way to the server. No model needed.
 Run: python test_service_log.py"""
 import json
-import subprocess
 import tempfile
 import urllib.error
 import urllib.request
@@ -134,9 +133,8 @@ m.minutes(1)
 m.off()
 m.minutes(2)
 assert [s["title"] for s in m.log.local()] == ["Live Captions", "The Light", "The Light"]
-v = m.log.view()
-assert v["combined"]["services"] == 2 and v["combined"]["avg"] == 22.5 and v["combined"]["week"] == 45.0
-assert v["weeks"]["2026-12-14"] == {"total": 45.0, "services": 2, "campuses": ["North"]}
+v = service_log.averages(m.log.local(), nine.date())
+assert v["services"] == 2 and v["avg"] == 22.5 and v["week"] == 45.0
 
 # closed and opened again in the middle: the same service goes on
 ten = datetime(2026, 12, 27, 10, 0)
@@ -241,31 +239,18 @@ use(old, "old")
 assert two.log.send() and old.log.send() and not list((state / "old").iterdir())
 
 
-# a Mac set up for the server reads every campus, with the real commands
-def ssh(cmd, **kw):
-    assert cmd[:2] == ["ssh", "root@example.org"]
-    return subprocess.run(["sh", "-c", cmd[2].replace(service_log.SERVER_FOLDER, str(state))],
-                          stdout=subprocess.PIPE, text=True, check=True)
-
-
-m.log.run = ssh
-m.app.local_key = "k"
-m.app.s.set_internal(droplet="root@example.org")
+# the app lists its own campus only, for the period asked for
 m.t = datetime(2026, 12, 28, 8, 0).timestamp()
-seen = server.services_action(m.app, {"action": "refresh", "days": 28}, window=True)
-assert [c["name"] for c in seen["campuses"]] == ["Again", "North"] and seen["can_all"] and not seen["problem"]
-assert len(seen["services"]) == 4  # this Mac's own are not listed twice
-assert seen["combined"]["avg"] == 17.0 and seen["combined"]["week"] == 25.5 and seen["combined"]["weeks"] == 2
-other = server.services_action(m.app, {"action": "captions", "campus": "again", "id": "20261227-1000"}, True)
-assert [x["en"] for x in other["lines"]] == ["Before.", "After."]
-for campus, ident in (("again; reboot", "20261227-1000"), ("again", "x; reboot"), ("again", "20200101-0000")):
+assert len(server.services_action(m.app, {"action": "list", "days": 28}, True)["services"]) == 3
+assert server.services_action(m.app, {"action": "list", "days": 3}, True)["services"] == []
+got = server.services_action(m.app, {"action": "captions", "id": first["id"]}, True)
+assert got["lines"][0]["en"] == "Good morning."
+for ident in ("20261227-1000", "x; reboot", "../settings"):
     try:
-        server.services_action(m.app, {"action": "captions", "campus": campus, "id": ident}, True)
-        raise AssertionError(campus)
+        server.services_action(m.app, {"action": "captions", "id": ident}, True)
+        raise AssertionError(ident)
     except ValueError:
         pass
-m.log.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "none\n", "")
-assert "Set up this campus" in server.services_action(m.app, {"action": "refresh"}, True)["problem"]
 
 # a week still going on does not pull the weekly average down
 week = [{"id": "x", "start": f"2026-12-{d}T09:00:00+00:00", "end": "", "ended": "x", "scheduled": True,
