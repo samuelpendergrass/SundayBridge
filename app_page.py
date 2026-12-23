@@ -163,21 +163,12 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .foot .textlink{margin:0}
 .foot .pill:disabled{opacity:.4;cursor:default}
 #schedLine:empty,#logNote:empty{display:none}
-/* past services: the numbers, and the log of each one */
-#past{display:flex;flex-direction:column;gap:12px}
+/* past services: the list that takes the place of what is coming up */
 #past[hidden],#comingBox[hidden]{display:none}
 #past .end{display:flex;flex-wrap:wrap;gap:10px;margin-left:auto}
 #pick{position:fixed;z-index:6;display:flex;flex-direction:column;min-width:130px;padding:4px;border:1px solid var(--line);border-radius:8px;background:#1d1130;box-shadow:0 8px 24px #000a}
 #pick button{padding:7px 10px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
 #pick button:hover,#pick button:focus-visible{background:#ffffff24;outline:none}
-#logNums{overflow-x:auto}
-#logNums table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-#logNums th{padding:4px 8px;font-size:11px;font-weight:600;color:var(--dim);text-align:right}
-#logNums td{padding:8px;text-align:right;border-top:1px solid #ffffff14}
-#logNums th:first-child,#logNums td:first-child{padding-left:0;text-align:left}
-#logNums tr.all td{font-weight:700;border-top:1px solid #ffffff40}
-.weekHead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:14px 0 6px;font-size:11px;font-weight:600;color:var(--dim)}
-.weekHead:first-child{padding-top:2px}
 .svc .at{width:145px}
 .svc .what{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
 .svc .seen{width:150px;font-variant-numeric:tabular-nums}
@@ -186,6 +177,7 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 #readList .line time{width:74px}
 /* a service has finished: sits in the corner and waits, over nothing that needs a click */
 #finished{position:fixed;right:16px;bottom:16px;z-index:4;width:360px;max-width:calc(100% - 32px);border:1.5px solid transparent;border-radius:14px;background:linear-gradient(#140d24,#140d24) padding-box,var(--grad) border-box;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px #000a}
+main:has(#sched.on)~#finished{position:static;flex:none;width:auto;max-width:none;margin:0 16px 16px}   /* below the Schedule page, not over its buttons */
 #finished[hidden],main:has(#sched.on #past:not([hidden]))~#finished{display:none}   /* past services have the same buttons */
 #finished .one{display:flex;gap:12px;align-items:center;justify-content:space-between}
 #finished .one>span{min-width:0;overflow-wrap:anywhere}
@@ -237,13 +229,12 @@ __SETTINGS_CSS__</style>
       </div>
     </div></div>
     <div class="box" id="comingBox"><h2>Coming up · caption times · pick a date to edit its words</h2><div id="coming"></div></div>
-    <div id="past" hidden>
-      <div class="row"><h1>Past services</h1><span class="end"><select id="logCampus" aria-label="Campus" hidden></select>
+    <div class="box" id="past" hidden>
+      <div class="row"><h2>Past services</h2><span class="end"><select id="logCampus" aria-label="Campus" hidden></select>
         <select id="logDays" aria-label="Period"><option value="28">Last 4 weeks</option><option value="91">Last 3 months</option><option value="0">All</option></select>
         <button class="btn" id="bLogRead" hidden>Read all campuses</button></span></div>
       <div class="dim" id="logNote" role="status"></div>
-      <div class="box"><h2>Average viewers</h2><div id="logNums"></div><div class="dim" id="logHow"></div></div>
-      <div class="box"><h2>Services</h2><div id="logList"></div></div>
+      <div id="logList"></div>
     </div>
   </section>
 
@@ -729,15 +720,14 @@ __SETTINGS__
   }
   // past services take the place of what is coming up, and the same button goes back
   function showPast(on){
-    $('past').hidden=!on;$('comingBox').hidden=$('wordHome').hidden=on;
+    $('past').hidden=!on;$('comingBox').hidden=on;
     $('bPast').textContent=on?'Upcoming schedule':'Past services';$('bPast').setAttribute('aria-expanded',on);
-    if(!on)return;
-    openLog().then(function(){$('bPast').parentNode.scrollIntoView({block:'start'})});
+    if(on)openLog();
   }
   $('bPast').onclick=function(){showPast($('past').hidden)};
   // what this Mac has shows at once; the other campuses are read from the server after it
   function openLog(){
-    return services('list').then(function(){if(L.can_all)readAll()}).catch(fail);
+    services('list').then(function(){if(L.can_all)readAll()}).catch(fail);
   }
   function readAll(){
     $('bLogRead').disabled=true;$('logNote').textContent='Reading every campus from the server…';
@@ -747,10 +737,6 @@ __SETTINGS__
     if(!L)return;
     $('logNote').textContent=L.problem||(L.can_all?(L.read?'All campuses read '+day(when(L.read))+' at '+clock(when(L.read))+'.':''):
       'Shows this Mac’s services. A Mac set up for the server (Settings, Campuses) shows every campus.');
-  }
-  function weekLabel(iso){
-    var p=iso.split('-'),a=new Date(+p[0],p[1]-1,+p[2]),b=new Date(+p[0],p[1]-1,+p[2]+6),o={month:'short',day:'numeric'};
-    return 'Week of '+a.toLocaleDateString([],o)+' – '+b.toLocaleDateString([],o);
   }
   function renderLog(){
     noteLog();$('bLogRead').hidden=!L.can_all;
@@ -762,27 +748,10 @@ __SETTINGS__
     L.campuses.forEach(function(c){sel.appendChild(h('option',{value:c.key,text:c.name}))});
     sel.hidden=L.campuses.length<2;
     sel.value=want&&L.campuses.some(function(c){return c.key===want})?want:'*';
-    var body=h('tbody'),many=L.campuses.length>1;
-    function row(name,a,cls){
-      body.appendChild(h('tr',{class:cls||''},h('td',{text:name}),h('td',{text:num(a.avg)}),h('td',{text:num(a.en)}),h('td',{text:num(a.es)}),
-        h('td',{text:num(a.peak)}),h('td',{text:String(a.services)}),h('td',{text:num(a.week)})));
-    }
-    L.campuses.forEach(function(c){row(c.name,c)});
-    if(many)row('Combined',L.combined,'all');
-    var head=h('tr');['Campus','Per service','English','Español','Most at once','Services','Per week'].forEach(function(t){head.appendChild(h('th',{text:t,scope:'col'}))});
-    var nums=$('logNums');nums.textContent='';
-    if(L.campuses.length)nums.appendChild(h('table',{},h('thead',{},head),body));
-    else nums.appendChild(h('div',{class:'dim',text:'No services logged yet. Counting starts with the next one.'}));
-    $('logHow').textContent=!L.campuses.length?'':'Per week adds up the average of every service from Monday to Sunday'+(many?'; Combined adds up all campuses':'')+
-      '. Someone at two services counts twice. A week counts once it is over. Captions started by hand are listed below but not averaged.';
-    var box=$('logList'),week='';box.textContent='';
+    var many=L.campuses.length>1;
+    var box=$('logList');box.textContent='';
     L.services.forEach(function(r){
       if(sel.value!=='*'&&r.campus!==sel.value)return;
-      if(r.week!==week){
-        week=r.week;var w=L.weeks[week];
-        box.appendChild(h('div',{class:'weekHead'},h('span',{text:weekLabel(week)}),
-          w&&sel.value==='*'?h('span',{text:'Combined '+num(w.total)+' viewers · '+w.services+(w.services===1?' service':' services')+(many?' · '+w.campuses.join(', '):'')}):null));
-      }
       var t=when(r.start),info=[many?r.name:'',r.live?'live now':r.earlier?'before services were logged':r.scheduled?'':'started by hand'].filter(Boolean).join(' · ');
       box.appendChild(h('div',{class:'item svc'},h('span',{class:'at',text:day(t)+', '+clock(t)}),
         h('span',{class:'what'},r.title,info?h('span',{class:'dim',text:' · '+info}):null),
