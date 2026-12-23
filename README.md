@@ -380,6 +380,8 @@ of the AbleSet computer (for example `playback.local` or its IP address).
 - Lyrics only appear while captions are running, and switching Live captions off silences them too.
 - The "Live lyrics" switch on the dashboard turns them off (captions carry on through songs). It
   stays off until switched on again.
+- The dot by "Live lyrics" is green while AbleSet is answering and amber while it is not, whether or not
+  captions are running. Hold the pointer over it to read why. It can take about 10 seconds to notice a lost connection.
 - Lyrics are plain text (no chords or styling), are never machine translated and are not logged.
 - Spanish: add a lyrics track in Ableton named for example `Spanish +LYRICS` (or `Español`, or `ES`),
   with its clips lined up with the 1-line clips. Phones set to Spanish show it. Where it has no

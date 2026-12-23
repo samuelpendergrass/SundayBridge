@@ -68,6 +68,8 @@ button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
 .switch input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
 .switch input[type=checkbox]:checked{background:var(--btn)}
 .switch input[type=checkbox]:checked::after{left:18px}
+.switch .link{display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:#f2a043}
+.switch .link.up{background:#3ddc84}
 .switches{display:flex;flex-direction:column;align-items:flex-end;gap:10px;margin-left:auto}
 .pill.plain{background:#ffffff17;border-color:#ffffff38}
 #onPhones .head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:8px;border-bottom:1px solid #ffffff24}
@@ -297,7 +299,15 @@ __SETTINGS__
     if(!S.lyrics.on)return null;
     var c=h('input',{type:'checkbox',role:'switch',id:'lyricsOn'});c.checked=S.settings.lyrics_on!==false;
     c.onchange=function(){setting('lyrics_on',c.checked)};
-    return h('label',{class:'switch',title:'Off: phones keep showing captions during songs'},h('span',{text:'Live lyrics'}),c);
+    return h('label',{class:'switch',id:'lyricsSwitch'},h('span',{},h('i',{class:'link',id:'lyricsLink',role:'img'}),'Live lyrics'),c);
+  }
+  // the dot by "Live lyrics": green while AbleSet is answering, amber while it is not
+  function paintLink(){
+    var dot=$('lyricsLink');if(!dot)return;
+    var said='AbleSet: '+S.lyrics.note;
+    dot.className='link'+(S.lyrics.connected?' up':'');
+    dot.setAttribute('aria-label',said);
+    $('lyricsSwitch').title=said+'\nOff: phones keep showing captions during songs';
   }
   function paintWatching(){
     var n=S.engine.viewers||0;
@@ -356,7 +366,7 @@ __SETTINGS__
     if(k==='problem')sub=S.engine.error||'Captions should be running but are not. They will be tried again shortly.';
     if(k==='live')sub=S.engine.warning||'';
     var key=[view,k,word,small,sub,Math.round(frac*100),planTitle(),!!S.settings.paused,S.lyrics.on,S.settings.lyrics_on,!!S.schedule.by_hand].join('|');
-    if(key===heroKey){paintWatching();return}
+    if(key===heroKey){paintWatching();paintLink();return}
     heroKey=key;
     var box=$('heroBox');box.textContent='';
     var hero;
@@ -381,7 +391,7 @@ __SETTINGS__
       hero=h('section',{class:'hero'},ring,text,h('div',{class:'aside'},switches(k)));
     }
     box.appendChild(k==='problem'?h('div',{role:'alert'},hero):hero);
-    paintWatching();paintLevel();
+    paintWatching();paintLink();paintLevel();
   }
 
   // ---- the plan card, with names ---------------------------------------------

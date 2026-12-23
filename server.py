@@ -20,6 +20,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.69.0 A dot by "Live lyrics" on the dashboard: green while AbleSet is answering, amber while it is not.
   1.68.2 The window opens once the app has finished launching, so clicks work without leaving the app and coming back.
   1.68.1 No download offer when a service ends, and the window no longer comes forward: the logs are under Schedule, Past.
   1.68.0 "Lines of context for Español" (0 to 3, LLM only). 3 is the same as before.
@@ -209,7 +210,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.68.2"
+__version__ = "1.69.0"
 MIN_LIVE = (1, 9, 17)  # oldest live.py this server can work with
 import argparse
 import base64
