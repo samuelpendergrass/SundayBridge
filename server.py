@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.66.3 Past services updates by itself when captions start, stop or a service ends. The custom vocabulary
+         button is above its panel.
   1.66.2 Each service keeps the custom vocabulary it had (names, words for the date, general vocabulary), shown
          from View, and its settings with any change and when (not shown yet). Past services shows only this campus. Every campus together is left to the monitoring website; finished
          services are still sent to the server for it.
@@ -202,7 +204,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.66.2"
+__version__ = "1.66.3"
 MIN_LIVE = (1, 9, 12)  # oldest live.py this server can work with
 import argparse
 import base64
