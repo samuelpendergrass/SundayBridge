@@ -27,6 +27,10 @@ afterwards. Terms that Marian leaves in English are also fixed afterwards.
 Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.10.1 The LLM no longer gets stuck on one Spanish line. It could answer a new sentence with the Spanish of an
+         earlier one it had been given as context; that answer became context too, and every line after it came
+         out the same. Such an answer, or one far longer than its English (made up), is now translated again
+         without context, and dropped if it is no better.
   1.10.0 How many earlier sentences the LLM is given can be set, 0 to 3 (it was always 3).
   1.9.0  The LLM keeps what it has read of the prompt between lines, so the fixed
          instructions are not read again for every line. Same prompt, same wording.
@@ -56,8 +60,9 @@ Version history (newest first; bump __version__ on every change):
          sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.10.0"
+__version__ = "1.10.1"
 
+import difflib
 import re
 import sys
 import unicodedata
@@ -336,6 +341,41 @@ def is_degenerate(text):
         return True
     return len(set(t)) <= 3
 
+
+def _words(text):
+    return re.findall(r"\w+", text.lower())
+
+
+def alike(old, new):
+    """How much of `new` is `old` again, 0 to 1: the two as wholes, or `new` as one piece out of `old`."""
+    old, new = _words(old), _words(new)
+    m = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    piece = m.find_longest_match(0, len(old), 0, len(new)).size
+    return max(m.ratio(), piece / len(new) if piece >= COPY_MIN_WORDS else 0)
+
+
+COPY_ALIKE = 0.75     # Spanish this close to an earlier line's...
+COPY_GAP = 0.4        # ...while the English is this much less alike: copied, not translated
+COPY_MIN_WORDS = 5    # shorter Spanish can rightly be the same twice ("Let's pray." / "Let us pray now.")
+MADE_UP_RATIO = 2     # Spanish with more than this many words for each English one...
+MADE_UP_WORDS = 12    # ...and at least this many in all: made up (real Spanish runs to about 1.3)
+
+
+def is_copy(en, es, earlier):
+    """True when `es` repeats the Spanish of one of the `earlier` (english, spanish) lines but `en` says something else."""
+    for old_en, old_es in earlier:
+        same = alike(old_es, es)
+        if same >= COPY_ALIKE and same - alike(old_en, en) >= COPY_GAP:
+            return True
+    return False
+
+
+def is_made_up(en, es):
+    """True when `es` is far too long to be a translation of `en`."""
+    n = len(_words(es))
+    return n >= MADE_UP_WORDS and n > MADE_UP_RATIO * len(_words(en))
+
+
 def clean_output(text):
     """Strip things a chatty model adds around the translation."""
     t = _THINK.sub("", text).strip()
@@ -348,6 +388,7 @@ def clean_output(text):
 class Translator:
     name = "base"
     shares_gpu = False   # runs on the graphics chip Whisper uses
+    uses_context = False
 
     def __init__(self, model=None):
         self.model = model or DEFAULT_MODELS.get(self.name, "")
@@ -420,6 +461,7 @@ PENALTY_WINDOW = 20   # tokens the repetition penalty looks back over (mlx_lm's 
 class MlxLlmTranslator(Translator):
     name = "llm"
     shares_gpu = True
+    uses_context = True
 
     def __init__(self, model=None, style="standard"):
         super().__init__(model)
@@ -612,6 +654,32 @@ class TranslationWorker(threading.Thread):
             self.waiting.clear()
             self.cv.notify_all()
 
+    def _translate(self, gid, text, ctx):
+        """
+        The Spanish for `text`, or "" (phones keep the English). An LLM can answer with the Spanish of an
+        earlier line, or make up a paragraph. Kept as context, that would teach it to say the same for every
+        line that follows, so it is never kept: the line is translated again on its own.
+        """
+        es = self.tr.translate(text, context=ctx, glossary=self.get_glossary())
+        if not self.tr.uses_context:
+            return es
+        earlier = [(en, old) for g, en, old in self.context if g != gid]
+
+        def problem():
+            if is_copy(text, es, earlier):
+                return "repeats an earlier line"
+            return "far longer than the English" if is_made_up(text, es) else "" if es else "nothing usable"
+
+        bad = problem()
+        if bad and ctx:
+            print(f"\n[translate] {bad}, trying again without context", file=sys.stderr)
+            es = self.tr.translate(text, context=(), glossary=self.get_glossary())
+            bad = problem()
+        if bad and len(_words(es)) >= COPY_MIN_WORDS:
+            print(f"\n[translate] {bad}, line skipped", file=sys.stderr)
+            return ""
+        return es
+
     def run(self):
         while True:
             with self.cv:
@@ -627,7 +695,7 @@ class TranslationWorker(threading.Thread):
             ctx = [(en, es) for g, en, es in self.context if g != gid]
             ctx = ctx[max(0, len(ctx) - int(self.get_context())):]
             try:
-                es = self.tr.translate(text, context=ctx, glossary=self.get_glossary())
+                es = self._translate(gid, text, ctx)
             except Exception as e:  # noqa: BLE001
                 print(f"\n[translate error] {type(e).__name__}: {e}", file=sys.stderr)
                 continue

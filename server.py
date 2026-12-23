@@ -20,6 +20,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.69.4 Español from an LLM no longer gets stuck repeating one line (translate.py 1.10.1).
   1.69.3 Words left over when a long line is cut are heard again together with it, and the line is corrected where
          it stands, in English and Español, instead of a stray "of it." below. Phones on a public link need the
          relay updated too; until then those words are still a line of their own there. Needs live.py 1.9.19.
@@ -218,7 +219,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.69.3"
+__version__ = "1.69.4"
 MIN_LIVE = (1, 9, 19)  # oldest live.py this server can work with
 import argparse
 import base64

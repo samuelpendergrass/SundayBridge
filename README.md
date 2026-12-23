@@ -474,6 +474,13 @@ words are heard again together with the line, and the finished line is corrected
 Español. The line itself is never held back for this. Phones on a public link get it once the relay is updated; the
 Mac notices an older relay and sends it those words as a small line of their own.
 
+## Español stuck on one line (server 1.69.4)
+
+An LLM translator could answer a new line with the Español of an earlier one it was given as context, and then repeat
+it for every line after. It could also make up a paragraph for a few words, and repeat that. A repeat, or Español more
+than twice as long as its English, is now translated again without context. If that is no better, it is skipped and
+phones keep the English for that line. The server log says when this happens.
+
 ## Settings profiles (server 1.21.0)
 
 The operator page has a **Settings profile** card. **Recommended** is built in: the standard values, with the music

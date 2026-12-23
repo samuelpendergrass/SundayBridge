@@ -383,6 +383,61 @@ def test_context_setting():
     print("ok  sentences of context for the Español LLM")
 
 
+def test_no_stuck_line():
+    """An LLM that copies the Spanish it was given as context does not repeat it line after line."""
+    asked, done = [], []
+
+    class Copies(Stub):
+        uses_context = True
+        stuck = False   # True: repeats even without context
+
+        def translate(self, text, context=(), glossary=""):
+            asked.append((text, len(context)))
+            if self.stuck or (context and "copy" in text):
+                return "Hoy hace mucho sol en la playa."
+            if "made up" in text:
+                return "La casa verde tiene tres ventanas y una puerta muy grande que nadie abre."
+            return {"It is very sunny at the beach today.": "Hoy hace mucho sol en la playa.",
+                    "Pray with me.": "Oremos.", "Let us pray now.": "Oremos."}.get(text, "ES " + text)
+
+    tr = Copies()
+    w = translate.TranslationWorker(tr, lambda: "", lambda k, en, es, s: done.append(es))
+
+    def say(i, text):
+        asked.clear()
+        n = len(done)
+        w.submit(i, [i], text)
+        assert wait_for(lambda: not w.needs_work())
+        return done[n:]
+
+    w.needs_work = lambda: w.working or w.waiting
+    assert say(1, "It is very sunny at the beach today.") == ["Hoy hace mucho sol en la playa."]
+    # a copy is translated again on its own, and is not what the next line learns from
+    assert say(2, "The bus was late again, copy one.") == ["ES The bus was late again, copy one."]
+    assert asked == [("The bus was late again, copy one.", 1), ("The bus was late again, copy one.", 0)], asked
+    assert [es for _, _, es in w.context].count("Hoy hace mucho sol en la playa.") == 1
+    # the speaker saying it again is not a copy
+    assert say(3, "It is very sunny at the beach today.") == ["Hoy hace mucho sol en la playa."] and len(asked) == 1
+    # two ways to say a short line may share their Spanish
+    assert say(4, "Pray with me.") == ["Oremos."] and say(5, "Let us pray now.") == ["Oremos."]
+    # a paragraph made up for a few words is not shown, and is not what the next line learns from
+    assert say(9, "made up for this") == [] and "La casa" not in str(w.context)
+    # still the same without context: skipped, and phones keep the English
+    tr.stuck = True
+    assert say(6, "My brother paints old boats.") == []
+    tr.stuck = False
+    assert say(7, "And now we go on.") == ["ES And now we go on."]
+    # Marian reads no context, so it is never asked twice
+    tr.uses_context, tr.stuck = False, True
+    assert say(8, "Something else entirely here.") == ["Hoy hace mucho sol en la playa."] and len(asked) == 1
+    w.close()
+    old = [("Good evening to all.", "La casa verde tiene tres ventanas. Mi hermano pinta barcos viejos los lunes.")]
+    assert translate.is_copy("We leave at nine.", "Mi hermano pinta barcos viejos los lunes.", old)   # only its end
+    assert not translate.is_copy("We leave at nine.", "Salimos a las nueve.", old)
+    assert translate.MlxLlmTranslator.uses_context and not translate.MarianTranslator.uses_context
+    print("ok  Español does not get stuck on one line")
+
+
 def test_prompt_memory():
     """A tiny random model: keeping the read prompt gives the same words, and reads far less."""
     try:
@@ -462,6 +517,7 @@ if __name__ == "__main__":
     main()
     test_needs_gpu()
     test_context_setting()
+    test_no_stuck_line()
     test_prompt_memory()
     test_styles_and_thinking()
     test_english_first()
