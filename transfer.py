@@ -23,7 +23,7 @@ GROUPS = (
     ("Always correct", ("corrections",)),
     ("Text cleanup", ("screen_rules",)),
     ("Ignored phrases", ("blocklist",)),
-    ("Spanish translation", ("translate", "translate_model", "translate_style", "translate_group", "english_first")),
+    ("Spanish translation", ("translate", "translate_model", "translate_style", "translate_context", "translate_group", "english_first")),
     ("Spanish glossary", ("translate_glossary",)),
     ("Phone page look", ("title", "pause_label", "accent", "accent_style", "background", "phone_header",
                          "logo_size", "logo_plate", "show_guess", "show_guess_es", "row_words", "early_rows", "spanish_breaks")),

@@ -27,6 +27,7 @@ afterwards. Terms that Marian leaves in English are also fixed afterwards.
 Use "High Desert Church => High Desert Church" to keep a name untranslated.
 
 Version history (newest first; bump __version__ on every change):
+  1.10.0 How many earlier sentences the LLM is given can be set, 0 to 3 (it was always 3).
   1.9.0  The LLM keeps what it has read of the prompt between lines, so the fixed
          instructions are not read again for every line. Same prompt, same wording.
   1.8.0  English first (a setting, on by default): the LLM pauses between tokens
@@ -55,7 +56,7 @@ Version history (newest first; bump __version__ on every change):
          sentences from multi-sentence input) and silence the length warning.
   1.0.0  First version: marian and llm backends.
 """
-__version__ = "1.9.1"
+__version__ = "1.10.0"
 
 import re
 import sys
@@ -570,9 +571,11 @@ class TranslationWorker(threading.Thread):
     MAX_WAITING = 6
     MAX_WAITING_ENGLISH_FIRST = 3   # with English first on: skip ahead sooner
 
-    def __init__(self, translator, get_glossary, on_result):
+    def __init__(self, translator, get_glossary, on_result, get_context=lambda: 3):
+        """get_context() -> how many earlier sentences to give the translator, 0 to 3."""
         super().__init__(daemon=True)
         self.tr, self.get_glossary, self.on_result = translator, get_glossary, on_result
+        self.get_context = get_context
         self.cv = threading.Condition()
         self.waiting = {}            # gid -> (keys, text), oldest first
         self.context = []            # [gid, english, spanish] of recent sentences
@@ -613,7 +616,8 @@ class TranslationWorker(threading.Thread):
                 keys, text = self.waiting.pop(gid)
                 self.working = True
             t0 = time.time()
-            ctx = [(en, es) for g, en, es in self.context if g != gid][-3:]
+            ctx = [(en, es) for g, en, es in self.context if g != gid]
+            ctx = ctx[max(0, len(ctx) - int(self.get_context())):]
             try:
                 es = self.tr.translate(text, context=ctx, glossary=self.get_glossary())
             except Exception as e:  # noqa: BLE001

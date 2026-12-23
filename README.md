@@ -107,7 +107,8 @@ never *Text cleanup*), so it knows how a sentence began and which names are in p
 many: 1 is only the line before, up to 4, 0 = off. It applies from the next line. Lines more than 30 s old are left
 out, one line gives at most 30 words, several at most 60, and a restart starts empty. It replaces the earlier
 *Context words from the previous line*, which never reached past one line.
-Español does not use it: the LLM translator is given the last three sentences with their Spanish, Marian nothing.
+Español has its own setting, *Lines of context for Español* (0 to 3, usually 3): the earlier sentences, with their
+Spanish, that the LLM translator is given. Marian uses none.
 If a line starts by repeating five or more words of the context (Whisper
 sometimes copies it), that line is transcribed again without context and the
 second result is used; the copied version is listed under *Filtered out*. A line

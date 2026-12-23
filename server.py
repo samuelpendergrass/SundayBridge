@@ -20,6 +20,7 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.68.0 "Lines of context for Español" (0 to 3, LLM only). 3 is the same as before.
   1.67.0 "Lines of context" (0 to 4) replaces "Context words from the previous line", which only ever covered one
          line. 1 is the same as before. Needs live.py 1.9.17.
   1.66.3 Past services updates by itself when captions start, stop or a service ends. The custom vocabulary
@@ -206,7 +207,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.67.0"
+__version__ = "1.68.0"
 MIN_LIVE = (1, 9, 17)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -298,7 +299,7 @@ DEFAULTS = {
     "prompt": INITIAL_PROMPT, "blocklist": "", "corrections": "", "screen_rules": "",
     "context_lines": 1,  # finished lines before this one that Whisper is given (live.context_text)
     # Spanish translation: "off", "marian" or "llm" (see translate.py)
-    "translate": "off", "translate_model": "", "translate_style": "standard", "translate_glossary": "",
+    "translate": "off", "translate_model": "", "translate_style": "standard", "translate_context": 3, "translate_glossary": "",
     "translate_group": True, "english_first": True,
     "spanish_breaks": "natural",  # or "chunks" or "rows": laid out like the English
     # weekly start/stop times (see schedule.py)
@@ -353,7 +354,7 @@ SPEC = {
     "context_lines": ("num", 0, 4),
     "blocklist": ("str",), "corrections": ("str",), "screen_rules": ("str",),
     "translate": ("choice", list(translate.BACKENDS) + ["off"]),
-    "translate_model": ("str",), "translate_style": ("choice", list(translate.STYLES)), "translate_glossary": ("str",),
+    "translate_model": ("str",), "translate_style": ("choice", list(translate.STYLES)), "translate_context": ("num", 0, 3), "translate_glossary": ("str",),
     "translate_group": ("bool",), "english_first": ("bool",), "spanish_breaks": ("choice", ["natural", "chunks", "rows"]),
     "row_words": ("num", 3, 10), "early_rows": ("bool",), "show_guess": ("bool",), "show_guess_es": ("bool",),
     "schedule_on": ("bool",), "schedule": ("schedule",),
@@ -983,7 +984,8 @@ class Engine:
             return
         self.groups = translate.GroupTracker(enabled=bool(d["translate_group"]))
         self.trans = translate.TranslationWorker(
-            tr, lambda: self.s.d["translate_glossary"], self._on_translation)
+            tr, lambda: self.s.d["translate_glossary"], self._on_translation,
+            lambda: self.s.d["translate_context"])
 
     def _on_translation(self, keys, en, es, secs):
         revised = len(keys) > 1
@@ -992,7 +994,7 @@ class Engine:
         # lag: the model's own time. delay: from the words being heard to the Spanish (what viewers feel).
         rec = {"type": "translation", "keys": ops, "text": en, "es": es, "revised": revised, "lag": round(secs, 2),
                "model": getattr(self.trans.tr, "model", "") if self.trans else "",
-               "style": self.s.d["translate_style"], "t": time.time()}
+               "style": self.s.d["translate_style"], "context": int(self.s.d["translate_context"]), "t": time.time()}
         if heard is not None:
             rec["delay"] = round(time.time() - heard, 2)
         self._log(rec)
@@ -2512,7 +2514,7 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <div class="note">Fixes words it keeps getting wrong, one per line: wrong =&gt; right. Whole words only, capitals ignored. Corrected lines also guide the speech model on the next line, so use this for names and real mistakes.</div>
       <textarea data-k="corrections" placeholder="pastor john =&gt; Pastor Jon"></textarea>
       <label>Lines of context</label>
-      <div class="note">How many finished lines the speech model reads from just before this one, so it knows how a sentence began. 1 = only the line before, 0 = off. More can help when a pause splits a sentence, but a misheard word can carry further. Lines over 30 seconds old are left out, and so is anything beyond about 60 words. Español does not use this: the LLM translator always sees the last three sentences, and Marian sees none.</div>
+      <div class="note">How many finished lines the speech model reads from just before this one, so it knows how a sentence began. 1 = only the line before, 0 = off. More can help when a pause splits a sentence, but a misheard word can carry further. Lines over 30 seconds old are left out, and so is anything beyond about 60 words. Español has its own setting, with the translation settings.</div>
       <input type="number" data-k="context_lines" min="0" max="4" step="1">
       <div class="note">The hint, context and word lists apply from the next sentence. Model and language need a restart.</div>
     </div>
@@ -2532,6 +2534,9 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
       <label>Español style</label>
       <div class="note">LLM only. Conversational asks for spoken Español the way an interpreter would say it, rephrased freely. A change needs a restart.</div>
       <select data-k="translate_style"><option value="standard">Standard</option><option value="conversational">Conversational</option></select>
+      <label>Lines of context for Español</label>
+      <div class="note">LLM only; Marian uses no context. How many earlier sentences, with their Español, the model reads before translating the next one. Fewer is a little faster. More helps it keep names, wording and who is being spoken to the same. 3 is the usual, 0 = none.</div>
+      <input type="number" data-k="translate_context" min="0" max="3" step="1">
       <label>Glossary</label>
       <div class="note">Terms to translate your way, one per line: English =&gt; Español. Repeat a name on both sides to keep it untranslated.</div>
       <textarea data-k="translate_glossary" placeholder="Romans =&gt; Romanos&#10;Pastor Jon =&gt; Pastor Jon"></textarea>
