@@ -266,6 +266,14 @@ class GroupTracker:
         g["words"] += words
         return g, cont
 
+    def replace(self, text):
+        """The line added last now reads `text`. Returns its group, or None when there is none."""
+        g, t = self.cur, text.strip()
+        if g:
+            g["words"] += len(t.split()) - len(g["texts"][-1].split())
+            g["texts"][-1] = t
+        return g
+
 
 # --------------------------------------------------------------------------
 # Script guard: Spanish uses only Latin letters

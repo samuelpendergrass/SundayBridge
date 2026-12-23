@@ -467,6 +467,13 @@ The viewer's language control shows the current language (English or Español); 
 - A preview could turn words white that the cut then moved to the next line, which wrote them again. The phone
   page now skips them.
 
+## Words left over after a cut (server 1.69.3, live 1.9.19)
+
+A line at its length limit is cut at the best gap there is. When the speaker then stops within 2 seconds, those last
+words are heard again together with the line, and the finished line is corrected where it stands, in English and
+Español. The line itself is never held back for this. Phones on a public link get it once the relay is updated; the
+Mac notices an older relay and sends it those words as a small line of their own.
+
 ## Settings profiles (server 1.21.0)
 
 The operator page has a **Settings profile** card. **Recommended** is built in: the standard values, with the music
