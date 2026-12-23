@@ -20,6 +20,8 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.69.2 Speech that sounds like music for a moment no longer cuts a line short in the middle of a word. The service
+         log says why each line ended and how loud it was. Needs live.py 1.9.18.
   1.69.1 Phones and the dashboard always end up with the finished English line. A row that turned white from
          previews used to keep their wording even when the finished line differed, and shorter rows made that
          more common.
@@ -213,8 +215,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.69.1"
-MIN_LIVE = (1, 9, 17)  # oldest live.py this server can work with
+__version__ = "1.69.2"
+MIN_LIVE = (1, 9, 18)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
