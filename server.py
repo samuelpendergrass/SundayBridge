@@ -20,6 +20,11 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.70.0 A website for every campus (monitor.py on the server): the dashboard with live captions, the schedule,
+         past services and viewers, read only, with Planning Center sign-in. This Mac now also tells the server its
+         next service, names, vocabulary and settings for it (report.py). Set up from the Campuses page.
+         Compare settings: numbered, dated settings versions on the server, each with a comment. A Mac shows its own
+         settings beside a version, and saves ticked ones as the next version or takes them from it (versions.py).
   1.69.4 Español from an LLM no longer gets stuck repeating one line (translate.py 1.10.1).
   1.69.3 Words left over when a long line is cut are heard again together with it, and the line is corrected where
          it stands, in English and Español, instead of a stray "of it." below. Phones on a public link need the
@@ -219,7 +224,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.69.4"
+__version__ = "1.70.0"
 MIN_LIVE = (1, 9, 19)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -252,10 +257,12 @@ import ssh_key
 import updates
 import finder
 import sharing
+import versions
 import words
 import lyrics
 import planning
 import push
+import report
 import schedule
 import service_log
 import gpu
@@ -709,6 +716,8 @@ class Engine:
         self._song_t = 0.0
         self._lyric_op = None  # the number this Mac's window knows the lyric line by
         self.lags = deque(maxlen=20)
+        self.delays = {"en": deque(maxlen=5), "es": deque(maxlen=5)}  # words heard to line posted, for the website
+        self.spoke_at = self.music_at = 0.0  # when speech was last heard; since when music has been
         self._heard = {}  # this Mac's line number -> when its last words were heard
         self._last_level_t = 0.0
         self._lv = deque(maxlen=30)  # last 3 s of chunk levels, for the music meter
@@ -771,6 +780,8 @@ class Engine:
             self.pending_restart = False
             self.warning, self._vad_broken, self._vad_on = "", False, False
             self.trans_failed = False
+            for d in self.delays.values():
+                d.clear()
             self.thread = threading.Thread(
                 target=self._main, args=(self.stop_evt, transcribe), daemon=True)
             self.thread.start()
@@ -933,6 +944,9 @@ class Engine:
                 level, g = live.steadiness(self._lv)
                 gap = round(g, 1)
                 music = bool(level > self.s.d["band_min_level_db"] and g < self.s.d["band_gap_db"])
+            self.music_at = (self.music_at or now) if music else 0.0
+            if in_speech or loud:
+                self.spoke_at = now
             self.op_hub.publish({"type": "level", "db": round(float(db), 1),
                                  "gap": gap, "music": music,
                                  "speaking": bool(in_speech or loud),
@@ -1025,6 +1039,7 @@ class Engine:
               "revised": revised, "lag": round(secs, 2)}
         if heard is not None:
             ev["delay"] = round(time.time() - heard, 2)
+            self.delays["es"].append(ev["delay"])
         self.op_hub.publish(ev)
         ks = [k for k, _ in keys if k is not None]
         if ks and self.s.d["publish"]:
@@ -1059,6 +1074,7 @@ class Engine:
             self._log(rec)
         if ev["type"] == "final" and text and "delay" in ev:
             self._heard[opev["seq"]] = time.time() - ev["delay"]
+            self.delays["en"].append(ev["delay"])
             while len(self._heard) > 50:
                 del self._heard[next(iter(self._heard))]
         worker, groups = self.trans, self.groups
@@ -1135,6 +1151,7 @@ class App:
         self.words = words.Words(settings, Path(settings.path).parent, run=relay_setup.runner())
         self.sharing = sharing.Sharing(self, Path(settings.path).parent, clean, PROFILE_KEYS, sniff_image,
                                        MAX_LOGO, run=relay_setup.runner())
+        self.versions = versions.Versions(self, Path(settings.path).parent, clean, run=relay_setup.runner())
         self.log = service_log.ServiceLog(self, Path(settings.path).parent)
         engine.record = self.log.record
         self.updater = updates.Updater(__version__, Path(settings.path).parent, engine, self.scheduler,
@@ -1180,6 +1197,13 @@ class App:
         leave = {"pco_client_id", "lyrics_host", "file", "schedule", "prompt"}
         return {"server": __version__, "live": LIVE_VERSION,
                 **{k: self.s.d.get(k) for k in SPEC if k not in leave}}
+
+    def report_now(self):
+        """For the monitoring website, by way of the relay (report.py)."""
+        return report.now(self)
+
+    def report_about(self):
+        return report.about(self, next_word_date(self), __version__)
 
     def state_for_menu(self):
         """What the Mac app's menu needs; cheap enough to ask every second."""
@@ -1236,13 +1260,19 @@ def campus_action(app, body):
         found = app.campus.check(body)
         app.s.set_internal(droplet=found["host"])
         return found
-    if act not in ("deploy", "remove", "use", "pick"):
+    if act == "site_update":  # captions carry on
+        return app.campus.site_update(body)
+    if act not in ("deploy", "remove", "site", "use", "pick"):
         raise ValueError("unknown action")
     # these interrupt captions on phones
     if app.engine.state == "running":
         raise ValueError("Captions are live on this Mac. Do this outside a service.")
     if act == "remove":
         return app.campus.remove(body, lambda: disconnect_relay(app))
+    if act == "site":
+        found = app.campus.site(body)
+        app.s.set_internal(droplet=found["host"])
+        return found
     if act == "pick":  # choose the campus file in a Mac window, then use it
         path = relay_setup.choose_file("Choose the campus file (relay-CAMPUS.json)")
         if path is None:
@@ -1326,6 +1356,29 @@ def sharing_action(app, body):
             "message": app.sharing.message()}
 
 
+def versions_action(app, body):
+    """Compare settings: this Mac beside a settings version on the server. Saving one needs the server's SSH key."""
+    if not isinstance(body, dict):
+        raise ValueError("expected an object")
+    act, n, v = body.get("action"), int(body.get("n") or 0), app.versions
+    host = str(app.s.d.get("droplet") or "") if app.local_key else ""
+    if host:
+        host = relay_setup.Setup.values({"host": host, "domain": "example.org", "name": "settings"})[0]
+    if act == "refresh":
+        v.fetch(host)
+    elif act == "save":
+        if not host:
+            raise ValueError("Versions are saved from a SundayBridge app that is set up for the server (Campuses).")
+        n = v.save(host, n, body.get("keys"), body.get("note"), __version__)
+    elif act == "use":
+        v.use(n, body.get("keys"))
+    elif act == "undo":
+        v.undo()
+    elif act != "get":
+        raise ValueError("unknown action")
+    return {**v.view(n), "can_save": bool(host)}
+
+
 def transfer_action(app, body):
     """Export and import on the Campuses page. Only from the Mac app: it opens the Mac's file windows."""
     if not app.local_key:
@@ -1389,9 +1442,7 @@ def services_action(app, body, window):
         if lang not in ("en", "es", "both"):
             raise ValueError("Choose English, Español or both.")
         text = service_log.as_text(summary, lines, name, lang)
-        title = re.sub(r'[^\w ,.&()-]+', " ", f"{summary['start'][:10]} {summary.get('title') or 'Captions'} {name}"
-                       + {"en": " English", "es": " Español"}.get(lang, ""))
-        title = " ".join(title.split())[:120] + ".txt"
+        title = service_log.file_name(summary, name, lang)
         if not window:
             return {"name": title, "text": text}
         path = relay_setup.choose_new_file("Save the captions", title)
@@ -1690,6 +1741,8 @@ def make_operator_handler(app):
                     return send_json(self, 200, transfer_action(app, body))
                 elif path == "/api/share":
                     return send_json(self, 200, sharing_action(app, body))
+                elif path == "/api/versions":
+                    return send_json(self, 200, versions_action(app, body))
                 elif path == "/api/services":
                     window = not self.headers.get("Authorization")  # signed in with the app's own cookie
                     return send_json(self, 200, services_action(app, body, window))
@@ -1774,6 +1827,8 @@ main{padding:20px 20px calc(100vh - var(--slot));max-width:44rem;margin:0 auto}
 html.plain body{background:var(--bg)}
 /* shown inside the operator's window, beside the other language (?embed=en or es) */
 html.embed{--slot:88vh;scrollbar-width:none}
+/* on a phone, on the website for every campus: a long row takes two lines there */
+@media(max-width:480px) and (max-height:260px){html.embed{--slot:76vh}}
 html.embed::-webkit-scrollbar{display:none}
 html.embed body{background:transparent;min-height:0}
 html.embed header,html.embed #banner{display:none}
@@ -1828,7 +1883,8 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
   // Scrolling a little on every frame stuttered on phones: some lines jumped or overshot.
   var lastSetY=-1,slides=[],SLIDE_MS=550,mainEl=document.querySelector('main');
   var SLOT=embed?0.88:0.75;            // the newest row sits this far down the screen, always
-  function slotPx(){return window.innerHeight*SLOT}
+  var small=embed&&window.matchMedia?matchMedia('(max-width:480px) and (max-height:260px)'):null;
+  function slotPx(){return window.innerHeight*(small&&small.matches?0.76:SLOT)}
   // Layout position in the page, ignoring the rise animation, so scrolling and the bar never chase a moving row.
   function docTop(el){var y=0;for(;el;el=el.offsetParent)y+=el.offsetTop;return y}
   // The white rows at the anchor: every row of the line that the newest row belongs to. This is what the bar marks.

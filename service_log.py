@@ -75,6 +75,12 @@ def read_captions(records):
     return lines
 
 
+def file_name(summary, campus, lang="both"):
+    name = re.sub(r'[^\w ,.&()-]+', " ", f"{summary['start'][:10]} {summary.get('title') or 'Captions'} {campus}"
+                  + {"en": " English", "es": " Español"}.get(lang, ""))
+    return " ".join(name.split())[:120] + ".txt"
+
+
 def as_text(summary, lines, campus, lang="both"):
     """The file people download: "en", "es", or "both" with the Spanish under each line."""
     if lang == "es" and not any(x.get("es") for x in lines):
@@ -89,7 +95,7 @@ def as_text(summary, lines, campus, lang="both"):
             out.append(f"English {v['en']:g} on average, Español {v['es']:g} on average")
     out.append("")
     for x in lines:
-        at = f"{datetime.fromtimestamp(x['t']):%-I:%M:%S %p}" if x.get("t") else ""
+        at = f"{datetime.fromtimestamp(x['t'], when.tzinfo):%-I:%M:%S %p}" if x.get("t") else ""
         if lang == "both":
             out += [f"[{at}] {x['en']}"] + ([f"    ES: {x['es']}"] if x.get("es") else []) + [""]
         elif x.get(lang):
@@ -107,9 +113,10 @@ def averages(services, today):
     """
     For the services of one campus, or of all: the average service and the average week. A week is the
     sum of its services' averages. Only scheduled services count, and a week counts once it is over
-    (unless there is no other). The app does not show these; they are for the website.
+    (unless there is no other). The app does not show these; they are for the website, whose list of services
+    already has each one's viewers in place of its minutes.
     """
-    counted = [(s, viewers(s)) for s in services if s.get("scheduled") and s.get("ended")]
+    counted = [(s, s if "avg" in s else viewers(s)) for s in services if s.get("scheduled") and s.get("ended")]
     counted = [(s, v) for s, v in counted if v["avg"] is not None]
     if not counted:
         return {"services": 0, "avg": None, "peak": None, "en": None, "es": None, "week": None, "weeks": 0}

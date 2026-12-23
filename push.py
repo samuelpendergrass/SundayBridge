@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 HEARTBEAT = 3.0
 RETRY = 5.0
+ABOUT_EVERY = 30.0  # how often to look whether what the website shows about this Mac has changed
 
 
 def load_config(path):
@@ -66,7 +67,9 @@ class Pusher:
         self.q = None
         self.session = ""
         self.need = set()   # pictures ("logo", "submark") the relay says it is missing
+        self.complained = False
         self.sent = {}      # picture -> address (from the status) the relay already has
+        self.about, self.looked = None, 0.0  # what the relay was last told about this Mac, and when it was checked
         self.replaces = False  # the relay's phone page can put a finished line right
         self.line = {}         # the last finished line sent
         self._quit = threading.Event()
@@ -86,6 +89,22 @@ class Pusher:
         if r.status != 200:
             raise ConnectionError(f"the relay answered {r.status}")
         return json.loads(data)
+
+    def _report(self, reset):
+        """For the monitoring website (report.py). A problem here must never hold up captions."""
+        try:
+            out = {"now": self.app.report_now()}
+            if reset or time.monotonic() - self.looked >= ABOUT_EVERY:
+                self.looked = time.monotonic()
+                about = self.app.report_about()
+                if reset or about != self.about:
+                    out["about"] = self.about = about
+            return out
+        except Exception as e:  # noqa: BLE001
+            if not self.complained:
+                self.complained = True
+                print(f"[relay] report: {type(e).__name__}: {e}", file=sys.stderr)
+            return {}
 
     def _suit(self, ev):
         """The event as this relay can use it, or None for nothing to send."""
@@ -118,6 +137,7 @@ class Pusher:
         body = {"session": self.session, "reset": reset, "events": newest_partial_only(events),
                 "health": {"running": engine.state == "running",
                            "expected": self.app.scheduler.expected()}}
+        body.update(self._report(reset))
         # a picture goes with (never after) the status that names it, or phones ask too early
         for kind in ("logo", "submark"):
             wanted = (hub.status or {}).get(kind)

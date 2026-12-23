@@ -52,7 +52,7 @@ def main(argv):
 
     import deploy_relay
 
-    missing = [f for f in deploy_relay.FILES if not (deploy_relay.HERE / f).is_file()]
+    missing = [f for f in deploy_relay.FILES + deploy_relay.SITE_FILES if not (deploy_relay.HERE / f).is_file()]
     assert not missing, f"campus setup would have nothing to copy: {missing}"
     print("ok  relay files for campus setup", flush=True)
 
