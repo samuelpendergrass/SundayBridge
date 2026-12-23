@@ -196,9 +196,9 @@ p{margin:0}
 .count>div>b{padding-top:8px;font-size:16px}
 /* one language at a time, with a small switch beside the numbers: both stay in the same place, so changing moves nothing */
 .feedRow{display:grid;grid-template-columns:minmax(0,1fr);padding-top:8px}
-.langs{display:flex;align-items:center;font-size:12px}
-.langs .seg{margin-left:auto}
-.langs button{position:relative;min-height:28px;padding:0 10px;font-size:12px;font-variant-numeric:tabular-nums}
+.langs{display:block}
+.langs .seg{display:flex}
+.langs button{flex:1;position:relative;min-height:28px;padding:0 10px;font-size:12px;font-variant-numeric:tabular-nums}
 .langs button span{font-weight:400;color:var(--dim)}
 .langs button::after{content:"";position:absolute;inset:-9px 0}
 .feed{grid-area:2/1;padding-right:0;transition:opacity .2s,visibility 0s}
@@ -431,9 +431,9 @@ SCRIPT = r"""
     else if(k.have!==want){  // the phone page itself, one for each language; gone when not looked at
       k.have=want;k.row.textContent='';k.head={};
       k.fast={};
-      if(want==='en es')k.row.appendChild(h('div',{class:'langs'},k.fast.label=h('span',{class:'dim',text:'Latency'}),h('div',{class:'seg',role:'group','aria-label':'Language'},
-        h('button',{type:'button',lang:'en','aria-label':'English',on:function(){speak('en')}},'EN',k.fast.en=h('span')),
-        h('button',{type:'button',lang:'es','aria-label':'Español',on:function(){speak('es')}},'ES',k.fast.es=h('span')))));
+      if(want==='en es')k.row.appendChild(h('div',{class:'langs'},h('div',{class:'seg',role:'group','aria-label':'Language'},
+        h('button',{type:'button',lang:'en',on:function(){speak('en')}},'English',k.fast.en=h('span')),
+        h('button',{type:'button',lang:'es',on:function(){speak('es')}},'Español',k.fast.es=h('span')))));
       (want?want.split(' '):[]).forEach(function(l){
         k.head[l]=h('span');
         var name=l==='es'?'Español':'English';
@@ -449,7 +449,6 @@ SCRIPT = r"""
       var lag=l==='es'?c.lag_es:c.lag,known=lag!==null&&lag!==undefined;
       put(k.head[l],known?'Latency '+lag.toFixed(1)+'s':'');
       if(k.fast[l])put(k.fast[l],known?' '+lag.toFixed(1)+'s':'');
-      if(k.fast.label&&l==='en')k.fast.label.hidden=!known;
     });
   }
 
