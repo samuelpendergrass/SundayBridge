@@ -20,6 +20,9 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.69.3 Words left over when a long line is cut are heard again together with it, and the line is corrected where
+         it stands, in English and Español, instead of a stray "of it." below. Phones on a public link need the
+         relay updated too; until then those words stay a line of their own. Needs live.py 1.9.19.
   1.69.2 Speech that sounds like music for a moment no longer cuts a line short in the middle of a word. The service
          log says why each line ended and how loud it was. Needs live.py 1.9.18.
   1.69.1 Phones and the dashboard always end up with the finished English line. A row that turned white from
@@ -215,8 +218,8 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.69.2"
-MIN_LIVE = (1, 9, 18)  # oldest live.py this server can work with
+__version__ = "1.69.3"
+MIN_LIVE = (1, 9, 19)  # oldest live.py this server can work with
 import argparse
 import base64
 import hmac
@@ -538,9 +541,9 @@ LYRIC_WAIT = 4.0  # longest the first lyric of a song waits for the sentence bef
 class Cfg:
     """Live attribute view of the settings dict, for live.run()."""
 
-    def __init__(self, d, lyrics=lambda: None, lyrics_taken=None, previews_yield=None):
+    def __init__(self, d, lyrics=lambda: None, lyrics_taken=None, previews_yield=None, rejoin=None):
         self._d, self._lyrics, self._taken = d, lyrics, lyrics_taken
-        self._yield = previews_yield
+        self._yield, self._rejoin = previews_yield, rejoin
 
     def __getattr__(self, k):
         if k == "lyrics":
@@ -549,6 +552,8 @@ class Cfg:
             return self._taken
         if k == "previews_yield":
             return self._yield
+        if k == "rejoin":
+            return self._rejoin
         try:
             return self._d[k]
         except KeyError:
@@ -570,6 +575,7 @@ class Hub:
         self.tbacklog = deque(maxlen=backlog)  # Spanish for the sentences above
         self.status = None
         self.seq = 0
+        self.rejoin_ok = True  # False while the public relay is too old to replace a finished line
         self.boot = secrets.token_hex(4)
 
     def subscribe(self, internal=False, spanish=False):
@@ -594,9 +600,19 @@ class Hub:
             self.internal.discard(q)
             self.spanish.discard(q)
 
+    def _replace(self, ev):
+        """A finished line that now reads differently keeps its number and its place. False: it is not kept here."""
+        for i, e in enumerate(self.backlog):
+            if e.get("seq") == ev["seq"]:
+                self.backlog[i] = ev
+                return True
+        return False
+
     def publish(self, ev):
         with self.lock:
-            if ev["type"] == "final" and ev.get("text"):
+            if ev["type"] == "final" and ev.get("rejoin"):
+                self._replace(ev)
+            elif ev["type"] == "final" and ev.get("text"):
                 self.seq += 1
                 ev["seq"] = self.seq
                 self.backlog.append(ev)
@@ -681,6 +697,7 @@ class Engine:
         self.warning, self.tx = "", None
         self.trans, self.trans_failed, self.groups = None, False, None
         self.fn = None
+        self._line = None  # the last finished line: its id and its numbers on this Mac and on phones
         self.op_hub, self.pub_hub = op_hub, pub_hub
         self.fn_factory = fn_factory or live.make_whisper_fn
         self.source_factory = source_factory
@@ -841,7 +858,8 @@ class Engine:
                 self.tx = tx
             source = self._make_source(stop)
             self._set_state("running" if transcribe else "monitoring")
-            live.run(source, Cfg(self.s.d, self.lyric_state, self.lyrics_taken, self.spanish_waiting), tx or live.NullTranscriber(),
+            live.run(source, Cfg(self.s.d, self.lyric_state, self.lyrics_taken, self.spanish_waiting,
+                                 lambda: self.pub_hub.rejoin_ok), tx or live.NullTranscriber(),
                      on_level=self._on_level, detector=self._detect)
         except Exception as e:  # noqa: BLE001
             error = f"{type(e).__name__}: {e}"
@@ -1030,7 +1048,11 @@ class Engine:
         publish = bool(self.s.d["publish"])
         if ev["type"] == "final" and text and hasattr(self.fn, "correct"):
             self.fn.correct(base)  # context for Whisper: the corrected text
+        line, rejoin = self._line, bool(ev.pop("rejoin", False))
+        rejoin = rejoin and bool(text and line and line["id"] == ev.get("id", 0) - 1)
         opev = dict(ev)
+        if rejoin:  # the line before, with its last words: it takes that line's place everywhere
+            opev.update(seq=line["op"], rejoin=True)
         self.op_hub.publish(opev)  # fills in opev["seq"] for finals
         if ev["type"] == "final" and text:
             self.lags.append(ev["lag"])
@@ -1048,15 +1070,24 @@ class Engine:
             pev = {"type": ev["type"], "text": text, "id": ev.get("id")}
         if ev["type"] == "final" and text and worker and groups:
             # matching the English means one piece of Spanish for each piece of English
+            if rejoin:
+                grp = groups.replace(text)
             groups.enabled = bool(self.s.d["translate_group"]) and self.s.d["spanish_breaks"] == "natural"
             gpu.enabled = bool(self.s.d["english_first"])
-            grp, cont = groups.add(text, ev.get("cont", False))
-            if pev is not None and cont:
-                pev["cont"] = True  # tells the phone this line continues the one above
+            if not rejoin:
+                grp, cont = groups.add(text, ev.get("cont", False))
+                if pev is not None and cont:
+                    pev["cont"] = True  # tells the phone this line continues the one above
+        if rejoin and pev is not None:
+            pev = {**pev, "seq": line["pub"], "cont": line["cont"], "rejoin": True} if line["pub"] else None
         if pev is not None:
             self.pub_hub.publish(pev)  # fills in pev["seq"] for finals
+        if ev["type"] == "final" and text:
+            self._line = {"id": ev.get("id", 0), "op": opev.get("seq"),
+                          "pub": pev.get("seq") if pev else None, "cont": bool(pev and pev.get("cont"))}
         if grp is not None:
-            grp["keys"].append((pev.get("seq") if pev else None, opev.get("seq")))  # phones, this Mac
+            if not rejoin:
+                grp["keys"].append((pev.get("seq") if pev else None, opev.get("seq")))  # phones, this Mac
             worker.submit(grp["id"], grp["keys"],
                           translate.join_texts(grp["texts"], grp["conts"]))
 
@@ -2164,6 +2195,20 @@ html.solid #jump{box-shadow:0 2px 12px rgba(0,0,0,.5)}
         paint(tr);
         if(k===dotsFor){dotsFor=0;part.textContent=''}
       });
+    }else if(ev.type==='final'&&ev.rejoin&&ev.seq<=lastSeq){       // the last words of a line that was cut: it is put right in place
+      if(ev.id!=null){lastFinalId=Math.max(lastFinalId,ev.id);dropProv(ev.id)}
+      carry=null;
+      var was=rows[ev.seq];
+      if(!canTr||lang!=='es')part.textContent='';
+      if(was&&was.p&&was.en!==ev.text){
+        was.en=ev.text;
+        if(!(canTr&&lang==='es')){
+          var shown=Array.prototype.map.call(was.p.children,function(d){return d.textContent}).join(' ').split(/\s+/).filter(Boolean);
+          setWords(was.p,shown,ev.text.split(/\s+/).filter(Boolean),true);
+          was.key='en|'+enWords+'|'+ev.text;
+        }
+        paint(was);
+      }
     }else if(ev.type==='final'){
       var es=canTr&&lang==='es';
       dotsFor=es&&ev.text&&showDots&&ev.seq>lastSeq?ev.seq:0;
@@ -3048,9 +3093,11 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   function moveVMark(v){$('pmark').style.left=Math.max(0,Math.min(100,v*100))+'%'}
 
   function addLine(ev){
-    var d=document.createElement('div');d.textContent=ev.text;
+    var d=document.createElement('div');d.textContent=ev.text;d.dataset.seq=ev.seq;
     var s=document.createElement('small');s.textContent=ev.lag.toFixed(1)+'s';d.appendChild(s);
-    var box=$('lines');box.appendChild(d);
+    var box=$('lines'),old=ev.rejoin&&box.querySelector('[data-seq="'+ev.seq+'"]');
+    if(old){box.replaceChild(d,old);return}
+    box.appendChild(d);
     while(box.children.length>60)box.removeChild(box.firstChild);
     box.scrollTop=box.scrollHeight;
   }

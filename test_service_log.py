@@ -67,6 +67,12 @@ class Mac:
         self.app.engine._emit({"type": "final", "id": 1, "text": text, "t": self.t, "lag": 0.1, "delay": 0.5})
 
 
+# a line put right after a cut is one line in the log, as it ended up, with its last Spanish
+assert service_log.read_captions([
+    {"type": "final", "t": 1, "text": "He eats with them?", "seq": 1}, {"type": "translation", "keys": [1], "es": "uno"},
+    {"type": "final", "t": 2, "text": "He eats with them and us.", "seq": 1, "rejoin": True},
+    {"type": "translation", "keys": [1], "es": "dos"}]) == [{"t": 1, "en": "He eats with them and us.", "es": "dos"}]
+
 nine = datetime(2026, 12, 20, 9, 0)  # a Sunday
 hour = timedelta(hours=1)
 m = Mac("north", nine - timedelta(minutes=5))

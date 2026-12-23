@@ -104,6 +104,7 @@ class Pusher:
         for kind in ("logo", "submark"):
             if kind in body:
                 self.sent[kind] = body[kind]["url"]
+        hub.rejoin_ok = bool(reply.get("rejoin"))
         es = reply.get("viewers_es")  # an older relay does not say
         hub.remote_es = None if es is None else int(es)
         hub.remote = int(reply.get("viewers", 0))
@@ -115,6 +116,7 @@ class Pusher:
             self.q = None
         self.app.pub_hub.remote = 0
         self.app.pub_hub.remote_es = 0
+        self.app.pub_hub.rejoin_ok = True
 
     def run_forever(self):
         while not self._quit.is_set():

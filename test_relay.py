@@ -66,6 +66,22 @@ with tempfile.TemporaryDirectory() as tmp:
     p.step()
     assert (app.pub_hub.count(), app.pub_hub.count_es()) == (1, 0)
 
+    # a finished line that is put right keeps its place, also when everything is sent again
+    assert app.pub_hub.rejoin_ok
+    app.pub_hub.publish({"type": "final", "text": "Second line and more.", "id": 3, "seq": 2, "rejoin": True})
+    p.step()
+    assert lines(r.hub) == [(1, "Before connecting."), (2, "Second line and more.")], lines(r.hub)
+    r.hub.forget_lines()
+    for ev in list(app.pub_hub.backlog):
+        r.hub.publish(ev)
+    assert lines(r.hub) == [(1, "Before connecting."), (2, "Second line and more.")], lines(r.hub)
+    real, r.ingest = r.ingest, lambda body: {k: v for k, v in real(body).items() if k != "rejoin"}
+    p.step()
+    assert not app.pub_hub.rejoin_ok   # an older relay's phone page would lose the words
+    r.ingest = real
+    p.step()
+    assert app.pub_hub.rejoin_ok
+
     app.set_logo(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
     p.step()  # one send: the logo arrives together with the status that names it
     assert get(base, "/" + r.hub.status["logo"])[1].startswith(b"\x89PNG")
@@ -86,7 +102,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert get(base, "/mac-health")[0] == 503
     p.step()  # the relay asks for everything again
     p.step()
-    assert r.hub.status["live"] and lines(r.hub)[-1] == (2, "Second line.")
+    assert r.hub.status["live"] and lines(r.hub)[-1] == (2, "Second line and more.")
 
     # scheduled but not captioning
     app.engine.state = "stopped"

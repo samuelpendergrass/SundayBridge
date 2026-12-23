@@ -20,6 +20,9 @@ and Phase 4 (Spanish) will consume the same events.
 Install: pip install sounddevice   (mlx-whisper is already installed)
 
 Version history (newest first; bump __version__ below on every change):
+  1.9.19 When a forced cut leaves only a word or two before the speaker pauses, the line and those words are
+         transcribed again as one ("rejoin"), which replaces the line. Alone, a second of sound was often misheard,
+         and the line before it got a made-up ending.
   1.9.18 The shorter limit for music needs the music to have lasted BAND_HOLD seconds by then. Steady speech could
          look like a band for a moment, and past the short limit that cut the line at once, inside a word.
          Each finished line says why it ended ("end": pause, limit, music or other) and how loud it was ("db").
@@ -73,7 +76,7 @@ Version history (newest first; bump __version__ below on every change):
   1.0.0  First live pipeline: capture, loudness-based speech detection,
          rolling transcription.
 """
-__version__ = "1.9.18"
+__version__ = "1.9.19"
 import argparse
 import json
 import re
@@ -216,6 +219,8 @@ class Transcriber(threading.Thread):
         self.held = []       # what the filters removed from it, reported only if it is used
         self.on_held = None  # called with (text, reason) for each of those
         self.tail = 0.0  # audio heard after the end of the next line submitted, in seconds
+        self.join = None    # (audio, cont) of the line before, when the next line submitted is only its last words
+        self.last = (None, "")  # uid and text of the last finished line
         self.why = "other"  # what ended the next line submitted: pause, limit, music or other
         self.start()
 
@@ -224,28 +229,40 @@ class Transcriber(threading.Thread):
             heard = time.time() - self.tail  # when its last words arrived
             self.tail = 0.0
             why, self.why = self.why, "other"
+            join, self.join = self.join, None
             if self.partial and self.partial[0] == uid:
                 self.partial = None
-            self.finals.append((uid, audio, time.time(), cont, heard, why))
+            self.finals.append((uid, audio, time.time(), cont, heard, why, join))
             self.cv.notify_all()
 
     def submit_mark(self, done):
         """Call done() once every line submitted before this has been sent out."""
         with self.cv:
-            self.finals.append((None, done, 0.0, False, 0.0, ""))
+            self.finals.append((None, done, 0.0, False, 0.0, "", None))
             self.cv.notify_all()
 
     def submit_partial(self, uid, audio, ahead=False):
         with self.cv:
-            self.partial = (uid, audio, time.time(), ahead)
+            join, self.join = self.join, None
+            self.partial = (uid, audio, time.time(), ahead, join)
             self.cv.notify_all()
 
     def submit_ahead(self, uid, audio):
         """The whole line, if the pause that has begun turns out to end it. Shown as a preview until then."""
         self.submit_partial(uid, audio, ahead=True)
 
-    def _text(self, kind, uid, audio):
-        """Transcribe, or use what was already transcribed from exactly this audio."""
+    def _hear(self, uid, audio, join):
+        """(text, whether it is the line before and this one together)"""
+        again, (was, before) = getattr(self.fn, "rejoin", None), self.last
+        if join and again and before and was == uid - 1:
+            whole = again(np.concatenate([join[0], audio]))
+            # a result that lost much of the line is worse than two pieces
+            if len(whole.split()) >= 0.8 * len(before.split()):
+                return whole, True
+        return self.fn(audio), False
+
+    def _text(self, kind, uid, audio, join=None):
+        """Transcribe (see _hear), or use what was already transcribed from exactly this audio."""
         if kind == "final" and self.ahead:
             (was, heard, text), held = self.ahead, self.held
             self.ahead, self.held = None, []
@@ -255,7 +272,7 @@ class Transcriber(threading.Thread):
                 return text
         if kind == "ahead":
             self.ahead, self.held = None, []
-        text = self.fn(audio)
+        text = self._hear(uid, audio, join)
         if kind == "ahead":
             self.ahead = (uid, audio, text)
         return text
@@ -281,9 +298,9 @@ class Transcriber(threading.Thread):
                     return  # closed and nothing left to do
                 if self.finals:
                     kind = "final"
-                    uid, audio, t0, cont, heard, why = self.finals.popleft()
+                    uid, audio, t0, cont, heard, why, join = self.finals.popleft()
                 else:
-                    uid, audio, t0, ahead = self.partial
+                    uid, audio, t0, ahead, join = self.partial
                     kind = "ahead" if ahead else "partial"
                     cont = False
                     self.partial = None
@@ -295,19 +312,27 @@ class Transcriber(threading.Thread):
                     self.cv.notify_all()
                 continue
             self.kind = kind  # lets the filter know whether this is a preview or a final
+            rejoined = False
             try:
-                text = self._text(kind, uid, audio)
+                text, rejoined = self._text(kind, uid, audio, join)
             except Exception as e:  # noqa: BLE001
                 print(f"\n[transcribe error] {e}", file=sys.stderr)
                 text = ""
-            if kind == "final" and text and hasattr(self.fn, "remember"):
-                self.fn.remember(text)  # context for the next line
-            if kind == "final" or text:
+            if kind == "final":
+                self.last = (uid, text)
+                if rejoined:
+                    self.fn.correct(text)
+                    cont = join[1]
+                elif text and hasattr(self.fn, "remember"):
+                    self.fn.remember(text)  # context for the next line
+            if kind == "final" or (text and not rejoined):  # both lines as a preview of the second would show twice
                 ev = {"type": "final" if kind == "final" else "partial", "id": uid, "text": text,
                       "t": time.time(), "lag": time.time() - t0}
                 if kind == "final":
                     ev["delay"] = time.time() - heard  # includes the wait for a pause
                     ev["end"], ev["db"] = why, round(float(dbfs(audio)), 1)
+                if rejoined:
+                    ev["rejoin"] = True  # this is the line before with its last words: it takes that line's place
                 if cont:
                     ev["cont"] = True  # continues the sentence of the line before
                 self.emit(ev)
@@ -598,6 +623,15 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
             on_stats(segment_stats(audio, segs, drops))
         return text
 
+    def rejoin(audio):
+        """The line remembered last, heard again together with what came after it."""
+        line = recent.pop() if recent else None  # it must not be its own context
+        try:
+            return fn(audio)
+        finally:
+            if line:
+                recent.append(line)
+
     def remember(text):
         if text and text.strip():
             recent.append([text.strip(), time.time()])
@@ -606,7 +640,7 @@ def make_whisper_fn(model, language, cfg=None, on_drop=None, on_stats=None):
         if recent and text and text.strip():
             recent[-1][0] = text.strip()
 
-    fn.remember, fn.correct = remember, correct
+    fn.remember, fn.correct, fn.rejoin = remember, correct, rejoin
     return fn
 
 
@@ -817,6 +851,9 @@ def steadiness(levels_db):
     return float(level), float(level - np.percentile(lv, 10))
 
 
+REJOIN_SECONDS = 2.0  # what a forced cut leaves behind is joined to the line again when it is at most this long
+REJOIN_MAX = 28.0     # ... and the two together fit in the 30 s Whisper hears at once
+
 BAND_HOLD = 1.0  # seconds band_playing has to stay true before lines are cut shorter
 
 
@@ -898,6 +935,8 @@ def run(source, args, tx, on_level=None, detector=None):
     one, before it is known whether the song carries on; None otherwise.
     args.previews_yield (optional): callable; while it returns true previews come less often,
     because the Spanish is waiting for the graphics chip they share.
+    args.rejoin (optional): callable; false when a finished line can't be replaced any more, so the words
+    a forced cut leaves behind stay a line of their own.
     args.lyrics_taken (optional): called, through tx, once what was said before a song is out.
     """
     preroll, preroll_n = deque(), 0
@@ -907,6 +946,7 @@ def run(source, args, tx, on_level=None, detector=None):
     cont = False  # the current utterance continues a sentence cut by the length limit
     held = []     # audio from a gap after a lyric: speech if the lyrics don't come back
     in_song = False
+    cut = None    # (audio, cont) of the line a forced cut has just ended
     band_for = 0.0  # seconds a band has been heard without a break, in the current line
 
     def line_audio(trim_silence):
@@ -920,12 +960,22 @@ def run(source, args, tx, on_level=None, detector=None):
             < args.min_speech * SR
         return audio if len(audio) >= 0.5 * SR and not silent_tail else None  # ignore blips
 
+    def left_over(audio):
+        """The line before, when `audio` is only the last words of it, cut off by the length limit."""
+        allowed = getattr(args, "rejoin", None)
+        if cont and cut and len(audio) <= (REJOIN_SECONDS + TAIL_SECONDS) * SR \
+                and len(cut[0]) + len(audio) <= REJOIN_MAX * SR and (allowed is None or allowed()):
+            return cut
+        return None
+
     def finish(trim_silence, why="other"):
-        nonlocal buf, n_buf, in_speech, silence
+        nonlocal buf, n_buf, in_speech, silence, cut
         audio = line_audio(trim_silence)
         if audio is not None:
             tx.tail, tx.why = trim_silence, why
+            tx.join = left_over(audio) if why == "pause" else None
             tx.submit_final(uid, audio, cont)
+        cut = None
         buf, n_buf, in_speech, silence = [], 0, False, 0.0
 
     def limits():
@@ -952,7 +1002,7 @@ def run(source, args, tx, on_level=None, detector=None):
         none yet, keep listening for up to cut_grace more seconds; after that cut
         at the quietest chunk. Returns False while still waiting.
         """
-        nonlocal buf, n_buf, uid, cont, silence, last_partial
+        nonlocal buf, n_buf, uid, cont, silence, last_partial, cut
         search = getattr(args, "cut_search", 2.5)
         j = pause_split(buf, search, args.threshold_db)
         if j is None:
@@ -963,8 +1013,10 @@ def run(source, args, tx, on_level=None, detector=None):
                 finish(0.0, why)
                 return True
         head, tail = buf[:j], buf[j:]
-        audio = np.concatenate(head)
+        audio, was = np.concatenate(head), cont
+        cut = None
         if len(audio) >= 0.5 * SR:
+            cut = (audio, was)
             tx.tail, tx.why = sum(len(c) for c in tail) / SR, why
             tx.submit_final(uid, audio, cont)
         uid += 1  # the rest carries on the same sentence
@@ -1015,6 +1067,7 @@ def run(source, args, tx, on_level=None, detector=None):
                 if before < TAIL_SECONDS - 1e-6 <= silence and hasattr(tx, "submit_ahead"):
                     audio = line_audio(silence)
                     if audio is not None:
+                        tx.join = left_over(audio)
                         tx.submit_ahead(uid, audio)
                         last_partial = time.time()
             elif time.time() - last_partial >= preview_every():
