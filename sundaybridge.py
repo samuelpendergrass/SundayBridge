@@ -162,9 +162,11 @@ def run():
 
     data = paths.prepare()
     nsapp = AppKit.NSApplication.sharedApplication()
-    nsapp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)  # in the Dock and Command-Tab
     info = Foundation.NSBundle.mainBundle().infoDictionary()
     info["CFBundleName"] = NAME
+
+    def in_the_dock():
+        nsapp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)  # and in Command-Tab
 
     def ask(message, yes, no="Cancel"):
         alert = AppKit.NSAlert.alloc().init()
@@ -173,6 +175,7 @@ def run():
         alert.addButtonWithTitle_(yes)
         if no:
             alert.addButtonWithTitle_(no)
+        in_the_dock()  # this can come before the app has finished launching
         nsapp.activateIgnoringOtherApps_(True)
         return alert.runModal() == AppKit.NSAlertFirstButtonReturn
 
@@ -335,6 +338,12 @@ def run():
             return bool(url) and page_can_ask(str(url.path()), web.isLoading())
 
         # -- app life
+        def applicationDidFinishLaunching_(self, note):
+            # Not before this: a Mac app that comes forward while it is still launching can end up in
+            # front with clicks going nowhere until you switch to another app and back.
+            in_the_dock()
+            self.show()
+
         def applicationShouldTerminate_(self, sender):
             if app.engine.state == "running" and not self.sure_to_quit:
                 if self.page_ready():  # the page asks, then comes back through quitFromPage_
@@ -384,8 +393,7 @@ def run():
     controller.refresh_(None)
     Foundation.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
         1.0, controller, "refresh:", None, True)
-    controller.show()
-    nsapp.run()
+    nsapp.run()  # the window opens in applicationDidFinishLaunching_
 
 
 if __name__ == "__main__":

@@ -132,6 +132,9 @@ mac = Path(sb.__file__).read_text()
 assert "completionHandler" not in mac.replace("requestAccessForMediaType_completionHandler_", "")
 # quitting while live is asked by the page whenever the window is showing it
 assert sb.page_can_ask("/app", False) and not sb.page_can_ask("/app", True) and not sb.page_can_ask("/oauth", False)
+# the window opens only once the app has launched; any earlier and clicks can go nowhere
+launched = mac.split("def applicationDidFinishLaunching_")[1].split("def ")[0]
+assert "in_the_dock()" in launched and "self.show()" in launched and "controller.show()" not in mac
 assert "ask_quit" in mac and "ask_quit" in app_page.APP_HTML
 for page in (app_page.APP_HTML,):
     assert not re.search(r"(?<![\w.])(confirm|alert|prompt)\(", page.split("<script>")[1])
