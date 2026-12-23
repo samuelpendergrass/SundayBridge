@@ -196,15 +196,14 @@ p{margin:0}
 .count>div>b{padding-top:8px;font-size:16px}
 /* one language at a time, with a small switch beside the numbers: both stay in the same place, so changing moves nothing */
 .feedRow{display:grid;grid-template-columns:minmax(0,1fr);padding-top:8px}
-.langs{display:flex;grid-area:1/1;justify-self:end;align-self:start;position:relative;z-index:1}
-.seg.langs button{position:relative;min-height:28px;min-width:40px;padding:0 8px;font-size:12px}
+.langs{display:flex;align-items:center;font-size:12px}
+.langs .seg{margin-left:auto}
+.langs button{position:relative;min-height:28px;padding:0 10px;font-size:12px;font-variant-numeric:tabular-nums}
+.langs button span{font-weight:400;color:var(--dim)}
 .langs button::after{content:"";position:absolute;inset:-9px 0}
-.feed{grid-area:1/1;padding-right:0;transition:opacity .2s,visibility 0s}
-.feed h3{margin-bottom:2px;line-height:32px}
+.feed{grid-area:2/1;padding-right:0;transition:opacity .2s,visibility 0s}
 .feedRow:not(.es) .feed.es,.feedRow.es .feed.en{opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s .2s}
-.langs~.feed h3{padding-left:0}
-.langs~.feed h3 b{display:none}
-.langs~.feed h3 span::before{content:none!important}
+.langs~.feed h3{display:none}
 .brief .n:not(:empty){display:inline}
 .brief .n::before{content:' · '}
 .brief .left,.live .brief .now{display:none}
@@ -431,8 +430,10 @@ SCRIPT = r"""
     if(k.have&&!on&&tab==='dashboard')k.later=setTimeout(function(){k.have='';k.row.textContent='';k.head=null},500);  // once it has closed
     else if(k.have!==want){  // the phone page itself, one for each language; gone when not looked at
       k.have=want;k.row.textContent='';k.head={};
-      if(want==='en es')k.row.appendChild(h('div',{class:'seg langs',role:'group','aria-label':'Language'},
-        h('button',{type:'button',lang:'en','aria-label':'English',text:'EN',on:function(){speak('en')}}),h('button',{type:'button',lang:'es','aria-label':'Español',text:'ES',on:function(){speak('es')}})));
+      k.fast={};
+      if(want==='en es')k.row.appendChild(h('div',{class:'langs'},k.fast.label=h('span',{class:'dim',text:'Latency'}),h('div',{class:'seg',role:'group','aria-label':'Language'},
+        h('button',{type:'button',lang:'en','aria-label':'English',on:function(){speak('en')}},'EN',k.fast.en=h('span')),
+        h('button',{type:'button',lang:'es','aria-label':'Español',on:function(){speak('es')}},'ES',k.fast.es=h('span')))));
       (want?want.split(' '):[]).forEach(function(l){
         k.head[l]=h('span');
         var name=l==='es'?'Español':'English';
@@ -444,8 +445,11 @@ SCRIPT = r"""
     }
     if(k.head)['en','es'].forEach(function(l){
       if(!k.head[l])return;
-      var n=c.viewers_es===null?'':(l==='es'?c.viewers_es:c.two?c.viewers-c.viewers_es:c.viewers)+' watching',lag=l==='es'?c.lag_es:c.lag;
-      put(k.head[l],[n,lag===null||lag===undefined?'':'Latency '+lag.toFixed(1)+'s'].filter(Boolean).join(' · '));
+      // both from the moment the words were heard, so Español includes the English before it
+      var lag=l==='es'?c.lag_es:c.lag,known=lag!==null&&lag!==undefined;
+      put(k.head[l],known?'Latency '+lag.toFixed(1)+'s':'');
+      if(k.fast[l])put(k.fast[l],known?' '+lag.toFixed(1)+'s':'');
+      if(k.fast.label&&l==='en')k.fast.label.hidden=!known;
     });
   }
 
