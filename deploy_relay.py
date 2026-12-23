@@ -30,7 +30,8 @@ import relay_host
 
 HERE = Path(__file__).resolve().parent
 FILES = ["relay.py", "relay_host.py", "server.py", "live.py", "gpu.py", "translate.py", "schedule.py",
-         "push.py", "pco.py", "planning.py", "bench.py", "app_page.py", "app_settings.py", "updates.py", "lyrics.py", "relay_setup.py", "deploy_relay.py", "ssh_key.py", "guide.py", "paths.py", "transfer.py", "words.py", "sharing.py", "finder.py", "service_log.py"]
+         "push.py", "pco.py", "planning.py", "bench.py", "app_page.py", "app_settings.py", "updates.py", "lyrics.py", "relay_setup.py", "deploy_relay.py", "ssh_key.py", "guide.py", "paths.py", "transfer.py", "words.py", "sharing.py", "finder.py", "service_log.py",
+         "report.py", "monitor.py", "monitor_page.py"]
 
 # everything but the final answer goes to stderr, so stdout is just the JSON
 SETUP = """set -eu
@@ -146,6 +147,15 @@ def install(host, domain, name, flags, run=subprocess.run, folder=None):
     cfg.write_text(json.dumps({"url": f"https://{domain}/{name}", "token": answer["token"]}, indent=2))
     out["file"] = cfg.name
     return out
+
+
+def install_site(host, address, client_id, client_secret, run=subprocess.run):
+    """Copies the code and sets up the website. The secret goes in on stdin, so it is never in a command or a file here."""
+    run(["scp", "-q", *[str(HERE / f) for f in FILES], f"{host}:/opt/captions/"], check=True)
+    done = run(["ssh", host, "chmod 644 /opt/captions/*.py && PYTHONDONTWRITEBYTECODE=1 python3 "
+                f"/opt/captions/relay_host.py site {address}"], check=True, text=True, stdout=subprocess.PIPE,
+               input=json.dumps({"client_id": client_id, "client_secret": client_secret}))
+    return json.loads(done.stdout.strip().splitlines()[-1])
 
 
 if __name__ == "__main__":

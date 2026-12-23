@@ -110,6 +110,14 @@ SundayBridge open, and about half an hour.</div>
 <li>If a Mac should not be able to change the server, use a campus file instead: on a connected Mac, under <b>Campuses</b>, choose <b>Make a file for another Mac</b>, take the file across, and there choose <b>Use a campus file on this Mac</b>. The file is a key: delete other copies, and never give two Macs the same file.</li>
 </ul>
 
+<h2>A website for every campus</h2>
+<p>Once your campuses are set up, <b>Set up the website</b>, also under <b>Campuses</b>, adds a private website that
+shows all of them. It needs an Organization Administrator in Planning Center, and its own address:</p>
+<ul>
+<li><b>With your church's domain:</b> ask for a second <b>A record</b>, for example <code>monitor.captions.yourchurch.org</code>, pointing at the same IP address.</li>
+<li><b>With a temporary address:</b> put <code>monitor.</code> in front of it. There is nothing to set up.</li>
+</ul>
+
 <h2>If something goes wrong</h2>
 <ul>
 <li><b>The server refused the key:</b> repeat step 4, pasting the whole command in one go.</li>

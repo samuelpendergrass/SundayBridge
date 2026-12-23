@@ -6,6 +6,7 @@ Mac's own SSH key for the droplet and never asks for or keeps a password.
   deploy  copies the code and adds the campus (in the background; status() says how it went)
   campuses  what is on the server now
   remove  takes a campus off the server (in the background, like deploy)
+  site    sets up the website for every campus (in the background)
   use     takes the file made for another Mac and puts it to work on this one
 """
 import json
@@ -213,6 +214,20 @@ class Setup:
 
         self.begin(work)
         return seen
+
+    def site(self, body):
+        """The website for every campus (monitor.py), at its own address beside the captions'."""
+        host, address, _, _ = self.values({"host": body.get("host"), "domain": body.get("address"), "name": "site"})
+        names, domain = self.look(host)
+        if not names or not domain:
+            raise ValueError("Set up a campus on that server first.")
+        if address == domain:
+            raise ValueError("The website needs its own address, not the one phones use.")
+        client, secret = (str(body.get(k) or "").strip() for k in ("client_id", "client_secret"))
+        if not client or not secret:
+            raise ValueError("Enter the Client ID and the Secret from Planning Center.")
+        self.begin(lambda: deploy_relay.install_site(host, address, client, secret, run=self.run))
+        return {"host": host}
 
     def use(self, text, connect=lambda: None):
         """relay.json from a campus file chosen on this Mac."""

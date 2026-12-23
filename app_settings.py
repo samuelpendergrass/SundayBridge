@@ -43,7 +43,7 @@ main>section#set.page{flex-direction:row;align-items:flex-start;gap:16px}
 .field:last-child{border-bottom:0}
 .field>b,.check b{font-weight:600}
 .field small,.check small,.hint{color:var(--dim);font-size:12px}
-.field input[type=text],.field textarea,.field select{width:100%;max-width:520px}
+.field input[type=text],.field input[type=password],.field textarea,.field select{width:100%;max-width:520px}
 .field input[type=range]{width:100%}
 .stack{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
 .stack textarea,.stack .field,.stack .field input{width:100%}
@@ -251,6 +251,11 @@ CAMPUSES = _area(
          '<button class="btn" id="bCampusOther">Make a file for another Mac</button></div>'
          '<div class="item"><span class="v">Loads the file made on another Mac.</span>'
          '<button class="btn" id="bCampusFile">Use a campus file on this Mac</button></div>', ident="campusBox"),
+    _box("Website for every campus",
+         '<div class="hint">The dashboard, schedule and past services of every campus, from anywhere. It only looks: nothing can '
+         'be changed from it. People sign in with Planning Center, and only those you add get in.</div>'
+         '<div class="item"><span class="v">Updates and restarts every campus on the server, so do it outside service times.</span>'
+         '<button class="btn" id="bSite">Set up the website</button></div>', ident="siteBox"),
     _box("Copy settings between Macs",
          '<div class="hint">Shares the general vocabulary, word lists, translation, the phone page\'s look and the sentence and '
          'filter settings. Audio input, speech threshold, campus name, banner, schedule, lyrics and the relay link stay as '
@@ -614,7 +619,7 @@ JS = r"""
     $('bMon').disabled=!(idle||mon);$('bMon').textContent=mon?'Stop monitoring':'Monitor input only';
     if(idle){$('fill').style.width='0';$('db').textContent='— dBFS'}
     renderDevices();renderProfiles();renderAbout();renderLogo();
-    ['campusListBox','campusBox','transferBox','keyRow'].forEach(function(id){$(id).style.display=S.can_quit?'':'none'});
+    ['campusListBox','campusBox','siteBox','transferBox','keyRow'].forEach(function(id){$(id).style.display=S.can_quit?'':'none'});
     $('campusNote').style.display=S.can_quit?'none':'';
     if(area==='campuses'&&!campusAsked)loadCampuses();
     $('linkText').textContent=link()+(S.public_url?'':' · this network only; no public link set up');
@@ -821,6 +826,31 @@ JS = r"""
     };
     name.focus();
   }
+  // the website for every campus: its registration in Planning Center, and its own address
+  $('bSite').onclick=function(){
+    var url=null;try{url=S.public_url?new URL(S.public_url):null}catch(e){}
+    var d=open('Set up the website'),said=h('div',{style:'color:var(--red)',role:'alert'}),back=h('code');
+    function field(label,help,value,id,type){
+      var i=h('input',{type:type||'text',id:id,autocomplete:'off',autocapitalize:'off',spellcheck:'false'});i.value=value||'';
+      d.appendChild(h('label',{class:'field'},h('b',{text:label}),h('small',{},help),i));return i;
+    }
+    var at=field('Website address','Its own address, not the one phones use. With your own domain, first add an A record for it that points at the server.',url?'monitor.'+url.hostname:'','siteAddress');
+    function address(){return at.value.trim().replace(/^https?:\/\//,'').replace(/\/.*$/,'').toLowerCase()}
+    function show(){back.textContent='https://'+(address()||'…')+'/callback'}
+    at.oninput=show;show();
+    d.appendChild(h('div',{class:'field'},h('b',{text:'Register it in Planning Center'}),h('small',{},'An Organization Administrator opens ',
+      h('a',{href:'https://api.planningcenteronline.com/oauth/applications',target:'_blank',rel:'noopener noreferrer',style:'color:inherit',text:'the developer page ↗'}),
+      ', adds a new OAuth application, and gives it this callback address:'),back));
+    var id=field('Client ID','From that new application, not the one this Mac uses.','','siteId');
+    var secret=field('Secret','Goes only to your server. It is not kept on this Mac.','','siteSecret','password');
+    var host=field('Relay server','The droplet, as root@ and its address.',server(),'siteHost');
+    var go=h('button',{class:'pill',id:'bSiteGo',text:'Set up the website',on:function(){
+      go.disabled=true;said.textContent='';
+      api('/api/campus',{action:'site',host:host.value,address:address(),client_id:id.value,client_secret:secret.value})
+        .then(function(){close();campusBusy=true;watchCampus()}).catch(function(e){go.disabled=false;said.textContent=e.message});
+    }});
+    d.appendChild(said);d.appendChild(h('div',{class:'row',style:'justify-content:flex-end'},go));
+  };
   // this Mac's key for the relay server
   $('bKey').onclick=function(){
     var d=open('SSH key for the relay server'),body=h('div',{class:'stack'});d.appendChild(body);
@@ -886,7 +916,7 @@ JS = r"""
   function showCampus(job){
     var box=$('campusState');box.textContent='';
     var ended=campusBusy&&!job.running;campusBusy=job.running;
-    $('bCampus').disabled=$('bCampusOther').disabled=$('bCampusFile').disabled=job.running;
+    $('bCampus').disabled=$('bCampusOther').disabled=$('bCampusFile').disabled=$('bSite').disabled=job.running;
     each('.campusRemove',function(b){b.disabled=job.running});
     if(job.running){box.appendChild(h('div',{text:'Working on the server. This can take a few minutes; leave the app open.'}));campusTimer=setTimeout(watchCampus,2000);return}
     if(ended){load();if(area==='campuses')loadCampuses()}
@@ -896,6 +926,13 @@ JS = r"""
       box.appendChild(h('div',{},h('strong',{text:r.removed+' was removed.'})));
       if(r.mine)box.appendChild(h('div',{text:'This Mac no longer sends captions to the public link.'}));
       box.appendChild(h('div',{text:'If it had an Uptime check in DigitalOcean, delete it there.'}));
+      return;
+    }
+    if(r.site){
+      box.appendChild(h('div',{},h('strong',{text:'The website is set up.'})));
+      box.appendChild(h('div',{text:'Its address: '+r.site}));
+      box.appendChild(h('div',{text:'Open it with this button first and sign in: that makes you the owner. It works once, for a day, so don’t share it. Then add everyone else under Settings, Sign-ins.'}));
+      box.appendChild(h('a',{class:'btn',id:'siteClaim',href:r.claim,target:'_blank',rel:'noopener noreferrer',text:'Open and sign in ↗'}));
       return;
     }
     box.appendChild(h('div',{},h('strong',{text:r.name+' is set up.'})));

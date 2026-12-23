@@ -11,6 +11,8 @@ The Mac sends one caption feed here (push.py); phones connect here. Nothing conn
   /ingest      the Mac's feed                    scheduled time, captioning; otherwise 503
   /services    the campus's finished services (captions and viewers), with the campus key: GET lists
                what is kept, POST adds one. Kept in the relay's own folder, which only root can read.
+  /monitor/...  for the monitoring website (monitor.py) on this same computer, with its own read-only
+               key (MONITOR_TOKEN). Anything that came through the public web server is refused.
 """
 import argparse
 import base64
@@ -25,6 +27,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import server
+import service_log
 
 STALE = 20.0       # seconds without the Mac before phones are told captions are not live
 OFFLINE = 60.0     # ... before /mac-health reports it
@@ -67,7 +70,7 @@ class RelayHub(server.Hub):
 
 
 class Relay:
-    def __init__(self, token, clock=time.monotonic):
+    def __init__(self, token, clock=time.monotonic, monitor=""):
         if len(token) < 20:
             raise ValueError("CAPTIONS_TOKEN must be at least 20 characters")
         self.token, self.clock = token, clock
@@ -80,10 +83,75 @@ class Relay:
         self.settings_file = self.words_file.parent / "shared-settings.json"
         kept = os.environ.get("STATE_DIRECTORY")  # set by relay_host.py's unit
         self.services_dir = Path(kept) if kept else None
+        self.monitor = monitor if len(monitor) >= 20 else ""
+        self.now, self.seen_at = None, None  # what the Mac last said of itself, and when (report.py)
+        self.about = self._read_about()
+        self.rows = {}  # service id -> (the file's time, its line in the website's list)
         self.images = {}  # "logo" / "submark" -> (url in the status event, bytes, mime)
 
     def authorized(self, header):
         return hmac.compare_digest(header.encode(), f"Bearer {self.token}".encode())
+
+    def may_monitor(self, headers):
+        """The website asks from this computer. Caddy marks what it passes on, so the public never gets in."""
+        if not self.monitor or headers.get("X-Forwarded-For") or headers.get("X-Forwarded-Host"):
+            return False
+        return hmac.compare_digest(headers.get("Authorization", "").encode(), f"Bearer {self.monitor}".encode())
+
+    def _read_about(self):
+        """Kept in a file, so the website still knows a Mac that is off after this restarts."""
+        try:
+            d = json.loads((self.services_dir / "about.json").read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else None
+        except (OSError, ValueError, TypeError):
+            return None
+
+    def _keep_about(self, about):
+        self.about = about
+        if self.services_dir:
+            try:
+                tmp = self.services_dir / "about.tmp"
+                tmp.write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(self.services_dir / "about.json")
+            except OSError as e:
+                print(f"about.json: {e}", file=sys.stderr)
+
+    def snapshot(self):
+        """Everything the website's dashboard, schedule and settings show for this campus."""
+        with self.lock:
+            st = self.hub.status or {}
+            return {"connected": self.seen is not None and self.clock() - self.seen <= OFFLINE, "seen": self.seen_at,
+                    "problem": self.problem(), "viewers": self.hub.count(), "viewers_es": self.hub.count_es(),
+                    "live": bool(st.get("live")), "logo": "logo" in self.images, "now": self.now, "about": self.about,
+                    "keeps_services": bool(self.services_dir)}
+
+    def service_rows(self):
+        """Each service as the website lists it: no captions, and its viewers as averages."""
+        out = []
+        for f in self.services_dir.glob("*.json") if self.services_dir else ():
+            if not SERVICE.fullmatch(f.stem):
+                continue
+            try:
+                made = f.stat().st_mtime_ns
+                if self.rows.get(f.stem, (None,))[0] != made:
+                    s = json.loads(f.read_text(encoding="utf-8"))
+                    self.rows[f.stem] = (made, {
+                        **{k: s.get(k) for k in ("title", "series", "start", "ended", "scheduled")}, "id": f.stem,
+                        **service_log.viewers(s)})
+                out.append(self.rows[f.stem][1])
+            except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
+                print(f"{f.name} can't be read: {e}", file=sys.stderr)
+        return out
+
+    def service(self, ident):
+        """(summary, captions) of one service, or None."""
+        if not self.services_dir or not SERVICE.fullmatch(ident):
+            return None
+        try:
+            return [json.loads((self.services_dir / f"{ident}{end}.json").read_text(encoding="utf-8"))
+                    for end in ("", ".captions")]
+        except (OSError, ValueError):
+            return None
 
     def ingest(self, body):
         with self.lock:
@@ -93,7 +161,11 @@ class Relay:
                 self.session = body.get("session")
             if body.get("reset"):
                 self.hub.forget_lines()
-            self.seen = self.clock()
+            self.seen, self.seen_at = self.clock(), time.time()
+            now = body.get("now")
+            self.now = now if isinstance(now, dict) else None
+            if isinstance(body.get("about"), dict):
+                self._keep_about(body["about"])
             for kind in ("logo", "submark"):
                 image = body.get(kind)
                 if image:
@@ -196,6 +268,8 @@ def make_handler(relay):
                     if not relay.authorized(self.headers.get("Authorization", "")):
                         return server.send(self, 403, "Forbidden", "text/plain")
                     server.send_json(self, 200, {"services": relay.services()})
+                elif path.startswith("/monitor/"):
+                    self._monitor(path[9:])
                 elif path == "/healthz":
                     server.send(self, 200, "ok", "text/plain")
                 elif path == "/mac-health":
@@ -205,6 +279,21 @@ def make_handler(relay):
                     server.send(self, 404, "Not found", "text/plain")
             except OSError:
                 pass
+
+        def _monitor(self, what):
+            if not relay.may_monitor(self.headers):
+                return server.send(self, 404, "Not found", "text/plain")
+            if what == "state":
+                return server.send_json(self, 200, relay.snapshot())
+            if what == "services":
+                return server.send_json(self, 200, {"services": relay.service_rows()})
+            if what == "events":  # the phones' feed, but not counted as a phone
+                self.close_connection = True
+                return server.sse_loop(self, relay.hub, internal=True)
+            found = relay.service(what[8:]) if what.startswith("service/") else None
+            if found:
+                return server.send_json(self, 200, {"summary": found[0], "captions": found[1]})
+            server.send(self, 404, "Not found", "text/plain")
 
         def do_POST(self):
             try:
@@ -248,7 +337,7 @@ def main():
     ap.add_argument("--port", type=int, default=8080)
     args = ap.parse_args()
     try:
-        relay = Relay(os.environ.get("CAPTIONS_TOKEN", ""))
+        relay = Relay(os.environ.get("CAPTIONS_TOKEN", ""), monitor=os.environ.get("MONITOR_TOKEN", ""))
     except ValueError as e:
         sys.exit(str(e))
     serve(relay, (args.host, args.port))

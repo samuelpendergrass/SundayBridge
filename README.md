@@ -189,6 +189,33 @@ or when captions are scheduled but have not run for three minutes.
 
 `python test_planning.py` checks Planning Center against a stand-in.
 
+## Website for every campus (server 1.70.0)
+
+`monitor.py` runs on the same droplet, at its own address, and shows every campus in one place: the dashboard
+with live captions, the schedule with names and vocabulary, past services with View and Download, viewers by
+campus and combined, and each Mac's settings. It is read only. If it stops, captions carry on.
+
+1. Update SundayBridge on each campus Mac. An older one still shows as connected and counted, but not its
+   schedule, vocabulary or settings.
+2. Choose its address, for example `monitor.captions.yourchurch.org`, and point it at the droplet with an A
+   record. An `sslip.io` address needs nothing: put `monitor.` in front of it.
+3. In Settings, Campuses, press **Set up the website** and follow it. An Organization Administrator registers it
+   in Planning Center as its own OAuth application, with the callback address shown there. Do this outside
+   service times: it restarts every campus's relay.
+4. Press **Open and sign in**. Whoever uses that link becomes the owner. It works once, for a day.
+5. Add people under Settings, Sign-ins. They are looked up in Planning Center People, so the owner's account
+   needs access to it.
+
+Running step 3 again replaces the registration and gives a new owner's link; people already added stay. Always
+use an up-to-date SundayBridge to set up a campus, or the server goes back to older code without the website.
+
+The relays give their information only to a program on the droplet with the read-only key in
+`/etc/captions-monitor`, never through the public address. Who may sign in is in
+`/var/lib/captions-monitor/people.json`.
+
+`python test_monitor.py` checks it against made-up campuses, and `python test_monitor.py --look` shows it with
+them at `http://127.0.0.1:8090` (add `--drop` for a campus that has lost its connection).
+
 `python test_relay.py` checks the Mac-to-relay path and the campus setup on one computer.
 
 ## Planning Center (server 1.26.0)

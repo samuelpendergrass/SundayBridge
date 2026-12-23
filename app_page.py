@@ -125,7 +125,7 @@ button.ring{border:0;padding:0;color:var(--ink);font:inherit;cursor:pointer}
 #wordBody[hidden],#wordRemoved:empty{display:none}
 #wordBody .end{display:flex;gap:14px;align-items:center;margin-left:auto}
 .wordDate{width:110px;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-weight:700;text-align:left;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-input[type=date],input[type=text],input[type=search],input[type=number],input[type=time],select{height:30px;padding:0 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
+input[type=date],input[type=text],input[type=password],input[type=search],input[type=number],input[type=time],select{height:30px;padding:0 10px;border-radius:7px;border:1px solid #ffffff2e;background:#00000059;color:var(--ink);font:inherit}
 input[type=checkbox]{width:16px;height:16px;accent-color:#7b2ff0}
 input[type=number]{width:80px}
 code{background:#00000059;padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
