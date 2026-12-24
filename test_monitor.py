@@ -63,10 +63,9 @@ class Campus:
         p = self.app.planning
         p.events = [{"id": "9", "plan": "7", "type": "3", "name": "Weekend", "title": title, "series": "Advent", "art": "",
                      "start": start.astimezone().isoformat(), "end": (start + timedelta(hours=1)).astimezone().isoformat()}]
-        when = monitor.planning.time_key(p.events[0])
         p.rosters = {"7": [{"id": str(i), "name": n, "team": "1", "team_name": "Band", "position": r, "status": "C", "photo":
                             "https://example.org/private.jpg"} for i, (n, r) in enumerate((("Daniel Reyes", "Preacher"), ("Karen Holt", "Host")))]}
-        self.app.s.set_internal(pco_added={f"7@{when}": ["0", "1"]})
+        self.app.s.set_internal(pco_added={"9": ["0", "1"]})
         self.app.scheduler.tick = lambda: None
 
     def live(self):

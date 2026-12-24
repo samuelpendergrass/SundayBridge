@@ -623,7 +623,7 @@ __SETTINGS__
     $('autoOn').checked=sc.on;
     // the next time is already in the card and the list below; only other news is said up here
     $('schedLine').textContent=/^Next: /.test(S.schedule_status)?'':S.schedule_status;
-    $('pcoRead').textContent=P&&P.signed_in?(P.error||(P.synced?'Times read '+P.synced:'')):'';
+    $('pcoRead').textContent=P&&P.signed_in?(P.error||[P.synced?'Times read '+P.synced+'.':'',P.notice].filter(Boolean).join(' ')):'';
     $('bRefresh').disabled=!(P&&P.signed_in);
     var rows=[],now=when(sc.now),skipped={};
     var shown=P&&P.card&&sc.window?P.card.ids:[];  // the live plan is in the card above
@@ -662,6 +662,7 @@ __SETTINGS__
     if(!S.settings.publish)bad.push('Captions are not being sent to phones. Turn on Publish to viewers under Settings, Public link and relay.');
     if(S.public_url&&relay.indexOf('not connected')===0)bad.push('The public link is offline.');
     if(P&&P.error)bad.push('Planning Center: '+P.error);
+    else if(P&&P.signed_in&&P.notice)bad.push('Planning Center: '+P.notice);
     else if(P&&!P.signed_in&&P.links.length)bad.push('Planning Center is signed out.');
     $('warnings').textContent=bad.join(' ');
     renderPlanning();renderWeekly();renderSettings();
@@ -858,7 +859,7 @@ __SETTINGS__
     var row=function(text,body){box.appendChild(h('div',{class:'item'},h('span',{style:'flex:1',text:text}),
       h('button',{class:'btn',text:'Remove','aria-label':'Remove '+text,on:function(){pco(body)}})))};
     P.links.forEach(function(x){row((x.id.indexOf('folder:')===0?'Folder: ':'Service type: ')+x.name,{action:'unlink',id:x.id})});
-    (P.plans||[]).forEach(function(x){row('One-off: '+x.name,{action:'remove_plan',id:x.id})});
+    (P.plans||[]).forEach(function(x){row('One-off: '+x.name+(x.missing?' (no longer in Planning Center)':''),{action:'remove_plan',id:x.id})});
     if(on&&!box.children.length)box.appendChild(h('div',{class:'dim',text:'Nothing linked yet.'}));
   }
   var nameKey='';

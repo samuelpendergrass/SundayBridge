@@ -240,7 +240,8 @@ Captions can be scheduled from the service times in Planning Center Services. Th
 Plan times of type "service" are used (rehearsals are not), starting and stopping the chosen minutes
 before and after. A one-off plan with no service time uses all its times. Times are read again every
 3 hours and saved on the Mac, so an internet outage does not cancel a service. *Skip* leaves one
-time out. Weekly times added by hand work alongside these.
+time out. A one-off plan that has been deleted in Planning Center is skipped with a warning until you remove
+it from the list; the rest keep refreshing. Weekly times added by hand work alongside these.
 
 ### Names for captions (server 1.27.0)
 
@@ -249,7 +250,8 @@ next plan. Pick up to five per service time; with several services you are asked
 person is on. Their names are added to the transcription hint so they are spelled right more often
 (not always: use Corrections for a name that stays wrong). The positions you pick are remembered per
 service type and time and filled in on later plans, so check the pills when someone new is
-scheduled. Removing a person affects that plan only; **Forget** stops a position being filled in.
+scheduled. People you add or remove for one service stay that way if its time changes in Planning
+Center. Removing a person affects that plan only; **Forget** stops a position being filled in.
 
 ## SundayBridge, the Mac app (server 1.28.0)
 

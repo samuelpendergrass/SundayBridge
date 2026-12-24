@@ -96,7 +96,10 @@ class Fake:
             body = {"access_token": f"a{self.n}", "refresh_token": f"r{self.n}", "expires_in": 7200}
         else:
             assert req.get_method() == "GET" and req.headers["Authorization"].startswith("Bearer a")
-            body = {"data": self.data[url.path[len("/services/v2"):]], "links": {}}
+            path = url.path[len("/services/v2"):]
+            if path not in self.data:
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b"{}"))
+            body = {"data": self.data[path], "links": {}}
         return io.BytesIO(json.dumps(body).encode())
 
 
@@ -217,16 +220,19 @@ with tempfile.TemporaryDirectory() as tmp:
     p.action({"action": "link", "id": "st:10", "name": "Sunday"})
     first, second = planning.time_key(p.events[0]), planning.time_key(p.events[1])
     n = p.status()["names"]
-    assert n["plan"] == "100" and [t["key"] for t in n["times"]] == [first, second] and n["chosen"] == []
+    assert n["plan"] == "100" and [t["key"] for t in n["times"]] == ["p1a", "p1b"] and n["chosen"] == []
     assert "Gail Gray" not in [r["name"] for r in n["scheduled"]]  # declined
     assert n["scheduled"][0]["team_name"] == "Platform" and s.d["prompt_names"] == ""
 
     def put(i, position, times, plan_id="100"):
         p.action({"action": "name_set", "plan": plan_id, "id": i, "team": "900",
-                  "position": position, "times": times})
+                  "position": position, "times": [service(t, plan_id)["id"] for t in times]})
+
+    def service(when_key, plan_id):
+        return next(e for e in p._services(plan_id).values() if planning.time_key(e) == when_key)
 
     def names(when_key, plan_id="100"):
-        e = p._services(plan_id)[when_key]
+        e = service(when_key, plan_id)
         return [x["name"] for x in p._chosen(e, when_key)]
 
     put("3", "Teaching", [first, second])
@@ -293,6 +299,107 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "Alice Ames" in s.d["prompt_names"]
     p.action({"action": "disconnect"})
     assert s.d["prompt_names"] == ""
+
+
+def names_app(tmp):
+    """One plan with two services and five people, linked and read once."""
+    app = server.build(tmp / "settings.json", logpath=tmp / "t.jsonl", logo_path=tmp / "logo")
+    fake, store, p = Fake(), Store(), app.planning
+    store.tok = {"access_token": "a1", "refresh_token": "r1", "expires_at": 9e12}
+    fake.data.update({"/service_types/10/plans": [plan("100", 7)],
+                      "/service_types/10/plans/100/plan_times": [when("t1", "service", 7, 17, 18),
+                                                                 when("t2", "service", 7, 19, 20)],
+                      "/service_types/10/plans/100/team_members": team})
+    p.session, p.now = pco.Session(store, fake), lambda: NOW
+    app.s.update({"pco_client_id": "c"})
+    p.action({"action": "link", "id": "st:10", "name": "Sunday"})
+    return app, fake, p
+
+
+def names_of(p, ident):
+    e = next(e for e in p.events if e["id"] == ident)
+    return [x["name"] for x in p._chosen(e, planning.time_key(e))]
+
+
+# ---- a service time that moves keeps the names added to it by hand -------------
+with tempfile.TemporaryDirectory() as tmp:
+    app, fake, p = names_app(Path(tmp))
+    pick = lambda i, position, idents: p.action({
+        "action": "name_set", "plan": "100", "id": i, "team": "900", "position": position,
+        "times": [t["key"] for t, e in zip(p.names_status()["times"], p.events) if e["id"] in idents]})
+    pick("1", "Vocals", ["t1"])
+    pick("2", "Vocals", ["t2"])
+    pick("3", "Teaching", ["t1", "t2"])
+    p.action({"action": "name_remove", "plan": "100", "id": "3"})
+    pick("3", "Teaching", ["t1"])  # taken off, then put back by hand on one
+    # the first moves to where the second was, and the second moves later
+    fake.data["/service_types/10/plans/100/plan_times"] = [when("t1", "service", 7, 19, 20),
+                                                           when("t2", "service", 7, 21, 22)]
+    assert p.sync()
+    assert sorted(names_of(p, "t1")) == ["Alice Ames", "Cara Cole"], names_of(p, "t1")
+    assert names_of(p, "t2") == ["Bob Brandt"], names_of(p, "t2")
+    assert "Alice Ames" in app.s.d["prompt_names"]
+
+# two services at the same day and time are still told apart
+with tempfile.TemporaryDirectory() as tmp:
+    app, fake, p = names_app(Path(tmp))
+    fake.data["/service_types/10/plans/100/plan_times"] = [when("t1", "service", 7, 17, 18),
+                                                           when("t2", "service", 14, 17, 18)]
+    assert p.sync() and [t["current"] for t in p.names_status()["times"]] == [True, False]
+    p.action({"action": "name_set", "plan": "100", "id": "4", "team": "900", "position": "Host",
+              "times": [p.names_status()["times"][0]["key"]]})
+    assert names_of(p, "t1") == ["Dan Dorsey"] and app.s.d["prompt_names"] == "Names: Dan Dorsey."
+
+# names saved by 1.70 and earlier (by plan, day and time) are carried over, before any refresh
+with tempfile.TemporaryDirectory() as tmp:
+    app, fake, p = names_app(Path(tmp))
+    one, two_ = (planning.time_key(e) for e in p.events)
+    app.s.set_internal(pco_slots={f"10@{one}": [{"team": "900", "position": "Teaching", "person": "3"}]},
+                       pco_added={f"100@{one}": ["1"], f"100@{two_}": ["2"], "999@Sun 09:00": ["5"]},
+                       pco_removed={f"100@{one}": ["3"]})
+    again = planning.Planning(app.s, p.path, p.session, p.now)
+    assert app.s.d["pco_added"] == {"t1": ["1"], "t2": ["2"], "999@Sun 09:00": ["5"]}, app.s.d["pco_added"]
+    assert app.s.d["pco_removed"] == {"t1": ["3"]}
+    assert json.loads((Path(tmp) / "settings.json").read_text())["pco_added"]["t1"] == ["1"]
+    fake.data["/service_types/10/plans/100/plan_times"] = [when("t1", "service", 7, 16, 17),
+                                                           when("t2", "service", 7, 19, 20)]
+    assert again.sync() and names_of(again, "t1") == ["Alice Ames"] and names_of(again, "t2") == ["Bob Brandt"]
+    # without the saved times there is nothing to match against until the first refresh
+    app.s.set_internal(pco_added={f"100@{two_}": ["4"]}, pco_removed={})
+    p.path.unlink()
+    again = planning.Planning(app.s, p.path, p.session, p.now)
+    assert app.s.d["pco_added"] == {f"100@{two_}": ["4"]}
+    assert again.sync() and app.s.d["pco_added"] == {"t2": ["4"]}
+
+
+# ---- a one-off plan deleted in Planning Center doesn't hold up the rest -----------
+with tempfile.TemporaryDirectory() as tmp:
+    app, fake, p = names_app(Path(tmp))
+    one_off = "/service_types/12/plans/120"
+    fake.data[one_off] = plan("120", 1)
+    p.action({"action": "add_plan", "id": "120", "type": "12", "name": "Conference"})
+    assert [e["id"] for e in p.events] == ["t4", "t1", "t2"] and p.status()["notice"] == ""
+    gone = {k: fake.data.pop(k) for k in (one_off, one_off + "/plan_times")}
+    fake.data["/service_types/10/plans/100/plan_times"] = [when("t1", "service", 7, 16, 17)]
+    assert p.sync() and not p.error, p.error
+    assert [e["id"] for e in p.events] == ["t1"] and p.events[0]["start"].endswith("T16:00:00+00:00")
+    said = p.status()
+    assert "Conference" in said["notice"] and said["plans"][0]["missing"] and said["error"] == ""
+    # Planning Center being down is not the same as the plan being gone
+    fake.down = True
+    assert not p.sync() and len(p.events) == 1 and "offline" in p.error
+    fake.down = False
+    # one that comes back is used again
+    fake.data.update(gone)
+    assert p.sync() and p.status()["notice"] == "" and "t4" in [e["id"] for e in p.events]
+    # deleted while its captions are on: they aren't cut off
+    for k in gone:
+        fake.data.pop(k)
+    p.now = lambda: planning.parse_time(iso(1, 20))
+    assert p.sync() and "t4" in [e["id"] for e in p.events] and p.status()["notice"]
+    p.now = lambda: NOW
+    p.action({"action": "remove_plan", "id": "120"})
+    assert p.status()["notice"] == "" and not p.error
 
 
 # ---- relay setup warns before it can harm another campus ----------------------
