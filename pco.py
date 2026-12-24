@@ -32,6 +32,10 @@ class NotSignedIn(Exception):
     pass
 
 
+class NotFound(ConnectionError):
+    """Planning Center has no such record: it was deleted, or this sign-in can't see it."""
+
+
 class Keychain:
     """The signed-in tokens, in the macOS Keychain."""
 
@@ -179,6 +183,8 @@ class Session:
                     self.sleep(float(e.headers.get("Retry-After") or 20))
                 elif e.code == 401:
                     raise NotSignedIn("Planning Center didn't accept your sign-in. Sign in again.") from e
+                elif e.code in (404, 410):
+                    raise NotFound(f"Planning Center answered {e.code}") from e
                 else:
                     raise ConnectionError(f"Planning Center answered {e.code}") from e
             except urllib.error.URLError as e:

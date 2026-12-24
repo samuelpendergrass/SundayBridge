@@ -20,6 +20,9 @@ saved in settings.json). All settings are saved to settings.json (on a Mac, in
 ~/Library/Application Support/SundayBridge; see paths.py).
 
 Version history (newest first; bump __version__ below on every change):
+  1.70.1 Names added by hand stay with a service when its time moves in Planning Center: they are kept by Planning
+         Center's own id for the service time, and names saved before are carried over. A one-off plan deleted in
+         Planning Center is skipped, with a warning, instead of making every refresh fail.
   1.70.0 A website for every campus (monitor.py on the server): the dashboard with live captions, the schedule,
          past services and viewers, read only, with Planning Center sign-in. This Mac now also tells the server its
          next service, names, vocabulary and settings for it (report.py). Set up from the Campuses page.
@@ -224,7 +227,7 @@ Version history (newest first; bump __version__ below on every change):
   1.1.0  Viewer page polish: continuous scrolling, no fading of older text.
   1.0.0  First release: viewer page, operator panel, settings, channel mixing.
 """
-__version__ = "1.70.0"
+__version__ = "1.70.1"
 MIN_LIVE = (1, 9, 19)  # oldest live.py this server can work with
 import argparse
 import base64
@@ -2937,10 +2940,10 @@ code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px}
   function showPco(p){
     $('pcoState').textContent=p.signed_in?'connected':'not connected';
     $('pcoSync').disabled=$('pcoOff').disabled=$('pcoAdd').disabled=$('pcoOne').disabled=!p.signed_in;
-    pcoNote(p.error&&p.signed_in?p.error:(p.synced?'Times read '+p.synced:''),!!(p.error&&p.signed_in));
+    pcoNote(p.signed_in&&(p.error||p.notice)||(p.synced?'Times read '+p.synced:''),!!(p.signed_in&&(p.error||p.notice)));
     var l=$('pcoLinks');l.textContent='';
     p.links.forEach(function(x){line(l,(x.id.indexOf('folder:')===0?'Folder: ':'Service type: ')+x.name,'Remove',function(){pcoDo({action:'unlink',id:x.id})})});
-    p.plans.forEach(function(x){line(l,'One-off: '+x.name,'Remove',function(){pcoDo({action:'remove_plan',id:x.id})})});
+    p.plans.forEach(function(x){line(l,'One-off: '+x.name+(x.missing?' (no longer in Planning Center)':''),'Remove',function(){pcoDo({action:'remove_plan',id:x.id})})});
     if(!l.children.length)line(l,'Nothing linked yet.');
     var ev=$('pcoEvents');ev.textContent='';
     p.events.forEach(function(e){
